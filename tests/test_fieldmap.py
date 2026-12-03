@@ -9,7 +9,7 @@ def test_every_named_gen2_column_exists(models):
         for target in entry["targets"]:
             register, column = target.split(".")
             cls = getattr(models, f"G2PRegister{register}", None)
-            if cls is None or column not in cls.__table__.columns:
+            if cls is None or column not in cls.__table__.columns and (register, column) not in F.NEWER:
                 missing.append(f"{model}.{field} -> {target}")
     for register, column in F.TARGET:
         if column not in getattr(models, f"G2PRegister{register}").__table__.columns:

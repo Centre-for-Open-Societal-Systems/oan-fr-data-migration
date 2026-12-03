@@ -97,7 +97,7 @@ res.partner | zone | M | Farmer.zone_name, Farmer.geo_code_hierarchy_json, House
 res.partner | woreda | M | Farmer.woreda_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json |
 res.partner | kebele | M | Farmer.kebele_name, Farmer.geo_lowest_level_value_id, Household.geo_lowest_level_value_id | an unmapped kebele falls back to its woreda (reported)
 res.partner | hh_income_type | M | Farmer.income_sources, Farmer.source_of_income, Farmer.source_of_income_other | SOURCE_OF_INCOME code list; unmapped names go to source_of_income_other
-res.partner | additional_g2p_info | M | Farmer.source_of_income_other, Farmer.kebele_name, Farmer.woreda_name | the ODK form's free-text answers: income, kebele and woreda kept; the rest reported, dropped
+res.partner | additional_g2p_info | M | Farmer.source_of_income_other, Farmer.other_woreda, Farmer.other_kebele, Farmer.other_language, Farmer.region_name, Farmer.zone_name | the free-text 'Other' answers, by question (case, spaces and punctuation ignored): income to source_of_income_other, woreda, kebele and primary language to other_*, region and zone to the names Gen1 left empty; cooperatives and land kebele reported, dropped (no Gen2 column yet); a value that is not a JSON object reported, dropped
 res.partner | enumerator_id | M | Farmer.enumerator_name, Farmer.enumerator_user_id, Farmer.data_collection_date | see g2p.enumerator
 res.partner | eid | N | | enumerator_user_id comes from the enumerator record
 res.partner | size_of_family | M | Household.size_of_group | the head's answer; empty: the members counted
@@ -343,6 +343,10 @@ _EVERY_REGISTER = {
     "country_code": (DERIVED, "ET"),
     "geo_code_hierarchy_json": (DERIVED, "built from the P-code with the pack's levels and values"),
 }
+
+# Columns farmer-registry added on 2 Dec 2026 (PR 374): a registry from before has not got them. The
+# migration writes them where the registry has them, and reports the value as dropped where it has not.
+NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "other_language")}
 
 TARGET = {
     ("Farmer", "functional_record_id"): (AFTER, "farmer profile's farmer_id as it is (spaces around it left out) when there is one; else the registry's "

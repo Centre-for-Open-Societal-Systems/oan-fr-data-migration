@@ -61,6 +61,49 @@ def test_other_language_names_used_when_no_amharic(transformer):
     assert f["first_name_local"] == "አበበ" and f["language_spoken"] == "AMHARIC"
 
 
+def test_free_text_answers_go_to_their_columns(transformer):
+    import json
+    answers = {"woreda": "Typed W", "Kebele ": "Typed K", "Primary Language": "Typed L", "Region": "Typed R",
+               "Zone": "Typed Z", "Household Income": "Bees", "Primary Cooperative": "Coop", "Land Kebele": "",
+               "Cooperative Union": None}
+    out = transformer(data([farmer(1, region_name="Amhara", additional_g2p_info=json.dumps(json.dumps(answers)))]))
+    f = out.farmers[0]
+    have = transformer.has_column("Farmer", "other_woreda")
+    assert (f.get("other_woreda"), f.get("other_kebele"), f.get("other_language")) == \
+        (("Typed W", "Typed K", "Typed L") if have else (None, None, None))
+    # Gen1's own region name is kept; the zone it left empty takes the typed one
+    assert (f["region_name"], f["zone_name"]) == ("Amhara", "Typed Z")
+    assert f["income_sources"] == ["SOI_OTHERS"] and f["source_of_income_other"] == "Bees"
+    assert f["woreda_name"] is None and f["kebele_name"] is None
+    dropped = sorted((i.field, i.reason) for i in out.issues if i.field.startswith("additional_g2p_info"))
+    expected = [("additional_g2p_info.Primary Cooperative", "free-text answer: no Gen2 column")]
+    if not have:
+        expected += [(f"additional_g2p_info.{q}", f"free-text answer: this registry has no {c} column yet")
+                     for q, c in (("kebele", "other_kebele"), ("primarylanguage", "other_language"),
+                                  ("woreda", "other_woreda"))]
+    assert dropped == sorted(expected)
+    # the report names the question, never what was typed
+    assert all(i.value is None for i in out.issues if i.field.startswith("additional_g2p_info"))
+
+
+def test_free_text_answers_on_a_registry_with_the_other_columns(transformer, monkeypatch):
+    import json
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: True))
+    answers = {"Woreda": "Typed W", "kebele": "Typed K", "Primary Language": "Typed L"}
+    out = transformer(data([farmer(1, woreda_name="Gen1 W", additional_g2p_info=json.dumps(answers))]))
+    f = out.farmers[0]
+    assert (f["other_woreda"], f["other_kebele"], f["other_language"], f["woreda_name"]) == \
+        ("Typed W", "Typed K", "Typed L", "Gen1 W")
+    assert not [i for i in out.issues if i.field.startswith("additional_g2p_info")]
+
+
+def test_free_text_answers_that_are_not_an_object(transformer):
+    for text, reported in (("not json", True), ('["a list"]', True), ("", False), (None, False), ("{}", False)):
+        out = transformer(data([farmer(1, additional_g2p_info=text)]))
+        got = [(i.severity, i.field, i.value, i.reason) for i in out.issues if i.field == "additional_g2p_info"]
+        assert got == ([("dropped", "additional_g2p_info", None, "not a JSON object: left out")] if reported else []), text
+
+
 def test_disabled_farmer_is_inactive(transformer):
     f = transformer(data([farmer(1, disabled=datetime(2025, 3, 1), disabled_reason="dead")])).farmers[0]
     assert f["record_status"] == "INACTIVE" and f["record_status_reason"] == "dead"

@@ -128,18 +128,39 @@ def _float(value):
     return float(value) if value not in (None, "") else None
 
 
-def _additional_info(text) -> dict:
-    """additional_g2p_info: the free-text 'other' answers of the ODK form, a JSON
-    object, sometimes stored as a JSON string of one."""
+def _additional_info(text):
+    """additional_g2p_info: the free-text 'other' answers Gen1 keeps by question, a JSON object,
+    sometimes stored as a JSON string of one. (answers, whether it was one): the answers keyed as
+    _question() keys them; ({}, True) when there is nothing."""
     import json
     value = text
     for _ in range(2):
         if isinstance(value, str):
+            if not value.strip():
+                return {}, True
             try:
                 value = json.loads(value)
             except ValueError:
-                return {}
-    return dict(value) if isinstance(value, dict) else {}
+                return {}, False
+    if value is None:
+        return {}, True
+    if not isinstance(value, dict):
+        return {}, False
+    out = {}
+    for key, answer in value.items():
+        out.setdefault(_question(key), (key, answer))
+    return out, True
+
+
+def _question(key) -> str:
+    """A question of additional_g2p_info as one key: Gen1's writers spell them differently
+    ('House Hold Income', 'Household Income', 'woreda')."""
+    return re.sub(r"[^a-z]", "", str(key).lower())
+
+
+def _answer(value):
+    """A typed answer as text, None when there is none."""
+    return str(value).strip() or None if value is not None else None
 
 
 def _ec(value):
@@ -233,6 +254,13 @@ class Transformer:
                 row[column] = (kept or None) if isinstance(value, list) else None
         return row
 
+    @staticmethod
+    def has_column(register, column) -> bool:
+        """Whether the registry's register has this column (some are newer than the oldest registry
+        the migration still runs on: fieldmap.NEWER)."""
+        from .load import _plan
+        return column in _plan(register)[4]
+
     def issue(self, severity, entity, odoo_id, field_, value, reason):
         self.out.issues.append(Issue(severity, entity, odoo_id, field_, value, reason))
 
@@ -259,7 +287,10 @@ class Transformer:
         fid = f["id"]
         row = _base("farmer", fid, f["create_date"], f["write_date"], link=household_id, creator=f["creator"],
                     approval=approval(f), status=status(f))
-        extra = _additional_info(f["additional_g2p_info"])
+        extra, readable = _additional_info(f["additional_g2p_info"])
+        if not readable:  # the answers are free text: the report names the field, not what was typed
+            self.issue("dropped", "farmer", fid, "additional_g2p_info", None, "not a JSON object: left out")
+        typed = lambda question: _answer(extra.pop(question, (None, None))[1])  # noqa: E731
         language = self.code("farmer", fid, "primary_Language", f["language"], self.codes.language)
         amharic = [f["first_name_amh"], f["family_name_amh"], f["gf_name_amh"]]
         other = [f["first_name_other"], f["family_name_other"], f["gf_name_other"]]
@@ -278,8 +309,9 @@ class Transformer:
         for name in others:
             self.issue("check", "farmer", fid, "hh_income", name,
                        f"{WRITTEN_AS_OTHER} (SOI_OTHERS, the name in source_of_income_other)")
-        if extra.get("House Hold Income"):
-            others.append(extra.pop("House Hold Income"))
+        typed_income = typed("householdincome")
+        if typed_income:
+            others.append(typed_income)
         income = [c for c in income if c] + (["SOI_OTHERS"] if others and "SOI_OTHERS" not in income else [])
         foundational = self.foundational(fid, reg_ids)
         row.update({
@@ -313,12 +345,27 @@ class Transformer:
             "enumerator_latitude": _float(f["enum_latitude"]), "enumerator_longitude": _float(f["enum_longitude"]),
             "enumerator_altitude": _float(f["enum_altitude"]), "enumerator_accuracy": _float(f["enum_accuracy"]),
             "region_name": f["region_name"], "zone_name": f["zone_name"],
-            "woreda_name": f["woreda_name"] or extra.pop("Woreda", None),
-            "kebele_name": f["kebele_name"] or extra.pop("Kebele", None),
+            "woreda_name": f["woreda_name"], "kebele_name": f["kebele_name"],
         })
-        for key, value in extra.items():
-            if value not in (None, ""):
-                self.issue("dropped", "farmer", fid, f"additional_g2p_info.{key}", value, "free-text answer: no Gen2 column")
+        # the typed region and zone fill the names Gen1 left empty; the woreda, kebele and language
+        # have columns of their own, beside the ones chosen from the lists
+        for question, column in (("region", "region_name"), ("zone", "zone_name")):
+            answer = typed(question)
+            if answer and not row[column]:
+                row[column] = answer
+        for question, column in (("woreda", "other_woreda"), ("kebele", "other_kebele"),
+                                 ("primarylanguage", "other_language")):
+            answer = typed(question)
+            if not answer:
+                continue
+            if self.has_column("Farmer", column):
+                row[column] = answer
+            else:
+                self.issue("dropped", "farmer", fid, f"additional_g2p_info.{question}", None,
+                           f"free-text answer: this registry has no {column} column yet")
+        for question, (key, value) in extra.items():
+            if _answer(value):
+                self.issue("dropped", "farmer", fid, f"additional_g2p_info.{key}", None, "free-text answer: no Gen2 column")
         row.update(self.location("farmer", fid, {lvl: f[f"{lvl}_code"] for lvl in ("region", "zone", "woreda", "kebele")}))
         return row
 
