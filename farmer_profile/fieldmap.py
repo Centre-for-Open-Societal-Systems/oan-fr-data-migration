@@ -32,7 +32,7 @@ TARGET_STATUSES = [FILLED, DERIVED, AFTER, REGISTRY, T_NOT_YET, ABSENT]
 # The Gen2 registers in the migration's scope, parents first
 REGISTERS = ["Household", "Farmer", "HouseholdMember", "FarmerPhone", "Land", "Crop",
              "Livestock", "FarmInputs", "MembershipDetails"]
-WRITTEN = {"Household", "Farmer", "HouseholdMember", "FarmerPhone", "Land", "Crop"}
+WRITTEN = {"Household", "Farmer", "HouseholdMember", "FarmerPhone", "Land", "Crop", "Livestock", "FarmInputs"}
 
 # The farmer profile (Odoo) models read, with the rows that count as in scope
 SOURCE_MODELS = {
@@ -122,22 +122,22 @@ res.partner | crop_information_ids | M | Crop.link_internal_record_id | the farm
 res.partner | phone_number_ids | M | FarmerPhone.link_internal_record_id | see g2p.phone.number
 res.partner | reg_ids | M | Farmer.foundational_id | see g2p.reg.id
 res.partner | individual_membership_ids | M | HouseholdMember.link_internal_record_id, Farmer.link_internal_record_id | see g2p.group.membership
-res.partner | livestock_information_ids | Y | Livestock.link_internal_record_id | see g2p.livestock.information
-res.partner | do_you_use_fertilizer | Y | FarmInputs.fertilizer_use |
-res.partner | do_you_use_pesticide | Y | FarmInputs.pesticide_use |
-res.partner | do_you_use_insecticide | Y | FarmInputs.insecticide_use |
-res.partner | do_you_use_improved_seed | Y | FarmInputs.improved_seed_use |
-res.partner | amount_fertilizer_utilized | Y | FarmInputs.amount_fertilizer_utilized |
-res.partner | amount_pesticide_utilized | Y | FarmInputs.amount_pesticide_utilized |
-res.partner | amount_insecticide_utilized | Y | FarmInputs.amount_insecticide_utilized |
-res.partner | amount_improved_seed_utilized | Y | FarmInputs.amount_improved_seed_utilized |
-res.partner | crop_water_sources | Y | FarmInputs.water_sources |
-res.partner | livestock_water_sources | Y | FarmInputs.livestock_water_sources |
-res.partner | access_to_machinery | Y | FarmInputs.access_to_machinery |
-res.partner | type_of_machinery | Y | FarmInputs.machinery_types |
-res.partner | irrigation_types | Y | FarmInputs.irrigation_type |
-res.partner | has_finance_access | Y | FarmInputs.access_to_finance |
-res.partner | finance_accesses | Y | FarmInputs.finance_access_types |
+res.partner | livestock_information_ids | M | Livestock.link_internal_record_id | the farmer's livestock, see g2p.livestock.information
+res.partner | do_you_use_fertilizer | M | FarmInputs.fertilizer_use | yes/no; one FarmInputs record per farmer who answered any of these, linked to the farmer
+res.partner | do_you_use_pesticide | M | FarmInputs.pesticide_use | yes/no
+res.partner | do_you_use_insecticide | M | FarmInputs.insecticide_use | yes/no
+res.partner | do_you_use_improved_seed | M | FarmInputs.improved_seed_use | yes/no
+res.partner | amount_fertilizer_utilized | M | FarmInputs.amount_fertilizer_utilized |
+res.partner | amount_pesticide_utilized | M | FarmInputs.amount_pesticide_utilized |
+res.partner | amount_insecticide_utilized | M | FarmInputs.amount_insecticide_utilized |
+res.partner | amount_improved_seed_utilized | M | FarmInputs.amount_improved_seed_utilized |
+res.partner | crop_water_sources | M | FarmInputs.water_sources, FarmInputs.water_source | WATER_SOURCE; water_source is the first
+res.partner | livestock_water_sources | M | FarmInputs.livestock_water_sources, FarmInputs.livestock_water_source | WATER_SOURCE; the single column is the first
+res.partner | access_to_machinery | M | FarmInputs.access_to_machinery | yes/no
+res.partner | type_of_machinery | M | FarmInputs.machinery_types, FarmInputs.machinery_type | FARM_MACHINERY; the single column is the first
+res.partner | irrigation_types | M | FarmInputs.irrigation_type | IRRIGATION_METHOD
+res.partner | has_finance_access | M | FarmInputs.access_to_finance | yes/no
+res.partner | finance_accesses | M | FarmInputs.finance_access_types, FarmInputs.finance_access_type | FINANCE_ACCESS_TYPE; the single column is the first
 res.partner | is_member_of_primary_cooperative | Y | MembershipDetails.is_primary_cooperative_member |
 res.partner | primary_cooperatives | Y | MembershipDetails.primary_cooperative_name |
 res.partner | is_member_of_cooperative_union | Y | MembershipDetails.is_cooperative_union_member |
@@ -261,7 +261,7 @@ g2p.land.information | reviewed_on | W | | farmer review
 g2p.land.information | review_tag_ids | W | | farmer review
 g2p.land.information | review_remark_ids | W | | farmer review
 
-g2p.crop.information | partner_id | M | Crop.link_internal_record_id | on the farmer's first land: farmer profile does not say which (reported)
+g2p.crop.information | partner_id | M | Crop.link_internal_record_id | the farmer: a crop belongs to the farmer, in Gen2 as in farmer profile
 g2p.crop.information | crop | M | Crop.commodity | CROP_COMMODITY
 g2p.crop.information | season | M | Crop.season | CROP_SEASON
 g2p.crop.information | collected_gc | M | Crop.planted_date |
@@ -272,16 +272,17 @@ g2p.crop.information | create_date | M | Crop.created_at |
 g2p.crop.information | create_uid | M | Crop.created_by | the user's login
 g2p.crop.information | write_date | M | Crop.last_approved_at |
 
-g2p.livestock.information | partner_id | Y | Livestock.link_internal_record_id |
-g2p.livestock.information | livestock_type | Y | Livestock.livestock_type |
-g2p.livestock.information | number_of_livestock | Y | Livestock.head_count |
-g2p.livestock.information | season | Y | Livestock.season |
-g2p.livestock.information | collected_gc | Y | Livestock.collected_date |
-g2p.livestock.information | collected_ec | Y | Livestock.collected_date_ec |
-g2p.livestock.information | is_diseased | Y | Livestock.is_diseased |
-g2p.livestock.information | illness_type | Y | Livestock.disease_type |
-g2p.livestock.information | create_date | Y | Livestock.created_at |
-g2p.livestock.information | write_date | Y | Livestock.last_approved_at |
+g2p.livestock.information | partner_id | M | Livestock.link_internal_record_id | the farmer
+g2p.livestock.information | livestock_type | M | Livestock.livestock_type | LIVESTOCK_TYPE
+g2p.livestock.information | number_of_livestock | M | Livestock.head_count | as it is, 0 included
+g2p.livestock.information | season | M | Livestock.season | CROP_SEASON
+g2p.livestock.information | collected_gc | M | Livestock.collected_date |
+g2p.livestock.information | collected_ec | M | Livestock.collected_date_ec | computed from collected_gc when empty
+g2p.livestock.information | is_diseased | M | Livestock.is_diseased | yes/no
+g2p.livestock.information | illness_type | M | Livestock.disease_type | LIVESTOCK_DISEASE; Gen2 keeps one: the first with a code, the others reported
+g2p.livestock.information | create_date | M | Livestock.created_at |
+g2p.livestock.information | create_uid | M | Livestock.created_by | the user's login
+g2p.livestock.information | write_date | M | Livestock.last_approved_at |
 
 g2p.enumerator | name | M | Farmer.enumerator_name |
 g2p.enumerator | enumerator_user_id | M | Farmer.enumerator_user_id |

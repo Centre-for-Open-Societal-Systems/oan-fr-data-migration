@@ -24,6 +24,8 @@ def test_every_record_is_in_one_group(world):
     world.farmers(1, 500)
     world.source("DELETE FROM g2p_land_information WHERE partner_id = 500")
     world.source("INSERT INTO g2p_crop_information (id, partner_id) VALUES (64, 1), (66, 500)")
+    world.source("INSERT INTO g2p_livestock_information (id, partner_id, livestock_type, number_of_livestock) VALUES (70, 500, 1, 2)")
+    world.source("UPDATE res_partner SET has_finance_access = 'no' WHERE id = 500")
     assert world.migrate()[0] == 3
     # in Gen1 since: a land of a migrated farmer, and a farmer
     world.source("INSERT INTO g2p_land_information (id, partner_id, total_land_area) VALUES (9999, 4, 2)")
@@ -35,8 +37,9 @@ def test_every_record_is_in_one_group(world):
     assert groups(world, "member") == {"loaded": 3, "out_of_scope": 1}
     assert groups(world, "phone") == {"loaded": 6, "failed": 1, "left_out": 1, "out_of_scope": 2, "not_reached": 1}
     assert groups(world, "land") == {"loaded": 12, "failed": 2, "not_added": 1, "out_of_scope": 2, "not_reached": 2}
-    assert groups(world, "crop") == {"loaded": 1, "left_out": 1}
-    for kind in ("farmer", "household", "member", "phone", "land", "crop"):
+    assert groups(world, "crop") == {"loaded": 2}  # a crop of a farmer with no land too
+    assert groups(world, "livestock") == {"loaded": 1} and groups(world, "farm_inputs") == {"loaded": 1}
+    for kind in ("farmer", "household", "member", "phone", "land", "crop", "livestock", "farm_inputs"):
         assert sum(groups(world, kind).values()) == world.measured("In Gen1", kind)[0]
     assert world.measured("Households that failed to load", "household") == (1, None, "RED")
     from farmer_profile.health import MADE
@@ -76,7 +79,7 @@ BREAKS = {
              "Households without exactly one head", ""),
     "phone": ("UPDATE g2p_register_farmer_phones SET is_primary = false WHERE phone_number = '911000001'",
               "Farmers with phones, and not exactly one primary", ""),
-    "link": ("UPDATE g2p_register_crops SET link_internal_record_id = 'nowhere'", "Crops without their land", ""),
+    "link": ("UPDATE g2p_register_crops SET link_internal_record_id = 'nowhere'", "Crops without their farmer", ""),
     "both ids": ("DELETE FROM migration.migrated_record WHERE kind = 'phone' AND odoo_id = 2",
                  "Migrated records with both IDs saved", "phone"),
     "farmer id": ("UPDATE g2p_register_farmers SET functional_record_id = 'FR-X' WHERE first_name = 'Abebe2'",
@@ -341,7 +344,7 @@ def test_it_does_not_depend_on_who_created_or_approved(world):
     before = measures()
     assert world.measured("Edited in Gen2 since (not compared)", "farmer")[0] == 1
     assert world.measured("Fayda IDs (UID or FAN) that arrived", "farmer") == (4, 4, "GREEN")
-    for t in ("farmers", "households", "household_members", "farmer_phones", "lands", "crops"):
+    for t in ("farmers", "households", "household_members", "farmer_phones", "lands", "crops", "livestocks", "farm_inputs"):
         world.rows(f"UPDATE g2p_register_{t} SET created_by = 'Gen1 clerk', last_approved_by = 'Gen1 approver'")
     world.rows("UPDATE g2p_register_farmers SET foundational_id = replace(foundational_id, ' ', '')")
     # Gen1's history, brought by the migration and recorded as its own, is not an edit
@@ -430,7 +433,7 @@ def test_the_overview_counts_checks(world):
     ws = workbook(world)["Overview"]
     rows = {r[0].value: [c.value for c in r] for r in ws.iter_rows() if r[0].value in (
         "Reconciliation", "Run health", "Quality", "IDs", "Total")}
-    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 34, "Run health": 10, "Quality": 17, "IDs": 16, "Total": 77}
+    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 44, "Run health": 10, "Quality": 20, "IDs": 18, "Total": 92}
     for v in rows.values():
         assert sum(v[2:6]) == v[6]
 

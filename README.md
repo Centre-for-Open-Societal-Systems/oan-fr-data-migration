@@ -788,10 +788,15 @@ Record history (`g2p_register_history_*`) is written after the load by
 
 These are reported per record, so each can be revisited:
 
-- **Crops and lands.** A crop is linked to a farmer in farmer profile but to a
-  land in Gen2. It goes on the farmer's first land, and this is reported as a
-  "check" issue. A crop of a farmer with no land is not migrated: it is
-  reported as "skipped".
+- **Crops, livestock and farm inputs.** They belong to the farmer, in Gen2 as
+  in farmer profile, so a farmer with no land keeps their crops. Each
+  `g2p.livestock.information` record is a Livestock record; its head count is
+  kept as it is, 0 included. Gen2 keeps one disease per animal record: the
+  first with a `LIVESTOCK_DISEASE` code (else `LIVESTOCK_DISEASE_OTHER_DISEASE`),
+  the others are reported. Farm inputs are the farmer's answers on inputs,
+  water, machinery, irrigation and finance: one FarmInputs record for a farmer
+  who answered any of them, with the farmer's Odoo id. The answers farmer
+  profile has on households (groups) are not migrated.
 - **Households.** A farmer in no household gets a household of their own, as
   its head.
 - **Household head.** The head is taken from the `Head` membership. If there
@@ -838,8 +843,6 @@ These are reported per record, so each can be revisited:
 
 These have Gen2 registers or columns:
 
-- Livestock
-- Farm inputs
 - Membership details (cooperatives, clusters)
 - Documents, the farmer's photo, and land certificates (files)
 

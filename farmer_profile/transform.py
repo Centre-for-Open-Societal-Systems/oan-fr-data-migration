@@ -40,7 +40,8 @@ ID_TYPES = ("UID", "FAN", "RID", "Farmer ODK ACK ID", "Member ODK ACK ID", "Mavu
 # A parcel above this many hectares is kept as is but reported
 LARGE_PARCEL_HA = 100
 # The reason a land or crop of someone who is not a farmer is not migrated
-NOT_A_FARMER = "the person is not a farmer in farmer profile: Gen2 keeps lands on a Farmer record, and crops on a land"
+NOT_A_FARMER = ("the person is not a farmer in farmer profile: Gen2 keeps lands, crops, livestock and farm inputs "
+                "on a Farmer record")
 # The reason of a value written as a catch-all "Other" code, because Gen2 has no code for it (the health
 # report counts them by this beginning)
 WRITTEN_AS_OTHER = "no Gen2 code for the value: written as Other"
@@ -68,20 +69,24 @@ class Result:
     phones: list = field(default_factory=list)
     lands: list = field(default_factory=list)
     crops: list = field(default_factory=list)
+    livestock: list = field(default_factory=list)
+    farm_inputs: list = field(default_factory=list)
     issues: list = field(default_factory=list)
 
     @classmethod
     def joined(cls, results):
         out = cls()
         for r in results:
-            for name in ("households", "farmers", "members", "phones", "lands", "crops", "issues"):
+            for name in ("households", "farmers", "members", "phones", "lands", "crops", "livestock", "farm_inputs",
+                         "issues"):
                 getattr(out, name).extend(getattr(r, name))
         return out
 
     def tables(self):
         # parents before children
         return [("Household", self.households), ("Farmer", self.farmers), ("HouseholdMember", self.members),
-                ("FarmerPhone", self.phones), ("Land", self.lands), ("Crop", self.crops)]
+                ("FarmerPhone", self.phones), ("Land", self.lands), ("Crop", self.crops), ("Livestock", self.livestock),
+                ("FarmInputs", self.farm_inputs)]
 
 
 def _base(kind, odoo_id, created, written, link=None, creator=None, approval=None, status=("ACTIVE", None)):
@@ -186,6 +191,17 @@ def _answer(value):
     return str(value).strip() or None if value is not None else None
 
 
+# The farmer's own answers that make a FarmInputs record (beside the lists: water, machinery, finance)
+FARM_INPUT_FIELDS = ("do_you_use_fertilizer", "do_you_use_pesticide", "do_you_use_insecticide", "do_you_use_improved_seed",
+                     "amount_fertilizer_utilized", "amount_pesticide_utilized", "amount_insecticide_utilized",
+                     "amount_improved_seed_utilized", "access_to_machinery", "irrigation_types", "has_finance_access")
+
+
+def _answered(person, lists) -> bool:
+    """Whether a person answered any farm inputs question in farmer profile."""
+    return any(lists.values()) or any(person[f] not in (None, "") for f in FARM_INPUT_FIELDS)
+
+
 def _ec(value):
     return gregorian_to_ethiopic_string(value) if isinstance(value, date) else None
 
@@ -211,9 +227,13 @@ class Transformer:
         lands_of = {}
         for row in data["lands"]:
             lands_of.setdefault(row["partner_id"], []).append(row)
-        crops_of = {}
+        crops_of, livestock_of, inputs_of = {}, {}, {}
         for row in data["crops"]:
             crops_of.setdefault(row["partner_id"], []).append(row)
+        for row in data["livestock"]:
+            livestock_of.setdefault(row["partner_id"], []).append(row)
+        for row in data["inputs"]:
+            inputs_of.setdefault(row["partner_id"], {}).setdefault(row["kind"], []).append(row["name"])
         # every active person; only those who are farmers get a Farmer record, everyone is a member
         people = {f["id"]: f for f in data["farmers"]}
         farmers = {pid: p for pid, p in people.items() if is_farmer(p)}
@@ -258,19 +278,26 @@ class Transformer:
 
         for fid, farmer in farmers.items():
             farmer_row = self.farmer(farmer, household_of[fid], ids.get(fid, {}), incomes.get(fid, []), details[fid])
-            # a farmer's phones, lands and crops follow the farmer: approved when and by whom it was, and its status
+            # a farmer's phones, lands, crops, livestock and farm inputs follow the farmer: approved when and by
+            # whom it was, and its status
             follows = (approval(farmer), (farmer_row["record_status"], farmer_row["record_status_reason"]))
             self.phones(fid, farmer_row, details[fid]["numbers"], follows)
             land_rows = self.lands(fid, farmer_row, lands_of.get(fid, []), follows)
-            self.crops(fid, land_rows, crops_of.get(fid, []), follows)
+            self.crops(fid, farmer_row, crops_of.get(fid, []), follows)
+            self.livestock(fid, farmer_row, livestock_of.get(fid, []), follows)
+            self.farm_inputs(farmer, farmer_row, inputs_of.get(fid, {}), follows)
             farmer_row.update(land_rollup((l["land_ownership_type"], l["area_in_hectare"]) for l in land_rows))
             out.farmers.append(self.checked("Farmer", "farmer", fid, farmer_row))
         for pid in people.keys() - farmers.keys():
-            # a land belongs to a Farmer record in Gen2, and a crop to a land
+            # lands, crops, livestock and farm inputs belong to a Farmer record in Gen2
             for l in lands_of.get(pid, []):
                 self.issue("skipped", "land", l["id"], "partner_id", None, NOT_A_FARMER)
             for c in crops_of.get(pid, []):
                 self.issue("skipped", "crop", c["id"], "partner_id", None, NOT_A_FARMER)
+            for v in livestock_of.get(pid, []):
+                self.issue("skipped", "livestock", v["id"], "partner_id", None, NOT_A_FARMER)
+            if _answered(people[pid], inputs_of.get(pid, {})):
+                self.issue("skipped", "farm_inputs", pid, "partner_id", None, NOT_A_FARMER)
         return out
 
     def details(self, pid, person, farmer: bool, reg_ids, phone_rows) -> dict:
@@ -621,15 +648,10 @@ class Transformer:
             self.issue("check", "crop", crop["id"], "illness_type", ", ".join(lost), f"{WRITTEN_AS_OTHER} ({chosen})")
         return chosen
 
-    def crops(self, fid, land_rows, rows, follows):
+    def crops(self, fid, farmer_row, rows, follows):
+        """A crop belongs to the farmer, in Gen2 as in farmer profile."""
         for c in rows:
-            if not land_rows:
-                self.issue("skipped", "crop", c["id"], "land", None, "the farmer has no land: a crop belongs to a land")
-                continue
-            if len(land_rows) > 1:
-                self.issue("check", "crop", c["id"], "land", len(land_rows),
-                           "farmer profile does not say which land: put on the farmer's first land")
-            row = _base("crop", c["id"], c["create_date"], c["write_date"], link=land_rows[0]["internal_record_id"],
+            row = _base("crop", c["id"], c["create_date"], c["write_date"], link=farmer_row["internal_record_id"],
                         creator=c["creator"], approval=follows[0], status=follows[1])
             illnesses = [i for i in (c["illnesses"] or "").split(",") if i]
             row.update({
@@ -640,3 +662,72 @@ class Transformer:
                 "disease_type": self.infestation(c, illnesses),
             })
             self.out.crops.append(self.checked("Crop", "crop", c["id"], row))
+
+    def livestock(self, fid, farmer_row, rows, follows):
+        """The farmer's livestock, one row per farmer profile record. Gen2 keeps one disease: the first with a
+        code of its own (else LIVESTOCK_DISEASE_OTHER_DISEASE); the others are reported."""
+        for r in rows:
+            row = _base("livestock", r["id"], r["create_date"], r["write_date"], link=farmer_row["internal_record_id"],
+                        creator=r["creator"], approval=follows[0], status=follows[1])
+            illnesses = [i for i in (r["illnesses"] or "").split(",") if i]
+            codes = [(self.codes.livestock_disease(n), n) for n in illnesses]
+            known = [c for c, _ in codes if c]
+            disease = known[0] if known else ("LIVESTOCK_DISEASE_OTHER_DISEASE" if illnesses else None)
+            lost = [n for c, n in codes if c != disease]
+            if lost:
+                self.issue("dropped" if known else "check", "livestock", r["id"], "illness_type", ", ".join(lost),
+                           f"Gen2 keeps one disease: disease_type = {disease}")
+            row.update({
+                "livestock_type": self.code("livestock", r["id"], "livestock_type", r["livestock_type"],
+                                            self.codes.livestock_type),
+                "head_count": r["number_of_livestock"],
+                "season": self.code("livestock", r["id"], "season", r["season"], self.codes.season),
+                "collected_date": r["collected_gc"],
+                "collected_date_ec": r["collected_ec"] or _ec(r["collected_gc"]),
+                "is_diseased": C.yes_no(r["is_diseased"]),
+                "disease_type": disease,
+            })
+            self.out.livestock.append(self.checked("Livestock", "livestock", r["id"], row))
+
+    def farm_inputs(self, f, farmer_row, lists, follows):
+        """The farmer's answers on inputs, water, machinery, irrigation and finance: one row, made only when
+        the farmer answered something. Its id is the farmer's, as farmer profile keeps them on the farmer."""
+        fid = f["id"]
+
+        def coded(kind, lookup, field_):
+            out = []
+            for name in lists.get(kind, []):
+                code = self.code("farm_inputs", fid, field_, name, lookup)
+                if code and code not in out:
+                    out.append(code)
+            return out
+
+        water = coded("crop_water", self.codes.water_source, "crop_water_sources")
+        livestock_water = coded("livestock_water", self.codes.water_source, "livestock_water_sources")
+        machinery = coded("machinery", self.codes.machinery_type, "type_of_machinery")
+        finance = coded("finance", self.codes.finance_access_type, "finance_accesses")
+        values = {
+            "fertilizer_use": C.yes_no(f["do_you_use_fertilizer"]),
+            "pesticide_use": C.yes_no(f["do_you_use_pesticide"]),
+            "insecticide_use": C.yes_no(f["do_you_use_insecticide"]),
+            "improved_seed_use": C.yes_no(f["do_you_use_improved_seed"]),
+            "amount_fertilizer_utilized": _float(f["amount_fertilizer_utilized"]),
+            "amount_pesticide_utilized": _float(f["amount_pesticide_utilized"]),
+            "amount_insecticide_utilized": _float(f["amount_insecticide_utilized"]),
+            "amount_improved_seed_utilized": _float(f["amount_improved_seed_utilized"]),
+            "water_sources": water or None, "water_source": water[0] if water else None,
+            "livestock_water_sources": livestock_water or None,
+            "livestock_water_source": livestock_water[0] if livestock_water else None,
+            "access_to_machinery": C.yes_no(f["access_to_machinery"]),
+            "machinery_types": machinery or None, "machinery_type": machinery[0] if machinery else None,
+            "irrigation_type": self.code("farm_inputs", fid, "irrigation_types", f["irrigation_types"],
+                                         self.codes.irrigation_method),
+            "access_to_finance": C.yes_no(f["has_finance_access"]),
+            "finance_access_types": finance or None, "finance_access_type": finance[0] if finance else None,
+        }
+        if all(v is None for v in values.values()):
+            return
+        row = _base("farm_inputs", fid, f["create_date"], f["write_date"], link=farmer_row["internal_record_id"],
+                    creator=f["creator"], approval=follows[0], status=follows[1])
+        row.update(values)
+        self.out.farm_inputs.append(self.checked("FarmInputs", "farm_inputs", fid, row))

@@ -24,7 +24,10 @@ def farmer(id_, **kw):
         "other_family_member_own_land other_farmer_in_hh father_included mother_included is_farmer occupation address "
         "disabled disabled_reason additional_g2p_info enumerator_name enumerator_user_id data_collection_date "
         "enum_latitude enum_longitude enum_altitude enum_accuracy language import_source region_code region_name "
-        "zone_code zone_name woreda_code woreda_name kebele_code kebele_name creator approved_at approved_by".split())
+        "zone_code zone_name woreda_code woreda_name kebele_code kebele_name creator approved_at approved_by "
+        "do_you_use_fertilizer do_you_use_pesticide do_you_use_insecticide do_you_use_improved_seed "
+        "amount_fertilizer_utilized amount_pesticide_utilized amount_insecticide_utilized amount_improved_seed_utilized "
+        "access_to_machinery irrigation_types has_finance_access".split())
     row.update(id=id_, given_name="Abebe", family_name="Kebede", gf_name_eng="Tola", gender="male",
                birthdate=date(1980, 1, 1), state="approved", create_date=datetime(2025, 1, 1),
                write_date=datetime(2025, 2, 1))
@@ -34,7 +37,7 @@ def farmer(id_, **kw):
 
 def data(farmers, **kw):
     out = {"farmers": farmers, "households": [], "memberships": [], "ids": [], "incomes": [], "phones": [],
-           "lands": [], "crops": []}
+           "lands": [], "crops": [], "livestock": [], "inputs": []}
     out.update(kw)
     return out
 
@@ -279,9 +282,54 @@ def test_values_written_as_other_are_reported(transformer):
     assert not [i for i in out.issues if i.reason == "no registry code for this value"]
 
 
-def test_crop_without_land_is_skipped(transformer):
+def test_crops_belong_to_the_farmer_with_or_without_land(transformer):
+    """Issue #35: a crop links to its farmer, as in farmer profile, so a farmer with no land keeps their crops."""
     out = transformer(data([farmer(1)], crops=[crop(1, 1, "Teff")]))
-    assert not out.crops and out.issues[-1].severity == "skipped"
+    assert [c["link_internal_record_id"] for c in out.crops] == [out.farmers[0]["internal_record_id"]]
+    out = transformer(data([farmer(1)], lands=[land(1, 1), land(2, 1)], crops=[crop(1, 1, "Teff")]))
+    assert out.crops[0]["link_internal_record_id"] == out.farmers[0]["internal_record_id"]
+    assert not [i for i in out.issues if i.entity == "crop"]
+
+
+def livestock(id_, partner, kind, heads, illnesses=None):
+    return {"id": id_, "partner_id": partner, "livestock_type": kind, "number_of_livestock": heads, "season": None,
+            "collected_gc": None, "collected_ec": None, "is_diseased": "yes" if illnesses else None,
+            "illnesses": illnesses, "creator": None, "create_date": datetime(2025, 1, 1),
+            "write_date": datetime(2025, 1, 1)}
+
+
+def test_livestock_belongs_to_the_farmer(transformer):
+    """Issue #11: one row per record, linked to the farmer; the head count as it is, 0 included."""
+    out = transformer(data([farmer(1, state="draft")], livestock=[livestock(1, 1, "Cattle", 4), livestock(2, 1, "Chicken", 0)]))
+    f = out.farmers[0]
+    assert [(r["livestock_type"], r["head_count"], r["link_internal_record_id"], r["record_status"]) for r in out.livestock] == \
+        [("LSTK_CATTLE", 4, f["internal_record_id"], "INACTIVE"), ("LSTK_CHICKEN", 0, f["internal_record_id"], "INACTIVE")]
+
+
+def test_livestock_keeps_one_disease_and_reports_the_others(transformer):
+    out = transformer(data([farmer(1)], livestock=[livestock(1, 1, "Cattle", 2, "Anthrax,Blackleg"),
+                                                  livestock(2, 1, "Goat", 1, "Something new")]))
+    assert [r["disease_type"] for r in out.livestock] == ["LIVESTOCK_DISEASE_ANTHRAX", "LIVESTOCK_DISEASE_OTHER_DISEASE"]
+    assert [(i.severity, i.value) for i in out.issues if i.entity == "livestock"] == \
+        [("dropped", "Blackleg"), ("check", "Something new")]
+
+
+def test_farm_inputs_one_row_per_farmer_who_answered(transformer):
+    """Issue #12: the farmer's answers, linked to the farmer; nothing for a farmer who answered nothing."""
+    inputs = [{"partner_id": 1, "kind": k, "name": n} for k, n in (
+        ("crop_water", "Rainfed"), ("crop_water", "Irrigation - Ground Water"), ("livestock_water", "Well Water(GroundWater)"),
+        ("machinery", "Tractor"), ("finance", "Insurance"))]
+    out = transformer(data([farmer(1, do_you_use_fertilizer="yes", amount_fertilizer_utilized=2.5, access_to_machinery="yes",
+                                   has_finance_access="no"), farmer(2)], inputs=inputs))
+    assert len(out.farm_inputs) == 1
+    r = out.farm_inputs[0]
+    assert r["link_internal_record_id"] == out.farmers[0]["internal_record_id"]
+    assert (r["fertilizer_use"], r["amount_fertilizer_utilized"], r["access_to_machinery"], r["access_to_finance"]) == \
+        (True, 2.5, True, False)
+    assert (r["water_sources"], r["water_source"]) == (["WS_RAINFED", "WS_IRRIGATION_GROUND"], "WS_RAINFED")
+    assert r["livestock_water_sources"] == ["WS_WELL_GROUND"] and r["machinery_types"] == ["MACH_TRACTOR"]
+    assert r["finance_access_types"] == ["INSURANCE"]
+    assert not [i for i in out.issues if i.entity == "farm_inputs"]
 
 
 def reg_ids(partner, **values):

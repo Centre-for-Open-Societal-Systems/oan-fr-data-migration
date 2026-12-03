@@ -77,17 +77,17 @@ Start here. From top to bottom:
 
 A **metric** is one thing that is measured. A **check** is a metric with a target, so that it can be
 green, amber or red. Some metrics are measured once for each kind of record (farmer, household, member,
-phone, land, crop), and are then several checks: "Unexplained" is one metric and six checks. A metric
+phone, land, crop, livestock, farm inputs), and are then several checks: "Unexplained" is one metric and eight checks. A metric
 without a target is a number to know (INFO), and not a check.
 
 | Area | What it is about | Metrics | Checks |
 |---|---|---|---|
-| Reconciliation | Is every Gen1 record accounted for? It counts where each one ended up. | 19 | 34 |
+| Reconciliation | Is every Gen1 record accounted for? It counts where each one ended up. | 19 | 44 |
 | Run health | Did the loads finish, what failed, and has Gen2 given out numbers and calculated scores? | 27 | 10 |
-| Quality | Are the values in Gen2 right and complete, and are the records linked correctly? | 29 | 17 |
-| IDs | Can every record be traced back to Gen1, and did the IDs people use come across? | 14 | 16 |
+| Quality | Are the values in Gen2 right and complete, and are the records linked correctly? | 30 | 20 |
+| IDs | Can every record be traced back to Gen1, and did the IDs people use come across? | 14 | 18 |
 | By region, source and status | Is one group of farmers worse off than the others? | 1 | none |
-| **Total** | | **90** | **77** |
+| **Total** | | **91** | **92** |
 
 The numbers are always the same. The colours on the Overview add up to the checks. The metrics of each
 area are listed below, all of them, under the names they have in the workbook.
@@ -132,7 +132,7 @@ The rules for out of scope are:
 | Household | No active farmer is in it |
 | Member | The membership has ended, or no active farmer is in the household |
 | Phone | The number is disabled, or the farmer is archived; a person who is not a farmer has their numbers on their household member record |
-| Land, crop | The farmer is archived |
+| Land, crop, livestock, farm inputs | The farmer is archived |
 
 **Draft, rejected, update-requested and disabled farmers are in scope and are migrated.** Whether archived
 farmers are migrated too is to be confirmed before production (issue 10); the report follows what the
@@ -212,8 +212,8 @@ failed.
 
 Are the values in Gen2 right and complete, and are the records linked correctly?
 
-It has 17 checks: 2 that come from `verify`; values lost without a reason, for farmers, household members,
-phones, lands and crops; values written as Other; 7 rules about links, heads and primary phones; and 2 about shared Fayda IDs.
+It has 20 checks: 2 that come from `verify`; values lost without a reason, for farmers, household members,
+phones, lands, crops and livestock; values written as Other; 9 rules about links, heads and primary phones; and 2 about shared Fayda IDs.
 
 What needs attention comes first. The sheet can be filtered by **Result** or **Metric**.
 
@@ -232,13 +232,14 @@ What needs attention comes first. The sheet can be filtered by **Result** or **M
 | Phone numbers left out: the farmer has it already | none |  | A farmer had the same number twice in Gen1. It is in Gen2 once. |  |
 | Map shapes left out | none |  | The map shape of these lands could not be used, so the land is in Gen2 without it. | Correct it in Gen1 before the production load, or accept it. |
 | Lands and crops left out: not a farmer | none |  | These lands and crops belong to someone who answered no to 'Are you a farmer?' in Gen1. They are in Gen2 as a household member only, and Gen2 keeps lands on a Farmer record. | Before the production load: correct the answer in Gen1 if the person is a farmer, or accept it. |
-| Crops left out: the farmer has no land | none |  | In Gen2 a crop belongs to a land. These crops belong to a farmer who has no land, so they are not in Gen2. | Add the land in Gen1 before the production load, or accept it. |
 | Lands over 100 ha, kept as they are | none |  | These lands are very large, perhaps because of a wrong unit in Gen1. They are in Gen2 as Gen1 has them. |  |
 | Farmers without their household | 0 | **yes** | These farmers are linked to a household that is not in Gen2. | Ask the migration team to find out why. |
 | Members without their household | 0 | **yes** | These household members are linked to a household that is not in Gen2. | Ask the migration team to find out why. |
 | Phones without their farmer | 0 | **yes** | These phone numbers are linked to a farmer who is not in Gen2. | Ask the migration team to find out why. |
 | Lands without their farmer | 0 | **yes** | These lands are linked to a farmer who is not in Gen2. | Ask the migration team to find out why. |
-| Crops without their land | 0 | **yes** | These crops are linked to a land that is not in Gen2. | Ask the migration team to find out why. |
+| Crops without their farmer | 0 | **yes** | These crops are linked to a farmer who is not in Gen2. | Ask the migration team to find out why. |
+| Livestock without their farmer | 0 | **yes** | These livestock records are linked to a farmer who is not in Gen2. | Ask the migration team to find out why. |
+| Farm inputs without their farmer | 0 | **yes** | These farm input records are linked to a farmer who is not in Gen2. | Ask the migration team to find out why. |
 | Households without exactly one head | 0 | **yes** | A household must have exactly one head. These have none, or more than one. | Ask the registry team to correct the head in Gen2. |
 | Farmers with phones, and not exactly one primary | 0 | **yes** | One of a farmer's phone numbers must be marked as the primary one. These farmers have none marked, or more than one. | Ask the registry team to correct it in Gen2. |
 | Required by Gen2's forms, and empty | none |  | Gen2's forms require this field, and it is empty. Staff will have to fill it in when they next edit the record. Often Gen1 never asked for it. |  |
@@ -253,7 +254,7 @@ What needs attention comes first. The sheet can be filtered by **Result** or **M
 
 Can every record be traced back to Gen1, and did the IDs people use come across?
 
-It has 16 checks: both IDs saved, for each of the six kinds of record; six kinds of Gen1 ID that should
+It has 18 checks: both IDs saved, for each of the eight kinds of record; six kinds of Gen1 ID that should
 be in Gen2 (Farmer ID, Fayda ID, RID, ODK farmer ID, Mavuno Farmer ID, land ID); and four about farmer numbers in Gen2's ID
 generator: every Gen1 number reserved, no farmer waiting to have their number written over, no Gen1 number
 on another farmer, and no farmer in Gen2 that the migration did not load.
@@ -330,7 +331,7 @@ The mapping sheets say what the migration covers. They are the same in every run
 | `failed` | The household could not be loaded | Nothing of it |
 | `conflict` | It changed in Gen1, and was edited in Gen2 too | As it is in Gen2: not touched |
 | `changed` | It could not be compared with Gen1 | As it was loaded |
-| `skipped` | A record could not be loaded, e.g. a crop without a land | All but that record |
+| `skipped` | A record could not be loaded, e.g. a household member who is not an active farmer | All but that record |
 | `dropped` | A value could not be carried over | All but that value |
 | `check` | Loaded, with something worth a look | Everything |
 

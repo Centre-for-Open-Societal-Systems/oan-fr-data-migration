@@ -30,6 +30,10 @@ CREATE TABLE res_partner (
   other_farmer_in_hh varchar, father_included boolean, mother_included boolean, is_farmer varchar, occupation varchar,
   address text, disabled timestamp, disabled_reason text, additional_g2p_info jsonb, "primary_Language" integer,
   rec_import_source integer, enumerator_id integer, region integer, zone integer, woreda integer, kebele integer,
+  do_you_use_fertilizer varchar, do_you_use_pesticide varchar, do_you_use_insecticide varchar,
+  do_you_use_improved_seed varchar, amount_fertilizer_utilized double precision, amount_pesticide_utilized double precision,
+  amount_insecticide_utilized double precision, amount_improved_seed_utilized double precision,
+  access_to_machinery varchar, irrigation_types varchar, has_finance_access varchar,
   create_uid integer, create_date timestamp DEFAULT '2025-01-01', write_date timestamp DEFAULT '2025-01-02');
 CREATE TABLE g2p_group_membership (id integer PRIMARY KEY, "group" integer, individual integer, start_date timestamp,
   ended_date timestamp, status varchar, is_ended boolean);
@@ -56,7 +60,20 @@ CREATE TABLE g2p_crop_information (id integer PRIMARY KEY, partner_id integer, c
   create_uid integer, create_date timestamp DEFAULT '2025-01-01', write_date timestamp DEFAULT '2025-01-01');
 CREATE TABLE g2p_illness_type (id integer PRIMARY KEY, name varchar);
 CREATE TABLE g2p_crop_information_g2p_illness_type_rel (g2p_crop_information_id integer, g2p_illness_type_id integer);
-CREATE TABLE g2p_livestock_information (id integer PRIMARY KEY, partner_id integer);
+CREATE TABLE g2p_livestock_type (id integer PRIMARY KEY, name varchar);
+INSERT INTO g2p_livestock_type VALUES (1, 'Cattle'), (2, 'Goat');
+CREATE TABLE g2p_livestock_information (id integer PRIMARY KEY, partner_id integer, livestock_type integer,
+  number_of_livestock integer, season integer, collected_gc date, collected_ec varchar, is_diseased varchar,
+  create_uid integer, create_date timestamp DEFAULT '2025-01-01', write_date timestamp DEFAULT '2025-01-01');
+CREATE TABLE g2p_illness_type_g2p_livestock_information_rel (g2p_livestock_information_id integer, g2p_illness_type_id integer);
+CREATE TABLE g2p_water_source (id integer PRIMARY KEY, name varchar);
+INSERT INTO g2p_water_source VALUES (1, 'Rainfed'), (2, 'Well Water(GroundWater)');
+CREATE TABLE crop_water (crop_water_source_rel integer, g2p_water_source_id integer);
+CREATE TABLE livestock_water (livestock_water_source_rel integer, g2p_water_source_id integer);
+CREATE TABLE g2p_machinery (id integer PRIMARY KEY, name varchar);
+CREATE TABLE g2p_machinery_res_partner_rel (res_partner_id integer, g2p_machinery_id integer);
+CREATE TABLE g2p_finance_access (id integer PRIMARY KEY, name varchar);
+CREATE TABLE g2p_finance_access_res_partner_rel (res_partner_id integer, g2p_finance_access_id integer);
 CREATE INDEX ON g2p_group_membership (individual);
 CREATE INDEX ON g2p_group_membership ("group");
 CREATE INDEX ON g2p_phone_number (partner_id);

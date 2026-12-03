@@ -18,7 +18,7 @@ import pytest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 TEST_PG = os.environ.get("TEST_PG")
-TABLES = ["households", "farmers", "household_members", "farmer_phones", "lands", "crops"]
+TABLES = ["households", "farmers", "household_members", "farmer_phones", "lands", "crops", "livestocks", "farm_inputs"]
 QUEUES = ["g2p_functional_id_generation_queue", "g2p_completion_score_computation_queue"]
 
 
@@ -87,7 +87,9 @@ class World:
     def reset(self):
         cur = self.gen1.cursor()
         cur.execute("TRUNCATE res_partner, g2p_group_membership, g2p_group_membership_g2p_group_membership_kind_rel, "
-                    "g2p_reg_id, g2p_phone_number, g2p_land_information, g2p_crop_information, ir_config_parameter, "
+                    "g2p_reg_id, g2p_phone_number, g2p_land_information, g2p_crop_information, g2p_livestock_information, "
+                    "g2p_illness_type_g2p_livestock_information_rel, crop_water, livestock_water, "
+                    "g2p_machinery_res_partner_rel, g2p_finance_access_res_partner_rel, ir_config_parameter, "
                     "res_users, mail_message, mail_tracking_value, ir_model_fields, ir_model_fields_selection")
         cur.execute("INSERT INTO ir_config_parameter (key, value) VALUES ('database.uuid', 'gen1-uuid')")
         cur = self.gen2.cursor()

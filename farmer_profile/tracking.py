@@ -164,7 +164,8 @@ def retire(engine, planned_keys):
 
 # The registry's tables of the migrated kinds (solo_* are a household and a member)
 REGISTERS = {"farmer": "Farmer", "household": "Household", "member": "HouseholdMember", "phone": "FarmerPhone",
-             "land": "Land", "crop": "Crop", "solo_household": "Household", "solo_member": "HouseholdMember"}
+             "land": "Land", "crop": "Crop", "livestock": "Livestock", "farm_inputs": "FarmInputs",
+             "solo_household": "Household", "solo_member": "HouseholdMember"}
 
 
 def history_tables(models) -> list[str]:
@@ -272,7 +273,9 @@ def links(unit, data, gen2_ids) -> list[tuple]:
     dropped phone, a skipped crop) is not among them."""
     wanted = [(kind, row["id"], record_id(kind, row["id"])) for kind, part in (
         ("household", "households"), ("farmer", "farmers"), ("member", "memberships"), ("phone", "phones"),
-        ("land", "lands"), ("crop", "crops")) for row in data[part]]
+        ("land", "lands"), ("crop", "crops"), ("livestock", "livestock")) for row in data[part]]
+    # farm inputs are the farmer's answers: their Odoo id is the farmer's
+    wanted += [("farm_inputs", f["id"], record_id("farm_inputs", f["id"])) for f in data["farmers"]]
     if not unit.households:
         for f in unit.farmers:
             wanted += [("solo_household", f, record_id("household", f"solo-{f}")),
