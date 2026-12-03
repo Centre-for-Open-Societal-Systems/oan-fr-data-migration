@@ -235,6 +235,15 @@ def test_verify_and_health_after_a_rerun(world):
     assert code == 0 and "edited in the registry" in out, out[-4000:]
 
 
+def test_verify_lists_a_household_whose_members_changed_before_a_rerun(world):
+    start(world)
+    CHANGES["leaves the household"](world)  # no migrate.py since: household-9001 is still LOADED
+    code, out = world.verify()
+    lines = out.splitlines()
+    at = [i for i, line in enumerate(lines) if "no household changed in farmer profile since the last run" in line]
+    assert at and "household-9001" in lines[at[0] + 1], out[-4000:]  # the households, on the next line
+
+
 def test_the_report_lists_them(world):
     start(world)
     world.edited("farmers", "first_name = 'Abebe12'")
