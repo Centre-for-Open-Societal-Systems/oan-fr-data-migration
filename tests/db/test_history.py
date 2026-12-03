@@ -188,3 +188,24 @@ def test_photos_are_kept_once(hist):
                   "ORDER BY gen1_line_id") == [("sha256", False, True), ("resized", True, None),
                                                ("sha256", False, True), ("resized", True, None)]
     assert w.one("SELECT count(*) FROM migration.gen1_change_log_line") == 4
+
+
+def test_the_delta_after_the_history(hist):
+    """#23: the history's versions are not records of a household for the delta: one that changed, and
+    one that is no longer in Gen1, are brought without touching them."""
+    w = hist
+    w.farmers(4)
+    w.household(900, 1, 2)
+    assert w.migrate()[0] == 0
+    code, out = history(w, "apply")
+    assert code == 0, out
+    versions = w.one("SELECT count(*) FROM migration.history_version")
+    assert versions
+    w.source("UPDATE g2p_group_membership SET is_ended = true WHERE individual = 2")  # household-900 changes
+    w.source("UPDATE res_partner SET active = false WHERE id = 4")                     # solo-4 is gone
+    code, out = w.migrate()
+    assert code == 0, out[-4000:]
+    farmer4 = w.one("SELECT gen2_id FROM migration.migrated_record WHERE kind = 'farmer' AND odoo_id = 4")
+    assert w.one("SELECT record_status FROM g2p_register_farmers WHERE internal_record_id = %s", farmer4) == "INACTIVE"
+    assert w.one("SELECT count(*) FROM migration.history_version") == versions
+    assert w.one("SELECT count(*) FROM migration.migrated_record WHERE kind LIKE 'history%%'") == 0

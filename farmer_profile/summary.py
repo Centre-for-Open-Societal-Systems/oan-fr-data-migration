@@ -101,7 +101,8 @@ def migration(info: dict, data: dict, source_fields: list, target_cols: list, is
         add(f"Failed households ({len(failed)}): left out, nothing of them is in the registry")
         for h in failed[:MAX_LISTED]:
             farmers = ", ".join(map(str, h["farmer_ids"] or []))
-            add(f"  {h['household_key']} (farmers {farmers[:60]}): {h['error_class']}: {(h['error'] or '').splitlines()[0][:160]}")
+            why = (h["error"] or "").strip().splitlines()  # an exception may have no message
+            add(f"  {h['household_key']} (farmers {farmers[:60]}): {h['error_class']}" + (f": {why[0][:160]}" if why else ""))
         if len(failed) > MAX_LISTED:
             add(f"  ... {len(failed) - MAX_LISTED} more in migration-report.xlsx")
         add("  Fix them in farmer profile and run the same command again.")

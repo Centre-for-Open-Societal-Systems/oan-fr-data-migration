@@ -347,7 +347,8 @@ class Loader:
             return _retrying("the batch could not be written", self.log, lambda: self._write(outcomes)), list(outcomes)
         except _DATA_ERRORS as exc:
             if len(outcomes) == 1:
-                outcomes[0].update(do="failed", error_class=type(exc).__name__, error=str(exc).strip(), trace="")
+                outcomes[0].update(do="failed", error_class=type(exc).__name__, error=str(exc).strip() or type(exc).__name__,
+                                   trace="")
                 return {}, []
         middle = len(outcomes) // 2
         counts, loaded = self.load(outcomes[:middle])
@@ -391,7 +392,8 @@ class Loader:
             return _retrying("the batch could not be written", self.log, lambda: self._update(outcomes)), list(outcomes)
         except _DATA_ERRORS as exc:
             if len(outcomes) == 1:
-                outcomes[0].update(do="failed", error_class=type(exc).__name__, error=str(exc).strip(), trace="")
+                outcomes[0].update(do="failed", error_class=type(exc).__name__, error=str(exc).strip() or type(exc).__name__,
+                                   trace="")
                 return {}, []
         for o in outcomes:  # a conflict found in the failed attempt is looked for again
             if o["do"] == "conflict":

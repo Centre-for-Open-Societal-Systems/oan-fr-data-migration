@@ -81,7 +81,7 @@ def main(argv=None):
                 status = state.progress.get(unit.key, ("",))[0] if tracked else ""
                 plan = state.plan(unit)
                 if status in ("FAILED", "CHANGED", "CONFLICT") or plan["do"] == "recomposed":
-                    left_out[status or "CHANGED"].append(unit.key)
+                    left_out["CHANGED" if plan["do"] == "recomposed" else status].append(unit.key)
                     continue
                 if error is not None:
                     unreadable.append(unit.key)
