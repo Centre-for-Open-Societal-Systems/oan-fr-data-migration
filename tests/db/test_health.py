@@ -213,10 +213,50 @@ def test_values_written_as_other(world):
     world.migrate()
     world.health()
     metric = "Written as Other: Gen2 has no code for the value"
-    assert world.measured(metric, "farmer", "hh_income") == (1, None, "AMBER")
-    assert world.measured(metric, "crop", "illness_type") == (1, None, "AMBER")
+    assert world.measured(metric, "", None) == (2, None, "AMBER")
+    assert world.measured(metric, "farmer", "hh_income")[0] == 1
+    assert world.measured(metric, "crop", "illness_type")[0] == 1
     assert world.rows("SELECT 1 FROM migration_report.measure WHERE metric LIKE 'Left empty: no Gen2 code%%' "
                       "AND split_value = 'hh_income'") == []
+
+
+def test_people_who_are_not_farmers_are_household_members_only(world):
+    """#28 and #32: someone who answered no to "Are you a farmer?" has a member record with their details,
+    and no Farmer record; every person is counted once."""
+    from farmer_profile.transform import record_id
+    world.farmers(4)
+    world.household(900, 1, 2)
+    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id IN (2, 4)")  # one in a household, one alone
+    world.source("UPDATE res_partner SET is_farmer = 'yes', martial_status = 'married' WHERE id = 1")
+    world.source("UPDATE res_partner SET martial_status = 'married' WHERE id = 2")
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 2, 1, '1234 5678 9012')")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert {o for (o,) in world.rows("SELECT odoo_id FROM migration.migrated_record WHERE kind = 'farmer'")} == {1, 3}
+    member = world.rows("SELECT foundational_id, marital_status, phone_numbers::text FROM g2p_register_household_members "
+                        "WHERE internal_record_id = %s", record_id("member", 900002))[0]
+    assert member[:2] == ("123456789012", "MARRIED") and "0911000002" in member[2].replace("+251", "0")
+    # the head's member record has the same details as their Farmer record
+    assert world.rows("SELECT m.marital_status, m.phone_numbers::text = f.phone_numbers::text FROM "
+                      "g2p_register_household_members m, g2p_register_farmers f WHERE m.internal_record_id = %s "
+                      "AND f.internal_record_id = %s", record_id("member", 900001), record_id("farmer", 1)) == [("MARRIED", True)]
+    assert world.one("SELECT count(*) FROM g2p_register_lands") == 4  # farmers 1 and 3: the others' are left out
+    code, out = world.verify()
+    assert code == 0, out[-4000:]
+    world.health()
+    assert world.measured("People: in Gen2 once, as a Farmer or a household member", "person") == (4, 4, "GREEN")
+    assert world.measured("Farmers (a farmer: yes or not answered): Farmer records", "person") == (2, 2, "GREEN")
+    assert world.measured("Not farmers (a farmer: no): household members only", "person") == (2, 2, "GREEN")
+    assert world.measured("Farmer records of people who are not farmers", "farmer")[::2] == (0, "GREEN")
+    assert groups(world, "farmer") == {"loaded": 2, "out_of_scope": 2}
+    assert groups(world, "phone") == {"loaded": 2, "out_of_scope": 2}
+    assert groups(world, "land") == {"loaded": 4, "left_out": 4}
+    assert world.measured("Lands and crops left out: not a farmer")[0] == 4
+    assert world.measured("Values lost without a reason", "member")[::2] == (0, "GREEN")
+    # a Farmer record of someone who is not a farmer blocks sign-off
+    world.rows("UPDATE g2p_register_farmers SET is_farmer = false WHERE internal_record_id = %s", record_id("farmer", 3))
+    world.health()
+    assert world.measured("Farmer records of people who are not farmers", "farmer")[::2] == (1, "RED")
 
 
 def test_no_personal_data(world):
@@ -390,7 +430,7 @@ def test_the_overview_counts_checks(world):
     ws = workbook(world)["Overview"]
     rows = {r[0].value: [c.value for c in r] for r in ws.iter_rows() if r[0].value in (
         "Reconciliation", "Run health", "Quality", "IDs", "Total")}
-    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 30, "Run health": 10, "Quality": 15, "IDs": 15, "Total": 70}
+    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 34, "Run health": 10, "Quality": 17, "IDs": 15, "Total": 76}
     for v in rows.values():
         assert sum(v[2:6]) == v[6]
 

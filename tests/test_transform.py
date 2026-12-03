@@ -104,6 +104,53 @@ def test_free_text_answers_that_are_not_an_object(transformer):
         assert got == ([("dropped", "additional_g2p_info", None, "not a JSON object: left out")] if reported else []), text
 
 
+def test_only_farmers_get_a_farmer_record(transformer):
+    from farmer_profile.transform import NOT_A_FARMER
+    head = farmer(1, is_farmer="yes", kebele_code="ET010101101001", martial_status="Married")
+    wife = farmer(2, is_farmer="no", farmer_id="FR-0000000002", martial_status="Married", education="primary",
+                  kebele_code="ET010101101001")
+    child = farmer(3, is_farmer=None)                       # not answered: a farmer
+    alone = farmer(4, is_farmer="No")                       # in no household
+    out = transformer(data(
+        [head, wife, child, alone], households=[{"id": 900}],
+        memberships=[{"id": 11, "household_id": 900, "farmer_id": 1, "kinds": "Head"},
+                     {"id": 12, "household_id": 900, "farmer_id": 2, "kinds": "Wife - Head"},
+                     {"id": 13, "household_id": 900, "farmer_id": 3, "kinds": "Son"}],
+        ids=[{"partner_id": 2, "id_type": "UID", "value": "1234 5678 9012"}],
+        phones=[phone(21, 2, "0911000002", "primary"), phone(22, 2, "bad")],
+        lands=[land(31, 2)], crops=[crop(41, 2, "Teff")]))
+    from farmer_profile.transform import record_id
+    assert {f["internal_record_id"] for f in out.farmers} == {record_id("farmer", 1), record_id("farmer", 3)}
+    # every person is a member: the wife in household 900, the one alone in a household of their own
+    assert len(out.households) == 2 and len(out.members) == 4
+    wife_row = next(m for m in out.members if m["internal_record_id"] == record_id("member", 12))
+    assert wife_row["foundational_id"] == "123456789012" and wife_row["marital_status"] == "MARRIED"
+    assert wife_row["education_level"] == "PRIMARY" and wife_row["geo_lowest_level_value_id"] == \
+        transformer.geo.pcode("kebele", "ET010101101001") and wife_row["geo_code_hierarchy_json"]
+    assert [n["number"][-4:] for n in wife_row["phone_numbers"]] == ["0002"] and wife_row["phone_numbers"][0]["is_primary"]
+    # a non-farmer's phone is on the member record only; the land and crop have nowhere to go
+    assert not out.phones and not out.lands and not out.crops
+    got = {(i.severity, i.entity, i.odoo_id, i.field, i.reason) for i in out.issues}
+    assert ("skipped", "land", 31, "partner_id", NOT_A_FARMER) in got and ("skipped", "crop", 41, "partner_id", NOT_A_FARMER) in got
+    assert {(i.entity, i.odoo_id) for i in out.issues if i.field == "is_farmer"} == {("household_member", 2), ("household_member", 4)}
+    assert [(i.entity, i.odoo_id, i.value) for i in out.issues if i.field == "farmer_id"] == [("household_member", 2, None)]
+    # the unreadable number is reported once, as a phone
+    assert [i.odoo_id for i in out.issues if i.field == "phone_no"] == [22]
+
+
+def test_a_farmers_details_are_reported_once(transformer):
+    out = transformer(data([farmer(1, martial_status="Unknown status", kebele_code="ET999999999999")],
+                           ids=[{"partner_id": 1, "id_type": "UID", "value": "12"}]))
+    member = out.members[0]
+    f = out.farmers[0]
+    for column in ("foundational_id", "marital_status", "geo_lowest_level_value_id", "phone_numbers"):
+        assert member[column] == f[column], column
+    # the household's own location is reported for the household
+    person = sorted((i.entity, i.field) for i in out.issues if i.entity != "household"
+                    and i.field in ("martial_status", "foundational_id", "location"))
+    assert person == [("farmer", "foundational_id"), ("farmer", "location"), ("farmer", "martial_status")]
+
+
 def test_disabled_farmer_is_inactive(transformer):
     f = transformer(data([farmer(1, disabled=datetime(2025, 3, 1), disabled_reason="dead")])).farmers[0]
     assert f["record_status"] == "INACTIVE" and f["record_status_reason"] == "dead"

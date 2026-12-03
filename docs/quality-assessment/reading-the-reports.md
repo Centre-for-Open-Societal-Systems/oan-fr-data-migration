@@ -82,12 +82,12 @@ without a target is a number to know (INFO), and not a check.
 
 | Area | What it is about | Metrics | Checks |
 |---|---|---|---|
-| Reconciliation | Is every Gen1 record accounted for? It counts where each one ended up. | 15 | 30 |
+| Reconciliation | Is every Gen1 record accounted for? It counts where each one ended up. | 19 | 34 |
 | Run health | Did the loads finish, what failed, and has Gen2 given out numbers and calculated scores? | 27 | 10 |
-| Quality | Are the values in Gen2 right and complete, and are the records linked correctly? | 27 | 15 |
+| Quality | Are the values in Gen2 right and complete, and are the records linked correctly? | 29 | 17 |
 | IDs | Can every record be traced back to Gen1, and did the IDs people use come across? | 12 | 15 |
 | By region, source and status | Is one group of farmers worse off than the others? | 1 | none |
-| **Total** | | **82** | **70** |
+| **Total** | | **88** | **76** |
 
 The numbers are always the same. The colours on the Overview add up to the checks. The metrics of each
 area are listed below, all of them, under the names they have in the workbook.
@@ -128,10 +128,10 @@ The rules for out of scope are:
 
 | Kind of record | Not migrated when |
 |---|---|
-| Farmer | The farmer is archived in Gen1 |
+| Farmer | The farmer is archived in Gen1, or answered no to "Are you a farmer?" (a household member only) |
 | Household | No active farmer is in it |
 | Member | The membership has ended, or no active farmer is in the household |
-| Phone | The number is disabled, or the farmer is archived |
+| Phone | The number is disabled, or the farmer is archived; a person who is not a farmer has their numbers on their household member record |
 | Land, crop | The farmer is archived |
 
 **Draft, rejected, update-requested and disabled farmers are in scope and are migrated.** Whether archived
@@ -165,6 +165,10 @@ doesn't have.
 | Deleted from Gen1 since, set inactive | none |  | These records were loaded, and deleted from Gen1 afterwards. A later load gave them the status INACTIVE in Gen2, or a person decided to keep them as they are. |  |
 | Deleted from Gen1 since, still active | 0 | **yes** | These records were loaded, and deleted from Gen1 afterwards, but are still active in Gen2. | Run migrate with --all: at its end it sets them inactive. If they stay, see 'Conflicts not settled' on the sheet Run health. |
 | Made for lone farmers | none |  | In Gen2 every farmer needs a household. The migration makes one for a farmer who has none in Gen1. |  |
+| People: in Gen2 once, as a Farmer or a household member | 100% |  | Every active person in Gen1, against Gen2's Farmer records and the household member records of the people who are not farmers. It is not Farmers plus Members: most farmers have both records. It shows that every person arrived, whichever record they became. | Look at the two lines below it, and at the sheet Reconciliation for farmers and members. |
+| Farmers (a farmer: yes or not answered): Farmer records | 100% |  | The people whose answer to 'Are you a farmer?' is yes or empty in Gen1, against the Farmer records in Gen2. | Look at the farmer rows of the sheet Reconciliation: they show where the rest are. |
+| Not farmers (a farmer: no): household members only | 100% |  | The people who answered no to 'Are you a farmer?' in Gen1. They have a household member record in Gen2 and no Farmer record. | Look at the member rows of the sheet Reconciliation: they show where the rest are. |
+| Farmer records of people who are not farmers | 0 | **yes** | Farmer records in Gen2 whose 'Is a farmer' is no. The migration makes none: someone who is not a farmer is a household member only. | Find out how they got there before signing off. |
 
 ### Run health
 
@@ -208,8 +212,8 @@ failed.
 
 Are the values in Gen2 right and complete, and are the records linked correctly?
 
-It has 15 checks: 2 that come from `verify`; values lost without a reason, for farmers, phones, lands and
-crops; 7 rules about links, heads and primary phones; and 2 about shared Fayda IDs.
+It has 17 checks: 2 that come from `verify`; values lost without a reason, for farmers, household members,
+phones, lands and crops; values written as Other; 7 rules about links, heads and primary phones; and 2 about shared Fayda IDs.
 
 What needs attention comes first. The sheet can be filtered by **Result** or **Metric**.
 
@@ -221,11 +225,13 @@ What needs attention comes first. The sheet can be filtered by **Result** or **M
 | Values lost without a reason | 0 |  | These values are in Gen1, are empty in Gen2, and no reason was recorded. | Ask the migration team to find out why. |
 | Left empty: not in Master Data | none |  | The value in Gen1 is not on Gen2's list of allowed values, so the field is empty in Gen2. | Before the production load: add the value to Master Data, or accept that it is left empty. |
 | Left empty: no Gen2 code for the value | none |  | The migration does not know which Gen2 value this Gen1 value corresponds to, so the field is empty in Gen2. | Before the production load: add the value to the migration's mapping, or accept that it is left empty. |
+| Written as Other: Gen2 has no code for the value | 0 |  | Gen2 has no code for the value in Gen1, so the field holds Gen2's catch-all Other code: AGENT_OTHER for a crop disease, SOI_OTHERS for an income, whose name is then in the Other source of income box. | Before the production load: add the value to Master Data and to the migration's mapping. Once the Gen1 values are in Master Data (openg2p-data PR 91), this should be 0. |
 | Locations placed at a higher level | none |  | The kebele is not in Master Data, so the record is placed at its woreda, zone or region. | Before the production load: add the kebele to Master Data, or accept it. |
 | Locations left empty | none |  | No part of the location is in Master Data, so the record has no location in Gen2. | Before the production load: add the location to Master Data, or accept it. |
 | Phone numbers left out: not readable | none |  | These are not valid Ethiopian phone numbers, so they are not in Gen2. | Correct them in Gen1 before the production load, or accept it. |
 | Phone numbers left out: the farmer has it already | none |  | A farmer had the same number twice in Gen1. It is in Gen2 once. |  |
 | Map shapes left out | none |  | The map shape of these lands could not be used, so the land is in Gen2 without it. | Correct it in Gen1 before the production load, or accept it. |
+| Lands and crops left out: not a farmer | none |  | These lands and crops belong to someone who answered no to 'Are you a farmer?' in Gen1. They are in Gen2 as a household member only, and Gen2 keeps lands on a Farmer record. | Before the production load: correct the answer in Gen1 if the person is a farmer, or accept it. |
 | Crops left out: the farmer has no land | none |  | In Gen2 a crop belongs to a land. These crops belong to a farmer who has no land, so they are not in Gen2. | Add the land in Gen1 before the production load, or accept it. |
 | Lands over 100 ha, kept as they are | none |  | These lands are very large, perhaps because of a wrong unit in Gen1. They are in Gen2 as Gen1 has them. |  |
 | Farmers without their household | 0 | **yes** | These farmers are linked to a household that is not in Gen2. | Ask the migration team to find out why. |

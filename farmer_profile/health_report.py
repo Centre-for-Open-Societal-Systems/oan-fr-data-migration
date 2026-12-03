@@ -173,6 +173,17 @@ def _reconciliation(ws, measures, where):
     for m in reasons:
         ws.append([m.record_type, None, m.count, m.split_value])
         where[id(m)] = ("Reconciliation", f"C{ws.max_row}")
+    people = [m for m in measures if m.area == H.RECONCILIATION and m.metric in H.PEOPLE]
+    if people:
+        ws.append([])
+        ws.append(["People", "Result", "In Gen2", "In Gen1"])
+        ws.cell(ws.max_row, 1).font = Font(bold=True)
+        for m in people:
+            ws.append([m.metric, m.result, m.count, m.total])
+            where[id(m)] = ("Reconciliation", f"C{ws.max_row}")
+            if m.result in (H.RED, H.AMBER):
+                ws.cell(ws.max_row, 3).fill = PatternFill("solid", fgColor=_FILLS[m.result])
+    ws.append([])
     ws.append(["Draft, rejected and disabled farmers are in scope: they are migrated"])
     _wrapped(ws, set(range(1, 20)))
     for row in ws.iter_rows(min_row=len(rows) + 2):  # the lines below the table run on
