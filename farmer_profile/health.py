@@ -26,7 +26,7 @@ from sqlalchemy import text
 from . import fieldmap as F
 from . import farmer_ids, source, tracking
 from .load import copy_data
-from .transform import LARGE_PARCEL_HA, NOT_A_FARMER, WRITTEN_AS_OTHER, record_id
+from .transform import ID_TYPES, LARGE_PARCEL_HA, NOT_A_FARMER, WRITTEN_AS_OTHER, record_id
 
 SCHEMA_SQL = Path(__file__).resolve().parents[1] / "deploy" / "migration-report-schema.sql"
 GREEN, AMBER, RED, INFO, NOT_CHECKED = "GREEN", "AMBER", "RED", "INFO", "NOT CHECKED"
@@ -253,7 +253,7 @@ class Health:
               why text, gen2_id text) ON COMMIT DROP;
             CREATE TEMP TABLE h_made (kind text, gen2_id text) ON COMMIT DROP;
             CREATE TEMP TABLE h_person (farmer_id bigint, region text, source text, state text, legacy_number text,
-              uid text, fan text, rid text, odk text) ON COMMIT DROP;
+              uid text, fan text, rid text, odk text, mavuno text, other_ids int) ON COMMIT DROP;
             CREATE TEMP TABLE h_land (odoo_id bigint, land_id text) ON COMMIT DROP;""")
         self.cur.copy_expert("COPY h_farmer_unit FROM STDIN", io.StringIO(copy_data(
             (f, u.key) for u in planned for f in u.farmers)))
@@ -288,9 +288,12 @@ class Health:
         self.copy("h_person", f"""
             SELECT p.id, reg.name, src.name, coalesce(p.state, '(none)'), {farmer_ids.trimmed_sql('p.farmer_id')},
                    nullif(replace({first('UID')}, ' ', ''), ''), nullif(replace({first('FAN')}, ' ', ''), ''),
-                   nullif({first('RID')}, ''), nullif({first('Farmer ODK ACK ID')}, '')
+                   nullif({first('RID')}, ''), nullif({first('Farmer ODK ACK ID')}, ''),
+                   nullif({first('Mavuno Farmer ID')}, ''),
+                   (SELECT count(*) FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type
+                     WHERE r.partner_id = p.id AND t.name NOT IN %s)
               FROM res_partner p LEFT JOIN g2p_region reg ON reg.id = p.region
-              LEFT JOIN g2p_import_source src ON src.id = p.rec_import_source WHERE {people}""", (extra,))
+              LEFT JOIN g2p_import_source src ON src.id = p.rec_import_source WHERE {people}""", (ID_TYPES, extra))
         self.copy("h_land", "SELECT id, land_id FROM g2p_land_information WHERE coalesce(land_id, '') <> ''")
         for t in ("h_farmer_unit", "h_household_unit", "h_gen1", "h_person", "h_land"):
             self.cur.execute(f"ANALYZE {t}")
@@ -704,12 +707,15 @@ class Health:
                 # written with or without spaces
                 ("Fayda IDs (UID or FAN) that arrived", "coalesce(p.uid, p.fan)", None, False),
                 ("RIDs that arrived", "p.rid", "= r.rid", False),
-                ("ODK farmer IDs that arrived", "p.odk", "= r.odk_farmer_id", False)):
+                ("ODK farmer IDs that arrived", "p.odk", "= r.odk_farmer_id", False),
+                ("Mavuno Farmer IDs that arrived", "p.mavuno", "= r.pula_id", False)):
             same = f"{gen1} {same_as}" if same_as else "replace(r.foundational_id, ' ', '') IN (p.uid, p.fan)"
             same, all_ = self.rows(f"SELECT count(*) FILTER (WHERE {same}), count({gen1}) {base}")[0]
             self.all_of(IDS, metric, same, all_, blocking=blocking, record_type="farmer")
         lost = self.one(f"SELECT count(*) FILTER (WHERE p.uid IS NOT NULL AND p.fan IS NOT NULL) {base}")
         self.add(IDS, "FANs not carried: the farmer has a UID too", lost, record_type="farmer")
+        other = self.one(f"SELECT coalesce(sum(p.other_ids), 0) {base}")
+        self.add(IDS, "Gen1 IDs not carried: their type has no Gen2 column (PSUT, ...)", int(other), record_type="farmer")
         shape = f"^{farmer_ids.PREFIX}[0-9]{{{farmer_ids.DIGITS}}}$"
         odd, all_ = self.rows(f"SELECT count(*) FILTER (WHERE p.legacy_number !~ %s), count(p.legacy_number) {base}",
                               (shape,))[0]

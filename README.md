@@ -797,8 +797,20 @@ These are reported per record, so each can be revisited:
 - **Household head.** The head is taken from the `Head` membership. If there
   isn't exactly one, it is the member marked household head, else the first
   member.
-- **Local names.** Gen2 keeps one set of local names. The Amharic names are
-  kept, or else the names in the farmer's own language (`*_other`).
+- **Names and language.** The name in Amharic (`*_amh`) goes to
+  `first_name_amharic`, `father_name_amharic` and `grandfather_name_amharic`;
+  the name in the farmer's own language (`*_other`) to `first_name_local`,
+  `middle_name_local` and `last_name_local`, for farmers and household
+  members alike. `primary_Language` is the farmer's language:
+  `mother_tongue` and `language_spoken` (the language of the `*_local`
+  names). `local_language` is left empty. A farmer whose `*_local` names
+  Gen2's form would refuse for that language (Amharic or Tigrinya names not
+  in Ge'ez script, or names without a language) is reported as "check".
+- **IDs.** Each Gen1 ID type has its Gen2 column: UID or FAN (below), RID
+  `rid`, the ODK ack ids `odk_farmer_id` and `odk_member_id`, Mavuno Farmer ID
+  `pula_id`. An ID of any other type (PSUT) has no column: it is reported as
+  "dropped", naming the type, never the value. A person with two different IDs
+  of one type keeps the first, and is reported as "check".
 - **Record status.** Every Odoo state is migrated, kept in `legacy_state`.
   Gen2 has no draft or rejected status, so only an approved farmer (or one
   approved with a change asked for since, `update_requested`) is `ACTIVE`. A

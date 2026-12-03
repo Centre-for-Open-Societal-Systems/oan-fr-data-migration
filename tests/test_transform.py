@@ -54,11 +54,52 @@ def test_farmer_alone_gets_a_household_and_names(transformer):
     assert any(i.field == "household" for i in out.issues)
 
 
-def test_other_language_names_used_when_no_amharic(transformer):
-    f = transformer(data([farmer(1, first_name_other="Caalaa", language="Afaan Oromoo")])).farmers[0]
-    assert f["first_name_local"] == "Caalaa" and f["language_spoken"] == "AFAAN_OROMO"
-    f = transformer(data([farmer(1, first_name_amh="አበበ", first_name_other="Caalaa")])).farmers[0]
-    assert f["first_name_local"] == "አበበ" and f["language_spoken"] == "AMHARIC"
+def test_names_in_amharic_and_in_the_farmers_language_are_both_kept(transformer):
+    """Issue #35: each set of names in its own columns; primary_Language is the farmer's language."""
+    amharic = dict(first_name_amh="አበበ", family_name_amh="ከበደ", gf_name_amh="ቶላ")
+    other = dict(first_name_other="Caalaa", family_name_other="Gammachuu", gf_name_other="Tolaa")
+    for names, language in ((amharic, "Amharic"), (other, "Afaan Oromoo"), ({**amharic, **other}, "Afaan Oromoo")):
+        out = transformer(data([farmer(1, language=language, **names)]))
+        f, m = out.farmers[0], out.members[0]
+        for row in (f, m):
+            assert [row[k] for k in ("first_name_amharic", "father_name_amharic", "grandfather_name_amharic")] == \
+                [names.get(k) for k in ("first_name_amh", "family_name_amh", "gf_name_amh")]
+            assert [row[k] for k in ("first_name_local", "middle_name_local", "last_name_local")] == \
+                [names.get(k) for k in ("first_name_other", "family_name_other", "gf_name_other")]
+        code = "AMHARIC" if language == "Amharic" else "AFAAN_OROMO"
+        assert (f["mother_tongue"], f["language_spoken"], f["local_language"]) == (code, code, None)
+        assert not [i for i in out.issues if i.field == "first_name_other"]
+
+
+def test_names_gen2_would_refuse_for_their_language_are_kept_and_reported(transformer):
+    """Gen2's form wants Amharic names in Ge'ez script, and a language for names in the farmer's language."""
+    out = transformer(data([farmer(1, first_name_other="Caalaa", language="Amharic")]))
+    assert out.farmers[0]["first_name_local"] == "Caalaa"
+    assert [(i.severity, i.field) for i in out.issues if i.field == "first_name_other"] == [("check", "first_name_other")]
+    out = transformer(data([farmer(1, first_name_other="Caalaa")]))
+    assert [i.reason for i in out.issues if i.field == "first_name_other"] == [
+        "Farmer's language: the name is entered in the farmer's language, but no language is chosen. "
+        "Choose the language it is written in."]
+
+
+def test_ids_of_a_type_without_a_gen2_column_are_reported_not_their_value(transformer):
+    """Issue #42."""
+    out = transformer(data([farmer(1)], ids=reg_ids(1, **{"PSUT": "998877", "Mavuno Farmer ID": "MV-1"})))
+    assert out.farmers[0]["pula_id"] == "MV-1"
+    assert [(i.severity, i.entity, i.odoo_id, i.field, i.value, i.reason) for i in out.issues if i.field == "reg_ids"] == \
+        [("dropped", "farmer", 1, "reg_ids", "PSUT", "no Gen2 column for this ID type")]
+
+
+def test_a_second_id_of_a_type_keeps_the_first_and_is_reported(transformer):
+    """Issue #42: the same value twice (spaces aside) is not reported."""
+    ids = [{"partner_id": 1, "id_type": "UID", "value": v} for v in ("123456789012", "1234 5678 9012", "999988887777")]
+    out = transformer(data([farmer(1)], ids=ids))
+    assert out.farmers[0]["foundational_id"] == "123456789012"
+    assert [(i.severity, i.value, i.reason) for i in out.issues if i.field == "reg_ids"] == \
+        [("check", "UID", "more than one UID: the first is kept")]
+    # nothing is reported for a person who is not migrated
+    out = transformer(data([farmer(1)], ids=[{"partner_id": 2, "id_type": "PSUT", "value": "1"}]))
+    assert not [i for i in out.issues if i.field == "reg_ids"]
 
 
 def test_free_text_answers_go_to_their_columns(transformer):

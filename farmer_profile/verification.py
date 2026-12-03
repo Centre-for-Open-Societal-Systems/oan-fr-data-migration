@@ -124,8 +124,13 @@ class Direct:
         fids = {f["id"]: record_id("farmer", f["id"]) for f in farmers}
         q = lambda sql, **p: conn.execute(text(sql), p).mappings().all()
         got = {r["internal_record_id"]: r for r in q(
-            "SELECT internal_record_id, first_name, middle_name, last_name, gender, birth_date "
+            "SELECT internal_record_id, first_name, middle_name, last_name, gender, birth_date, first_name_amharic, "
+            "father_name_amharic, grandfather_name_amharic, first_name_local, middle_name_local, last_name_local, pula_id "
             "FROM g2p_register_farmers WHERE internal_record_id = ANY(:ids)", ids=list(fids.values()))}
+        mavuno = {}  # the first Mavuno ID of each person
+        for r in data["ids"]:
+            if r["id_type"] == "Mavuno Farmer ID":
+                mavuno.setdefault(r["partner_id"], r["value"])
         lands = {r["farmer"]: r for r in q(
             "SELECT link_internal_record_id AS farmer, count(*) AS n, coalesce(sum(land_size), 0) AS area "
             "FROM g2p_register_lands WHERE link_internal_record_id = ANY(:ids) GROUP BY 1", ids=list(fids.values()))}
@@ -160,7 +165,15 @@ class Direct:
             for label, a, b in (("first name = given_name", f["given_name"], t["first_name"]),
                                 ("middle name = family_name", f["family_name"], t["middle_name"]),
                                 ("last name = gf_name_eng", f["gf_name_eng"], t["last_name"]),
-                                ("birth date = birthdate", f["birthdate"], t["birth_date"])):
+                                ("birth date = birthdate", f["birthdate"], t["birth_date"]),
+                                ("Amharic first name = first_name_amh", f["first_name_amh"], t["first_name_amharic"]),
+                                ("Amharic father's name = family_name_amh", f["family_name_amh"], t["father_name_amharic"]),
+                                ("Amharic grandfather's name = gf_name_amh", f["gf_name_amh"], t["grandfather_name_amharic"]),
+                                ("own-language first name = first_name_other", f["first_name_other"], t["first_name_local"]),
+                                ("own-language father's name = family_name_other", f["family_name_other"],
+                                 t["middle_name_local"]),
+                                ("own-language grandfather's name = gf_name_other", f["gf_name_other"], t["last_name_local"]),
+                                ("Pula ID = Mavuno Farmer ID", mavuno.get(f["id"]), t["pula_id"])):
                 self._count(label, norm(a) == norm(b), f"{tag}: {norm(a)!r} / {norm(b)!r}")
             if f["gender"]:
                 self._count("gender = gender", str(f["gender"]).upper() == str(t["gender"] or "").upper(),
