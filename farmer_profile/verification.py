@@ -124,15 +124,23 @@ class Direct:
         fids = {f["id"]: record_id("farmer", f["id"]) for f in farmers}
         q = lambda sql, **p: conn.execute(text(sql), p).mappings().all()
         got = {r["internal_record_id"]: r for r in q(
-            "SELECT internal_record_id, first_name, middle_name, last_name, gender, birth_date "
+            "SELECT internal_record_id, first_name, middle_name, last_name, gender, birth_date, first_name_amharic, "
+            "father_name_amharic, grandfather_name_amharic, first_name_local, middle_name_local, last_name_local, pula_id "
             "FROM g2p_register_farmers WHERE internal_record_id = ANY(:ids)", ids=list(fids.values()))}
+        mavuno = {}  # the first Mavuno ID of each person
+        for r in data["ids"]:
+            if r["id_type"] == "Mavuno Farmer ID":
+                mavuno.setdefault(r["partner_id"], r["value"])
         lands = {r["farmer"]: r for r in q(
             "SELECT link_internal_record_id AS farmer, count(*) AS n, coalesce(sum(land_size), 0) AS area "
             "FROM g2p_register_lands WHERE link_internal_record_id = ANY(:ids) GROUP BY 1", ids=list(fids.values()))}
         crops = {r["farmer"]: r["n"] for r in q(
-            "SELECT l.link_internal_record_id AS farmer, count(*) AS n FROM g2p_register_crops c "
-            "JOIN g2p_register_lands l ON l.internal_record_id = c.link_internal_record_id "
-            "WHERE l.link_internal_record_id = ANY(:ids) GROUP BY 1", ids=list(fids.values()))}
+            "SELECT link_internal_record_id AS farmer, count(*) AS n FROM g2p_register_crops "
+            "WHERE link_internal_record_id = ANY(:ids) GROUP BY 1", ids=list(fids.values()))}
+        livestock = {r["farmer"]: r["n"] for r in q(
+            "SELECT link_internal_record_id AS farmer, count(*) AS n FROM g2p_register_livestocks "
+            "WHERE link_internal_record_id = ANY(:ids) GROUP BY 1", ids=list(fids.values()))}
+        src_livestock = collections.Counter(r["partner_id"] for r in data["livestock"])
         phones = collections.defaultdict(set)
         for r in q("SELECT link_internal_record_id AS farmer, phone_number FROM g2p_register_farmer_phones "
                    "WHERE link_internal_record_id = ANY(:ids)", ids=list(fids.values())):
@@ -160,7 +168,15 @@ class Direct:
             for label, a, b in (("first name = given_name", f["given_name"], t["first_name"]),
                                 ("middle name = family_name", f["family_name"], t["middle_name"]),
                                 ("last name = gf_name_eng", f["gf_name_eng"], t["last_name"]),
-                                ("birth date = birthdate", f["birthdate"], t["birth_date"])):
+                                ("birth date = birthdate", f["birthdate"], t["birth_date"]),
+                                ("Amharic first name = first_name_amh", f["first_name_amh"], t["first_name_amharic"]),
+                                ("Amharic father's name = family_name_amh", f["family_name_amh"], t["father_name_amharic"]),
+                                ("Amharic grandfather's name = gf_name_amh", f["gf_name_amh"], t["grandfather_name_amharic"]),
+                                ("own-language first name = first_name_other", f["first_name_other"], t["first_name_local"]),
+                                ("own-language father's name = family_name_other", f["family_name_other"],
+                                 t["middle_name_local"]),
+                                ("own-language grandfather's name = gf_name_other", f["gf_name_other"], t["last_name_local"]),
+                                ("Pula ID = Mavuno Farmer ID", mavuno.get(f["id"]), t["pula_id"])):
                 self._count(label, norm(a) == norm(b), f"{tag}: {norm(a)!r} / {norm(b)!r}")
             if f["gender"]:
                 self._count("gender = gender", str(f["gender"]).upper() == str(t["gender"] or "").upper(),
@@ -171,9 +187,10 @@ class Direct:
             src_area = sum(float(l["total_land_area"] or 0) for l in src_lands[f["id"]])
             self._count("land area (sum of total_land_area)", abs(src_area - float(mine["area"])) < 1e-6,
                         f"{tag}: {src_area} / {mine['area']}")
-            want_crops = src_crops[f["id"]] if src_lands[f["id"]] else 0  # a crop needs a land
-            self._count("number of crops (farmers with land)", want_crops == crops.get(rid, 0),
-                        f"{tag}: {want_crops} / {crops.get(rid, 0)}")
+            self._count("number of crops", src_crops[f["id"]] == crops.get(rid, 0),
+                        f"{tag}: {src_crops[f['id']]} / {crops.get(rid, 0)}")
+            self._count("number of livestock records", src_livestock[f["id"]] == livestock.get(rid, 0),
+                        f"{tag}: {src_livestock[f['id']]} / {livestock.get(rid, 0)}")
             self._count("every phone number kept", src_phones[f["id"]] <= phones[rid],
                         f"{tag}: missing {sorted(src_phones[f['id']] - phones[rid])}")
 
@@ -235,7 +252,7 @@ def existing_members(engine, models, wanted) -> list:
 # -- the registry on its own --------------------------------------------------------------
 
 _LINKS = [("Farmer", "Household"), ("HouseholdMember", "Household"), ("FarmerPhone", "Farmer"),
-          ("Land", "Farmer"), ("Crop", "Land")]
+          ("Land", "Farmer"), ("Crop", "Farmer"), ("Livestock", "Farmer"), ("FarmInputs", "Farmer")]
 
 
 def structure_checks(one, models, checks, mine):

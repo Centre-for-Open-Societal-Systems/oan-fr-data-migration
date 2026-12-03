@@ -20,7 +20,8 @@ def test_prepare_runs_the_registry_hooks_without_a_database(models, pack_root):
     assert dict(zip(names, rows[0]))["record_name"]
     assert list(prepared.tables) == ["g2p_register_households", "g2p_register_farmers",  # parents first
                                      "g2p_register_household_members", "g2p_register_farmer_phones",
-                                     "g2p_register_lands", "g2p_register_crops"]
+                                     "g2p_register_lands", "g2p_register_crops", "g2p_register_livestocks",
+                                     "g2p_register_farm_inputs"]
 
 
 def test_copy_text_format():

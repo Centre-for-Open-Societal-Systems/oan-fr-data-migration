@@ -42,10 +42,12 @@ from . import load, source, tracking
 from .transform import MIGRATED_BY, NAMESPACE, record_id
 
 KINDS = {"farmer": "Farmer", "household": "Household", "solo_household": "Household", "member": "HouseholdMember",
-         "solo_member": "HouseholdMember", "phone": "FarmerPhone", "land": "Land", "crop": "Crop"}
+         "solo_member": "HouseholdMember", "phone": "FarmerPhone", "land": "Land", "crop": "Crop",
+         "livestock": "Livestock", "farm_inputs": "FarmInputs"}
 TABLES = {"Farmer": "g2p_register_farmers", "Household": "g2p_register_households",
           "HouseholdMember": "g2p_register_household_members", "FarmerPhone": "g2p_register_farmer_phones",
-          "Land": "g2p_register_lands", "Crop": "g2p_register_crops"}
+          "Land": "g2p_register_lands", "Crop": "g2p_register_crops", "Livestock": "g2p_register_livestocks",
+          "FarmInputs": "g2p_register_farm_inputs"}
 HISTORY_COLUMNS = {"history_record_id", "tab_id", "section_id", "change_request_id", "submission_id",
                    "change_request_source", "is_primary_section", "subject_internal_record_id",
                    "approved_by", "approved_at"}
@@ -463,9 +465,11 @@ class Unit:
             out[record_id("farmer", f["id"])] = [f["id"]]
             out[record_id("household", f"solo-{f['id']}")] = [f["id"]]
             out[record_id("member", f"solo-{f['id']}")] = [f["id"]]
-        for part, kind in (("phones", "phone"), ("lands", "land"), ("crops", "crop")):
+        for part, kind in (("phones", "phone"), ("lands", "land"), ("crops", "crop"), ("livestock", "livestock")):
             for r in d[part]:
                 out[record_id(kind, r["id"])] = [r["partner_id"]]
+        for f in d["farmers"]:  # the farmer's farm inputs, when made
+            out[record_id("farm_inputs", f["id"])] = [f["id"]]
         for m in d["memberships"]:
             out[record_id("member", m["id"])] = [m["farmer_id"]]
             out.setdefault(record_id("household", m["household_id"]), []).append(m["farmer_id"])
