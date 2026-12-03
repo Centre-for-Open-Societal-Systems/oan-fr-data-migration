@@ -121,7 +121,7 @@ Statuses in the document map:
 | `differs` | Size in Garage differs from Gen1 | No |
 | `not_migrated` | The land or farmer is not in `migrated_record` | No |
 | `inactive` | Archived or marked for deletion in Gen1 | No |
-| `not_image` | Not an image: out of scope | No |
+| `not_image` | Not an image: out of scope. A file Gen1 saved without a type (none, or `application/octet-stream`) is judged by its first bytes: a JPEG, PNG or WebP is migrated with that type, set in Garage by `fix-types` | No |
 | `over_slots` | No free slot left in the file's category (Gen2 shows 5 per category) | No |
 | `orphan` | A MinIO object no Gen1 file names (in `orphans.csv`) | No |
 
@@ -146,7 +146,7 @@ longer serves the MinIO release: `MINIO_IMG=minio/minio:latest` uses another.
 
 ```
 ./test_local.sh                     # Part A: 19 checks
-PYTHON=<python with boto3 and psycopg2> ./test_map_documents.sh   # Part B: 27 checks
+PYTHON=<python with boto3 and psycopg2> ./test_map_documents.sh   # Part B: 41 checks
 PYTHON=<python with minio==7.2.15> \
 FP_PYTHONS="<python with boto3==1.15.18> <python with boto3==1.35.36>" \
 REGION=us-east-1 ./test_gen2_client.sh
