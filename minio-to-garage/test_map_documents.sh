@@ -275,7 +275,31 @@ RCLONE="$RCLONE" RCLONE_CONF="$W/rclone.conf" LOG_DIR="$W/logs" "$HERE/move_to_g
 rc cat garage:documents/1754211610200-112.jpg | cmp -s - "$W/newer-112.jpg" \
   && ok "after fix-types, a catchup still brings the newer version from MinIO" || bad "catchup skipped the newer MinIO version"
 
-# 10. settings errors exit 2; no secret in the logs
+# 10. a file Gen1 saved without a type: an image by its content is migrated with that type, anything else is not
+{ printf '\xff\xd8\xff\xe0'; head -c 9000 /dev/urandom; } > "$W/files/1754211610300-113.jpg"
+mk 1754211610400-114.bin 8000
+echo "INSERT INTO storage_file VALUES
+ (113, '1754211610300.jpg', '1754211610300-113.jpg', $(meta 1754211610300-113.jpg), NULL, true, false, 4, '2025-09-24 10:11', 2, 1),
+ (114, '1754211610400.bin', '1754211610400-114.bin', $(meta 1754211610400-114.bin), 'application/octet-stream', true, false, 4, '2025-09-24 10:12', 2, 1);" | SQL gen1
+echo "INSERT INTO g2p_register_farmers VALUES ('F4', 'FR-1004'); INSERT INTO migration.migrated_record VALUES ('farmer', 4, 'F4', 'solo-4');" | SQL gen2
+rc copyto "$W/files/1754211610300-113.jpg" old:documents/1754211610300-113.jpg --header-upload "Content-Type: application/octet-stream" -q
+rc copyto "$W/files/1754211610400-114.bin" old:documents/1754211610400-114.bin --header-upload "Content-Type: application/octet-stream" -q
+RCLONE="$RCLONE" RCLONE_CONF="$W/rclone.conf" LOG_DIR="$W/logs" "$HERE/move_to_garage.sh" catchup 1 >/dev/null
+MAP apply >/dev/null || true
+[ "$(VAL "SELECT status || ' ' || mimetype FROM migration.document_map WHERE gen1_storage_file_id = 113")" = "ok image/jpeg" ] \
+  && ok "a file Gen1 has no type for, a JPEG by its content, is linked as image/jpeg" \
+  || bad "untyped JPEG: $(VAL "SELECT status || ' ' || coalesce(mimetype, '-') || ' ' || coalesce(note, '') FROM migration.document_map WHERE gen1_storage_file_id = 113")"
+[ "$(VAL "SELECT status || ': ' || note FROM migration.document_map WHERE gen1_storage_file_id = 114")" = \
+  "not_image: Gen1 has no type (application/octet-stream) and the content is not an image" ] \
+  && ok "a file without a type that is not an image is left out, and the note says why" \
+  || bad "untyped non-image: $(VAL "SELECT status || ': ' || coalesce(note, '') FROM migration.document_map WHERE gen1_storage_file_id = 114")"
+MAP fix-types >/dev/null || true
+g=$(rc lsjson --metadata garage:documents/1754211610300-113.jpg | grep -o '"content-type":"[^"]*"' | head -1)
+[ "$g" = '"content-type":"image/jpeg"' ] && ok "fix-types gives it its type in Garage" || bad "Garage type of 113: $g"
+MAP validate >/dev/null || true
+grep "1754211610300-113.jpg" "$(last validate)/validate.csv" | grep -q PASS && ok "validate passes it" || bad "validate on 113"
+
+# 11. settings errors exit 2; no secret in the logs
 code=0; SOURCE_DSN= MAP plan >/dev/null 2>&1 || code=$?; [ $code -eq 2 ] && ok "missing setting: exit 2" || bad "missing setting: exit $code"
 if grep -rq -- "$MP\|$GS\|$PGP" "$W/logs"; then bad "a secret appears in the logs"; else ok "no secret in the logs"; fi
 

@@ -158,6 +158,9 @@ class Store:
             raise
         return {"size": h["ContentLength"], "type": h.get("ContentType"), "date": h.get("LastModified")}
 
+    def first_bytes(self, key, n=16):
+        return self.client.get_object(Bucket=self.bucket, Key=key, Range=f"bytes=0-{n - 1}")["Body"].read()
+
     def sha1(self, key):
         body = self.client.get_object(Bucket=self.bucket, Key=key)["Body"]
         digest = hashlib.sha1()
@@ -183,6 +186,25 @@ def document_id(storage_file_id):
 
 def is_image(mimetype):
     return bool(mimetype) and mimetype.lower().startswith("image/")
+
+
+# A type that says nothing about the file: Gen1 saved it without one. Its first bytes tell
+UNTYPED = ("", "application/octet-stream", "binary/octet-stream")
+SIGNATURES = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"))
+
+
+def untyped(mimetype):
+    return (mimetype or "").strip().lower() in UNTYPED
+
+
+def sniff(head):
+    """The image type of a file from its first bytes (JPEG, PNG, WebP), or None."""
+    for signature, mimetype in SIGNATURES:
+        if head.startswith(signature):
+            return mimetype
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 def run_dir(command):
@@ -282,6 +304,16 @@ def build_map(src, dst, minio, garage):
             kind = next((CATEGORY_BY_TAG[t] for t in tags if t in CATEGORY_BY_TAG), DEFAULT_CATEGORY)
             refs.append(("farmer", f["registrant_id"], f["registrant_id"], f["id"], kind, None))
 
+    # A file Gen1 saved without a type: its type from its content, where MinIO or Garage has it
+    found, unseen = {}, set()
+    for f in files.values():
+        if f["active"] and not f["to_delete"] and untyped(f["mimetype"]):
+            store = minio if f["key"] in in_minio else garage if f["key"] in in_garage else None
+            if store is None:
+                unseen.add(f["id"])  # missing: its type is looked at once it is found
+            else:
+                found[f["id"]] = sniff(store.first_bytes(f["key"]))
+
     out = []
     for entity, record_id, farmer_id, file_id, kind, provided in refs:
         f = files.get(file_id)
@@ -299,11 +331,16 @@ def build_map(src, dst, minio, garage):
             continue
         row.update(minio_key=f["key"], garage_key=f["key"], file_name=f["name"], gen1_checksum=f["checksum"],
                    size=f["file_size"], mimetype=f["mimetype"])
+        if found.get(file_id):
+            row.update(mimetype=found[file_id],
+                       note=f"Gen1 has no type ({f['mimetype'] or 'none'}): {found[file_id]}, from the file's content")
         garage_size = in_garage.get(f["key"])
         if not f["active"] or f["to_delete"]:
             row.update(status="inactive", note="archived or marked for deletion in Gen1: not linked")
-        elif not is_image(f["mimetype"]):
-            row.update(status="not_image", note=f"type {f['mimetype']}: only images are migrated")
+        elif not is_image(row["mimetype"]) and file_id not in unseen:
+            row.update(status="not_image", note=(
+                f"Gen1 has no type ({f['mimetype'] or 'none'}) and the content is not an image"
+                if untyped(f["mimetype"]) else f"type {f['mimetype']}: only images are migrated"))
         elif row["gen2_internal_record_id"] is None:
             row.update(status="not_migrated", note=f"the {entity} is not in migration.migrated_record")
         elif f["key"] not in in_minio and garage_size is None:
