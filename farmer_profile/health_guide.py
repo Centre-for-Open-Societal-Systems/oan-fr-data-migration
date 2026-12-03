@@ -220,8 +220,13 @@ GUIDE = {
         "Open migration-report.xlsx, sheet Issues, to see whether a reason was recorded."),
     "RIDs that arrived": ("Of the farmers who had a Fayda registration number (RID) in Gen1, how many have it in Gen2.", _BROKEN),
     "ODK farmer IDs that arrived": ("Of the farmers who had an ODK form number in Gen1, how many have it in Gen2.", _BROKEN),
+    "Mavuno Farmer IDs that arrived": (
+        "Of the farmers who had a Mavuno Farmer ID in Gen1, how many have it in Gen2, as the Pula ID.", _BROKEN),
     "FANs not carried: the farmer has a UID too": (
         "These farmers have two Fayda IDs in Gen1, a UID and a FAN. Gen2 keeps one, the UID. The FAN is in Gen1 only.", ""),
+    "Gen1 IDs not carried: their type has no Gen2 column (PSUT, ...)": (
+        "IDs of a type Gen2 has no column for, such as PSUT. They stay in Gen1 only. migration-report.xlsx, sheet Issues, "
+        "names the farmers and the types, never the IDs.", ""),
     "Gen1 Farmer IDs not FR- and 10 digits, carried over as they are": (
         "Of the farmers with a Farmer ID in Gen1, how many have one of another shape (fewer or more digits, fr-, no FR-). "
         "Gen2 keeps it as Gen1 has it, spaces around it left out, because it can be on cards and in other systems. Crop "
@@ -293,7 +298,8 @@ CHECKS = {
     "Farmers sharing a Fayda ID with a farmer already in Gen2": ("0", False, 1),
     "Migrated records with both IDs saved": ("100%", True, 6), "Gen1 Farmer IDs that arrived unchanged": ("100%", True, 1),
     "Fayda IDs (UID or FAN) that arrived": ("100%", False, 1), "RIDs that arrived": ("100%", False, 1),
-    "ODK farmer IDs that arrived": ("100%", False, 1), "Land IDs that arrived": ("100%", False, 1),
+    "ODK farmer IDs that arrived": ("100%", False, 1), "Mavuno Farmer IDs that arrived": ("100%", False, 1),
+    "Land IDs that arrived": ("100%", False, 1),
     "Gen1 numbers not reserved in Gen2's ID generator": ("0", True, 1),
     "Farmers with a number, waiting in Gen2's queue for another": ("0", True, 1),
     "Gen1 numbers that another farmer has in Gen2": ("0", True, 1),

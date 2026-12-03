@@ -56,13 +56,13 @@ _SOURCE = """
 res.partner | given_name | M | Farmer.first_name, HouseholdMember.first_name |
 res.partner | family_name | M | Farmer.middle_name, HouseholdMember.middle_name | the father's name
 res.partner | gf_name_eng | M | Farmer.last_name, HouseholdMember.last_name | the grandfather's name
-res.partner | first_name_amh | M | Farmer.first_name_local | Amharic names, language_spoken = AMHARIC
-res.partner | family_name_amh | M | Farmer.middle_name_local |
-res.partner | gf_name_amh | M | Farmer.last_name_local |
-res.partner | first_name_other | M | Farmer.first_name_local | when there are no Amharic names (else reported, dropped); language_spoken = the primary language
-res.partner | family_name_other | M | Farmer.middle_name_local |
-res.partner | gf_name_other | M | Farmer.last_name_local |
-res.partner | primary_Language | M | Farmer.local_language, Farmer.language_spoken | through the LANGUAGE code list
+res.partner | first_name_amh | M | Farmer.first_name_amharic, HouseholdMember.first_name_amharic | the name in Amharic
+res.partner | family_name_amh | M | Farmer.father_name_amharic, HouseholdMember.father_name_amharic |
+res.partner | gf_name_amh | M | Farmer.grandfather_name_amharic, HouseholdMember.grandfather_name_amharic |
+res.partner | first_name_other | M | Farmer.first_name_local, HouseholdMember.first_name_local | the name in the farmer's language; one Gen2's form would refuse for that language is reported
+res.partner | family_name_other | M | Farmer.middle_name_local, HouseholdMember.middle_name_local |
+res.partner | gf_name_other | M | Farmer.last_name_local, HouseholdMember.last_name_local |
+res.partner | primary_Language | M | Farmer.mother_tongue, Farmer.language_spoken | through the LANGUAGE code list; local_language is left empty
 res.partner | gender | M | Farmer.gender, HouseholdMember.gender | GENDER code list
 res.partner | birthdate | M | Farmer.birth_date, HouseholdMember.birth_date |
 res.partner | birthdate_ec | R | Farmer.birth_date_ec, HouseholdMember.birth_date_ec | computed again from birthdate
@@ -218,8 +218,8 @@ g2p.group.membership | create_date | M | HouseholdMember.created_at | the farmer
 g2p.group.membership | write_date | M | HouseholdMember.last_approved_at | the farmer's dates
 
 g2p.reg.id | partner_id | M | Farmer.foundational_id, HouseholdMember.foundational_id |
-g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, HouseholdMember.foundational_id, HouseholdMember.odk_member_id | UID (FIN) else FAN: foundational_id, without spaces, 12 or 16 digits (else reported, left out); RID: rid; ODK ack ids
-g2p.reg.id | value | M | Farmer.foundational_id, Farmer.rid, Farmer.odk_farmer_id, HouseholdMember.foundational_id, HouseholdMember.odk_member_id |
+g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, HouseholdMember.foundational_id, HouseholdMember.odk_member_id | UID (FIN) else FAN: foundational_id, without spaces, 12 or 16 digits (else reported, left out); RID: rid; ODK ack ids; Mavuno Farmer ID: pula_id. Any other type (PSUT) has no column: reported, dropped. A second, different ID of one type: the first kept, reported
+g2p.reg.id | value | M | Farmer.foundational_id, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, HouseholdMember.foundational_id, HouseholdMember.odk_member_id |
 g2p.reg.id | status | N | | an id's status has no column (README)
 g2p.reg.id | expiry_date | N | | an id's expiry has no column (README)
 g2p.reg.id | description | N | |

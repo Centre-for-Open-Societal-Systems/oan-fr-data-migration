@@ -12,7 +12,12 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
-from openg2p_registry_farmer_extension.register_domain.derived import hectares, land_rollup, normalize_phone
+from openg2p_registry_farmer_extension.register_domain.derived import (
+    hectares,
+    land_rollup,
+    local_name_problems,
+    normalize_phone,
+)
 from openg2p_registry_farmer_extension.register_domain.ethiopian_calendar import gregorian_to_ethiopic_string
 
 from . import codes as C
@@ -27,6 +32,11 @@ FAYDA = re.compile(r"^([0-9]{12}|[0-9]{16})$")
 MASK = "*" * 12
 # Farmer profile's states whose farmer is ACTIVE in Gen2: approved, or approved with a change asked for since
 ACTIVE_STATES = {"approved", "update_requested"}
+# A person's name in Amharic, and in their own language (farmer profile's *_amh and *_other)
+AMHARIC_NAMES = ("first_name_amharic", "father_name_amharic", "grandfather_name_amharic")
+LOCAL_NAMES = ("first_name_local", "middle_name_local", "last_name_local")
+# Farmer profile's ID types that have a Gen2 column. An ID of any other type has none, and is reported
+ID_TYPES = ("UID", "FAN", "RID", "Farmer ODK ACK ID", "Member ODK ACK ID", "Mavuno Farmer ID")
 # A parcel above this many hectares is kept as is but reported
 LARGE_PARCEL_HA = 100
 # The reason a land or crop of someone who is not a farmer is not migrated
@@ -191,9 +201,9 @@ class Transformer:
     def __call__(self, data: dict) -> Result:
         out = Result()
         self.out = out
-        ids, incomes, phones = {}, {}, {}
-        for row in data["ids"]:
-            ids.setdefault(row["partner_id"], {}).setdefault(row["id_type"], row["value"])
+        ids = self.reg_ids(data["ids"], {f["id"]: "farmer" if is_farmer(f) else "household_member"
+                                         for f in data["farmers"]})
+        incomes, phones = {}, {}
         for row in data["incomes"]:
             incomes.setdefault(row["partner_id"], []).append(row["name"])
         for row in data["phones"]:
@@ -281,6 +291,25 @@ class Transformer:
                 **self.location(entity, pid, {lvl: person[f"{lvl}_code"] for lvl in ("region", "zone", "woreda", "kebele")}),
             }}
 
+    def reg_ids(self, rows, people) -> dict:
+        """person -> {ID type: value}, one value per type: the first (rows come in Odoo id order).
+        people: person -> how the issues name them ("farmer" or "household_member").
+        An ID of a type with no Gen2 column, or a second, different one of a type, is reported for
+        the people migrated. The report names the type, never the value: these are national IDs."""
+        out = {}
+        for row in rows:
+            pid, kind, value = row["partner_id"], row["id_type"], row["value"]
+            mine = out.setdefault(pid, {})
+            if kind not in ID_TYPES:
+                if pid in people:
+                    self.issue("dropped", people[pid], pid, "reg_ids", kind, "no Gen2 column for this ID type")
+                continue
+            if kind not in mine:
+                mine[kind] = value
+            elif fayda(mine[kind]) != fayda(value) and pid in people:
+                self.issue("check", people[pid], pid, "reg_ids", kind, f"more than one {kind}: the first is kept")
+        return out
+
     def checked(self, register, entity, odoo_id, row) -> dict:
         """Leave out every coded value Master Data does not have (a list keeps the values it has)."""
         if self.master is None:
@@ -337,18 +366,7 @@ class Transformer:
             self.issue("dropped", "farmer", fid, "additional_g2p_info", None, "not a JSON object: left out")
         typed = lambda question: _answer(extra.pop(question, (None, None))[1])  # noqa: E731
         language = self.code("farmer", fid, "primary_Language", f["language"], self.codes.language)
-        amharic = [f["first_name_amh"], f["family_name_amh"], f["gf_name_amh"]]
-        other = [f["first_name_other"], f["family_name_other"], f["gf_name_other"]]
-        # Gen2 keeps one set of local names: the Amharic ones, else the names in the farmer's own language
-        if any(amharic):
-            local, spoken = amharic, "AMHARIC"
-            if any(other):
-                self.issue("dropped", "farmer", fid, "first_name_other", _name(*other),
-                           "names in a second local language: Gen2 keeps one set of local names (Amharic kept)")
-        elif any(other):
-            local, spoken = other, language
-        else:
-            local, spoken = [None, None, None], language
+        names = self.names(f)
         income = [C.lookup(C.INCOME, name) for name in income_names]
         others = [n for n, code in zip(income_names, income) if code is None and n not in (None, "")]
         for name in others:
@@ -363,8 +381,9 @@ class Transformer:
         row.update({
             "functional_record_id": clean_farmer_id(f["farmer_id"]),
             "first_name": f["given_name"], "middle_name": f["family_name"], "last_name": f["gf_name_eng"],
-            "first_name_local": local[0], "middle_name_local": local[1], "last_name_local": local[2],
-            "language_spoken": spoken, "local_language": language,
+            **names,
+            # The farmer's language: also the one the *_local names are written in
+            "mother_tongue": language, "language_spoken": language, "local_language": None,
             "gender": self.code("farmer", fid, "gender", f["gender"], C.GENDER),
             "birth_date": f["birthdate"], "birth_date_ec": _ec(f["birthdate"]), "estimated_age": f["age_int"],
             "disabled": C.yes_no(f["is_disabled"]),
@@ -380,7 +399,8 @@ class Transformer:
             "income_sources": income or None,
             "source_of_income_other": ", ".join(others) or None,
             "national_id_masked": masked(foundational), "rid": reg_ids.get("RID"),
-            "odk_farmer_id": reg_ids.get("Farmer ODK ACK ID"), "odk_instance_id": f["odk_instance_id"],
+            "odk_farmer_id": reg_ids.get("Farmer ODK ACK ID"), "pula_id": reg_ids.get("Mavuno Farmer ID"),
+            "odk_instance_id": f["odk_instance_id"],
             "legacy_state": f["state"],
             "import_source": f["import_source"], "is_duplicated": f["is_duplicated"],
             "latitude": _float(f["partner_latitude"]), "longitude": _float(f["partner_longitude"]),
@@ -410,7 +430,17 @@ class Transformer:
         for question, (key, value) in extra.items():
             if _answer(value):
                 self.issue("dropped", "farmer", fid, f"additional_g2p_info.{key}", None, "free-text answer: no Gen2 column")
+        # Gen2's own rule for names in the farmer's language (its form checks it on every save)
+        for problem in local_name_problems(row):
+            self.issue("check", "farmer", fid, "first_name_other", _name(*(names[k] for k in LOCAL_NAMES)), problem)
         return row
+
+    @staticmethod
+    def names(person) -> dict:
+        """The name in Amharic, and in the person's own language, each in its own Gen2 columns."""
+        amharic = (person["first_name_amh"], person["family_name_amh"], person["gf_name_amh"])
+        other = (person["first_name_other"], person["family_name_other"], person["gf_name_other"])
+        return {**dict(zip(AMHARIC_NAMES, amharic, strict=True)), **dict(zip(LOCAL_NAMES, other, strict=True))}
 
     def foundational(self, fid, reg_ids, entity="farmer"):
         """The Fayda ID: the UID (FIN), else the FAN, without spaces. One that is not 12 or 16
@@ -473,6 +503,7 @@ class Transformer:
                            creator=f["creator"], approval=approval(f), status=own)
             member.update({
                 "first_name": f["given_name"], "middle_name": f["family_name"], "last_name": f["gf_name_eng"],
+                **self.names(f),
                 "gender": C.lookup(C.GENDER, f["gender"]), "birth_date": f["birthdate"],
                 "birth_date_ec": _ec(f["birthdate"]), "is_disabled": C.yes_no(f["is_disabled"]),
                 "is_head": is_head, "relationship_to_the_head": relationship,

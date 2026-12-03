@@ -430,7 +430,7 @@ def test_the_overview_counts_checks(world):
     ws = workbook(world)["Overview"]
     rows = {r[0].value: [c.value for c in r] for r in ws.iter_rows() if r[0].value in (
         "Reconciliation", "Run health", "Quality", "IDs", "Total")}
-    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 34, "Run health": 10, "Quality": 17, "IDs": 15, "Total": 76}
+    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 34, "Run health": 10, "Quality": 17, "IDs": 16, "Total": 77}
     for v in rows.values():
         assert sum(v[2:6]) == v[6]
 
