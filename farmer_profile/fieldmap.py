@@ -249,7 +249,7 @@ g2p.land.information | current_land_use | M | Land.current_land_use | CURRENT_LA
 g2p.land.information | soil_fertility | M | Land.soil_fertility |
 g2p.land.information | means_of_acquisition | M | Land.means_of_acquisition |
 g2p.land.information | remark | M | Land.remark |
-g2p.land.information | land_kebele | M | Land.land_kebele | P-code
+g2p.land.information | land_kebele | M | Land.land_kebele, Land.geo_lowest_level_value_id, Land.geo_code_hierarchy_json | P-code; the land's location from it, else (no kebele, or none in Master Data) its farmer's location
 g2p.land.information | land_certificate | Y | Land.certificate_storage_id | a file: a separate step with the documents
 g2p.land.information | create_date | M | Land.created_at |
 g2p.land.information | create_uid | M | Land.created_by | the user's login

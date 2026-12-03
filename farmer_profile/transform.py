@@ -487,7 +487,13 @@ class Transformer:
                 self.issue("check", "land", l["id"], "certficate_provided", True,
                            "Gen1 ticked certificate provided but has no certificate file: false in Gen2, as Gen2 sets it")
             if l["kebele_code"] and not row["land_kebele"]:
-                self.issue("dropped", "land", l["id"], "land_kebele", l["kebele_code"], "no P-code in Master Data for this kebele: left empty")
+                self.issue("dropped", "land", l["id"], "land_kebele", l["kebele_code"],
+                           "no P-code in Master Data for this kebele: left empty, the land located at its farmer's location")
+            # where the land is: its own kebele, else where its farmer is (as Gen2's land report reads it)
+            pcode = row["land_kebele"] or farmer_row["geo_lowest_level_value_id"]
+            row.update({"geo_lowest_level_value_id": pcode, "country_code": "ET",
+                        "geo_code_hierarchy_json": self.geo.hierarchy(pcode) if row["land_kebele"]
+                        else farmer_row["geo_code_hierarchy_json"]})
             row.update(self.shape(l))
             out.append(self.checked("Land", "land", l["id"], row))
         self.out.lands.extend(out)

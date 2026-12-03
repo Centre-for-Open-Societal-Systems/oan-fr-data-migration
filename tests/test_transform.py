@@ -139,6 +139,20 @@ def test_certificate_provided_is_whether_the_land_has_a_file(transformer):
         [("check", "land", 2)]
 
 
+def test_land_location_is_its_own_kebele_else_its_farmers(transformer):
+    home, other = "ET010101101001", "ET010101888001"
+    pcode = lambda code: transformer.geo.pcode("kebele", code)  # noqa: E731
+    assert pcode(home) and pcode(other) and pcode(home) != pcode(other)
+    out = transformer(data([farmer(1, kebele_code=home)], lands=[
+        land(1, 1, kebele_code=home), land(2, 1, kebele_code=other), land(3, 1), land(4, 1, kebele_code="ET999999999999")]))
+    f = out.farmers[0]
+    assert [l["geo_lowest_level_value_id"] for l in out.lands] == [pcode(home), pcode(other), pcode(home), pcode(home)]
+    assert [l["land_kebele"] for l in out.lands] == [pcode(home), pcode(other), None, None]
+    assert out.lands[1]["geo_code_hierarchy_json"] == transformer.geo.hierarchy(pcode(other))
+    assert out.lands[2]["geo_code_hierarchy_json"] == out.lands[3]["geo_code_hierarchy_json"] == f["geo_code_hierarchy_json"]
+    assert [(i.odoo_id, i.field) for i in out.issues if i.entity == "land"] == [(4, "land_kebele")]
+
+
 def test_land_codes_and_shape(transformer):
     out = transformer(data([farmer(1)], lands=[land(1, 1, means_of_acquisition="Rent", soil_fertility="High",
                                                     polygon_data="[[9.0, 38.0], [9.1, 38.0], [9.1, 38.1]]")]))
