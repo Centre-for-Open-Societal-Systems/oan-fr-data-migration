@@ -142,6 +142,11 @@ GUIDE = {
     "Left empty: no Gen2 code for the value": (
         "The migration does not know which Gen2 value this Gen1 value corresponds to, so the field is empty in Gen2.",
         "Before the production load: add the value to the migration's mapping, or accept that it is left empty."),
+    "Written as Other: Gen2 has no code for the value": (
+        "Gen2 has no code for the value in Gen1, so the field holds Gen2's catch-all Other code: AGENT_OTHER for a crop "
+        "disease, SOI_OTHERS for an income, whose name is then in the Other source of income box.",
+        "Before the production load: add the value to Master Data and to the migration's mapping. Once the Gen1 "
+        "values are in Master Data (openg2p-data PR 91), this should be 0."),
     "Locations placed at a higher level": (
         "The kebele is not in Master Data, so the record is placed at its woreda, zone or region.",
         "Before the production load: add the kebele to Master Data, or accept it."),

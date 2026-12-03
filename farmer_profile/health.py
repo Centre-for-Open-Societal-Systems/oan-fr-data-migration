@@ -26,7 +26,7 @@ from sqlalchemy import text
 from . import fieldmap as F
 from . import farmer_ids, source, tracking
 from .load import copy_data
-from .transform import LARGE_PARCEL_HA, record_id
+from .transform import LARGE_PARCEL_HA, WRITTEN_AS_OTHER, record_id
 
 SCHEMA_SQL = Path(__file__).resolve().parents[1] / "deploy" / "migration-report-schema.sql"
 GREEN, AMBER, RED, INFO, NOT_CHECKED = "GREEN", "AMBER", "RED", "INFO", "NOT CHECKED"
@@ -565,6 +565,11 @@ class Health:
                 "SELECT entity, field, count(*) FROM migration.issue WHERE status = 'OPEN' AND severity = 'dropped' "
                 "AND reason = 'no registry code for this value' GROUP BY 1, 2 ORDER BY 3 DESC") or [("", "(none)", 0)]:
             self.add(QUALITY, "Left empty: no Gen2 code for the value", n, record_type=entity, split_by="Field", split_value=field)
+        for entity, field, n in self.rows(
+                "SELECT entity, field, count(*) FROM migration.issue WHERE status = 'OPEN' AND reason LIKE %s "
+                "GROUP BY 1, 2 ORDER BY 3 DESC", (WRITTEN_AS_OTHER + "%",)) or [("", "(none)", 0)]:
+            self.zero(QUALITY, "Written as Other: Gen2 has no code for the value", n, record_type=entity,
+                      split_by="Field", split_value=field)
         count = lambda where, *p: self.one(  # noqa: E731
             "SELECT count(*) FROM migration.issue WHERE status = 'OPEN' AND " + where, p or None)
         for metric, where in (

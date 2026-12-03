@@ -29,6 +29,9 @@ MASK = "*" * 12
 ACTIVE_STATES = {"approved", "update_requested"}
 # A parcel above this many hectares is kept as is but reported
 LARGE_PARCEL_HA = 100
+# The reason of a value written as a catch-all "Other" code, because Gen2 has no code for it (the health
+# report counts them by this beginning)
+WRITTEN_AS_OTHER = "no Gen2 code for the value: written as Other"
 
 
 def record_id(kind: str, odoo_id) -> str:
@@ -270,8 +273,11 @@ class Transformer:
             local, spoken = other, language
         else:
             local, spoken = [None, None, None], language
-        income = [self.code("farmer", fid, "hh_income", name, C.INCOME) for name in income_names]
-        others = [n for n, code in zip(income_names, income) if code is None]
+        income = [C.lookup(C.INCOME, name) for name in income_names]
+        others = [n for n, code in zip(income_names, income) if code is None and n not in (None, "")]
+        for name in others:
+            self.issue("check", "farmer", fid, "hh_income", name,
+                       f"{WRITTEN_AS_OTHER} (SOI_OTHERS, the name in source_of_income_other)")
         if extra.get("House Hold Income"):
             others.append(extra.pop("House Hold Income"))
         income = [c for c in income if c] + (["SOI_OTHERS"] if others and "SOI_OTHERS" not in income else [])
@@ -472,9 +478,11 @@ class Transformer:
         specific = [(c, n) for c, n in codes if c]
         chosen = specific[0][0] if specific else "AGENT_OTHER"
         lost = [n for c, n in codes if c != chosen]
-        if lost:
-            self.issue("check" if not specific else "dropped", "crop", crop["id"], "illness_type", ", ".join(lost),
+        if lost and specific:
+            self.issue("dropped", "crop", crop["id"], "illness_type", ", ".join(lost),
                        f"INFESTATION_AGENT has no code for it: disease_type = {chosen}")
+        elif lost:
+            self.issue("check", "crop", crop["id"], "illness_type", ", ".join(lost), f"{WRITTEN_AS_OTHER} ({chosen})")
         return chosen
 
     def crops(self, fid, land_rows, rows, follows):

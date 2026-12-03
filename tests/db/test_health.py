@@ -202,6 +202,23 @@ def test_required_fields(world):
     assert world.rows("SELECT 1 FROM migration_report.measure WHERE split_value = 'gender' AND metric LIKE 'Required%'") == []
 
 
+def test_values_written_as_other(world):
+    world.farmers(2)
+    world.source("INSERT INTO g2p_hh_income VALUES (1, 'Crop Production'), (2, 'Shop')")
+    world.source("INSERT INTO g2p_hh_income_res_partner_rel VALUES (1, 1), (1, 2)")
+    world.source("INSERT INTO g2p_crop VALUES (1, 'Teff')")
+    world.source("INSERT INTO g2p_illness_type VALUES (1, 'Smudge')")
+    world.source("INSERT INTO g2p_crop_information (id, partner_id, crop, is_diseased) VALUES (1, 2, 1, 'yes')")
+    world.source("INSERT INTO g2p_crop_information_g2p_illness_type_rel VALUES (1, 1)")
+    world.migrate()
+    world.health()
+    metric = "Written as Other: Gen2 has no code for the value"
+    assert world.measured(metric, "farmer", "hh_income") == (1, None, "AMBER")
+    assert world.measured(metric, "crop", "illness_type") == (1, None, "AMBER")
+    assert world.rows("SELECT 1 FROM migration_report.measure WHERE metric LIKE 'Left empty: no Gen2 code%%' "
+                      "AND split_value = 'hh_income'") == []
+
+
 def test_no_personal_data(world):
     world.farmers(6)
     world.source("UPDATE res_partner SET farmer_id = 'FR-0000000002' WHERE id IN (2, 3)")

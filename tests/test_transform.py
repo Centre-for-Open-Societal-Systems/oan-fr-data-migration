@@ -120,6 +120,20 @@ def test_crop_disease_codes(transformer):
         ["AGENT_WHEAT_RUST", "AGENT_MAIZE_LETHAL_NECROSIS", "AGENT_OTHER", "AGENT_OTHER"]
 
 
+def test_values_written_as_other_are_reported(transformer):
+    from farmer_profile.transform import WRITTEN_AS_OTHER
+    out = transformer(data([farmer(1)], lands=[land(1, 1)], crops=[crop(1, 1, "Teff", "Smudge"),
+                                                                   crop(2, 1, "Maize", "Grey Leaf spot,MLND")],
+                           incomes=[{"partner_id": 1, "name": "Crop Production"}, {"partner_id": 1, "name": "Shop"},
+                                    {"partner_id": 1, "name": "Others"}]))
+    f = out.farmers[0]
+    assert f["income_sources"] == ["SOI_CROP_PRODUCTION", "SOI_OTHERS"] and f["source_of_income_other"] == "Shop"
+    other = [(i.severity, i.entity, i.field, i.value) for i in out.issues if i.reason.startswith(WRITTEN_AS_OTHER)]
+    # Others is a Gen1 answer of its own, and the second crop's diseases have a code of their own: not counted
+    assert other == [("check", "farmer", "hh_income", "Shop"), ("check", "crop", "illness_type", "Smudge")]
+    assert not [i for i in out.issues if i.reason == "no registry code for this value"]
+
+
 def test_crop_without_land_is_skipped(transformer):
     out = transformer(data([farmer(1)], crops=[crop(1, 1, "Teff")]))
     assert not out.crops and out.issues[-1].severity == "skipped"
