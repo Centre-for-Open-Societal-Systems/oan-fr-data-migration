@@ -31,26 +31,32 @@ def test_a_number_written_otherwise_is_reserved():
     assert got == {"1000000001": {1}, "1000000002": {2}}
 
 
-def test_every_persons_number_is_reserved():
-    """A person who is not a farmer, or is archived, has a number too: Gen1 shows the Farmer ID only for farmers."""
+def test_only_farmer_ids_are_reserved():
+    """A unique_id without a Farmer ID never becomes a Gen2 Farmer ID: a migrated record keeps its Gen2 number.
+    An archived farmer's Farmer ID is reserved: they can be restored in Gen1 and loaded."""
     got = F.numbers([person(1, "FR-1000000001", "1000000001"),
                      person(2, None, "1000000002", is_farmer="no"),
                      person(3, None, "1000000003", archived=True),
-                     person(4, "FR-1000000004", None)])
-    assert got == {"1000000001": {1}, "1000000002": {2}, "1000000003": {3}, "1000000004": {4}}
+                     person(4, "FR-1000000004", None),
+                     person(5, "FR-1000000005", "1000000005", archived=True)])
+    assert got == {"1000000001": {1}, "1000000004": {4}, "1000000005": {5}}
 
 
-def test_a_number_two_people_have_is_theirs_both():
-    got = F.numbers([person(1, "FR-1000000001", "1000000001"), person(2, None, "1000000001")])
-    assert got == {"1000000001": {1, 2}}
+def test_a_farmer_id_is_reserved_not_a_unique_id_that_differs():
+    assert F.numbers([person(1, "FR-1000000001", "1000000009")]) == {"1000000001": {1}}
 
 
-def test_a_farmer_id_and_unique_id_that_differ_are_both_reserved():
-    assert F.numbers([person(1, "FR-1000000001", "1000000009")]) == {"1000000001": {1}, "1000000009": {1}}
+def test_owners_are_read_from_the_farmer_id_and_the_unique_id():
+    """To check the Farmer IDs: a number two people have, one of them only as their unique_id."""
+    rows = [person(1, "FR-1000000001", "1000000001"), person(2, None, "1000000001", is_farmer="no"),
+            person(3, "FR-1000000003", "1000000009")]
+    assert F.owners(rows) == {"1000000001": {1, 2}, "1000000003": {3}, "1000000009": {3}}
+    assert F.numbers(rows) == {"1000000001": {1}, "1000000003": {3}}
 
 
 def test_what_is_no_number_is_not_reserved():
-    assert F.numbers([person(1, "FR-12", "12"), person(2, "FR-ABCDEFGHIJ", "1000000x02")]) == {}
+    rows = [person(1, "FR-12", "12"), person(2, "FR-ABCDEFGHIJ", "1000000x02")]
+    assert F.numbers(rows) == {} and F.owners(rows) == {}
 
 
 def test_not_configured_without_the_setting(monkeypatch):

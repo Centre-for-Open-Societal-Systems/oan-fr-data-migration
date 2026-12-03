@@ -15,7 +15,7 @@ loads the finished rows (COPY, then INSERT ... ON CONFLICT DO NOTHING).
   python migrate.py --resolve household-12 solo-40     conflicts settled: keep the registry as it is
   python migrate.py --overwrite household-12 solo-40   conflicts settled: farmer profile over the registry's edits
   python migrate.py --check-ids               Gen1's Farmer IDs that would not arrive as they should (read only)
-  python migrate.py --reserve-ids --allocation-paused  every Gen1 number marked TAKEN in Gen2's ID generator
+  python migrate.py --reserve-ids --allocation-paused  every Gen1 Farmer ID's number marked TAKEN in Gen2's ID generator
 
 A farmer keeps their Gen1 Farmer ID. Its number must be reserved in Gen2's ID generator
 (IDGEN_DSN) first, so that Gen2 never gives it to someone else: a load that writes refuses
@@ -98,7 +98,7 @@ def parse_args(argv):
     which.add_argument("--check-ids", action="store_true",
                        help="list Gen1's Farmer IDs that are wrong, repeated or someone else's in Gen2 (read only)")
     which.add_argument("--reserve-ids", action="store_true",
-                       help="mark every Gen1 number TAKEN in Gen2's ID generator (IDGEN_DSN), so it is never given out")
+                       help="mark the number of every Gen1 Farmer ID TAKEN in Gen2's ID generator (IDGEN_DSN), so it is never given out")
     parser.add_argument("--allocation-paused", action="store_true",
                         help="with --reserve-ids: confirms that Gen2's functional_id_allocation_beat_producer is stopped")
     parser.add_argument("--no-id-reservation", action="store_true",
@@ -1110,7 +1110,7 @@ def check_ids(args, argv):
     conn = _source_connection()
     try:
         rows, counts = farmer_ids.check(conn, engine, models)
-        everyone = farmer_ids.numbers(farmer_ids.people(conn))
+        wanted = farmer_ids.numbers(farmer_ids.people(conn))
     finally:
         conn.close()
     with open(run_dir / "farmer-ids.csv", "w", newline="", encoding="utf-8") as handle:
@@ -1128,7 +1128,7 @@ def check_ids(args, argv):
             pool = farmer_ids.pool_connection()
             try:
                 log.info("Gen1 numbers not reserved in Gen2's ID generator yet: %d",
-                         len(farmer_ids.missing(pool, everyone)))
+                         len(farmer_ids.missing(pool, wanted)))
             finally:
                 pool.close()
         except farmer_ids.PoolUnavailable as exc:
@@ -1143,7 +1143,7 @@ def check_ids(args, argv):
 
 
 def reserve_ids(args, argv):
-    """Every Gen1 number marked TAKEN in Gen2's ID generator."""
+    """The number of every Gen1 Farmer ID marked TAKEN in Gen2's ID generator."""
     from farmer_profile import farmer_ids, runlog
     run_dir, log = runlog.start(args.report, "reserve-ids", argv)
     engine = create_engine(os.environ["TARGET_DSN"])
@@ -1171,7 +1171,7 @@ def reserve_ids(args, argv):
         pool.close()
     for what, n in done.items():
         log.info("%s: %d", what, n)
-    log.info("dry run: nothing kept" if args.dry_run else "every Gen1 number is TAKEN in Gen2's ID generator")
+    log.info("dry run: nothing kept" if args.dry_run else "every Gen1 Farmer ID's number is TAKEN in Gen2's ID generator")
     return OK
 
 

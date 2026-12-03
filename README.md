@@ -303,10 +303,20 @@ Livestock, and other systems that check the shape, may not accept them. A number
 can't clash with one Gen2 makes unless it has 10 digits, so those are the ones
 reserved, however they are written (`fr-0123456789`, `0123456789`).
 
-**Which numbers.** Every person's: a person's `unique_id` is their number, and
-farmer profile shows it as the Farmer ID only for a person marked as a farmer. A
-person who isn't a farmer, or is archived, has a number too, and it is reserved
-as well.
+**Which numbers.** The numbers of farmer profile's Farmer IDs, archived
+people's included: those are the numbers a load can make a Gen2 Farmer ID. A
+person's `unique_id` on its own is not reserved. Farmer profile computes the
+Farmer ID (`FR-` and the `unique_id`) only for a person marked as a farmer, so a
+person who isn't a farmer is migrated without one, and Gen2 gives them a number
+of its own. A migrated record keeps its Gen2 number on every later run
+(`delta.py` keeps `functional_record_id`), even if farmer profile makes the person
+a farmer later. So their `unique_id` never becomes a Gen2 Farmer ID, and
+reserving it would prevent no clash. The one person it could reach is someone
+first loaded after being made a farmer (archived as a non-farmer, restored and
+made a farmer before they are loaded): they have a Farmer ID by then, so the next
+`--reserve-ids` reserves it, and `--check-ids` and the health report flag it if
+Gen2 has given that number to someone else. `--check-ids` still reads every
+`unique_id`, to list a Farmer ID whose number is another person's.
 
 **The steps**, for the full load and for every later run. [Running the
 migration, start to finish](#running-the-migration-start-to-finish) has them in
@@ -316,7 +326,7 @@ their place among the others:
 |---|---|---|
 | 1. Check | `migrate.py --check-ids` | Run it yourself: the load doesn't. Read only. Lists, in `farmer-ids.csv`, the Farmer IDs that aren't `FR-` and the person's `unique_id`, that another person in farmer profile has too, or that another farmer has in Gen2. Exit code 3 if there are any: resolve them in farmer profile first. It also lists, with `holds_back_the_load` = `no`, the ones that aren't `FR-` and 10 digits: they are carried over as they are |
 | 2. Pause | (in Gen2) | Stop the scheduled job `functional_id_allocation_beat_producer`, and wait until `g2p_functional_id_generation_queue` has no row `PROCESSING`. Leave `functional_id_generation_required` on |
-| 3. Reserve | `migrate.py --reserve-ids --allocation-paused` | Marks every farmer profile number `TAKEN`: added when the pool doesn't have it, changed when it is `AVAILABLE`, left when it is `TAKEN`. Never deletes. Safe to run again. `--dry-run` shows the counts and keeps nothing |
+| 3. Reserve | `migrate.py --reserve-ids --allocation-paused` | Marks the number of every farmer profile Farmer ID `TAKEN`: added when the pool doesn't have it, changed when it is `AVAILABLE`, left when it is `TAKEN`. Never deletes. Safe to run again. `--dry-run` shows the counts and keeps nothing |
 | 4. Load | `migrate.py --all` | Refuses before writing anything when a Farmer ID it would load isn't `TAKEN`, or `IDGEN_DSN` isn't set. A dry run or `--sql-out` only says so |
 | 5. Queue | (end of the load) | Farmers without a Farmer ID are queued for one, as before. The queueing refuses when a record that has its number is also waiting in the queue: the allocation worker would write over it |
 | 6. Check, resume | `verify.py`, `health.py` | The health report's IDs area has four checks on this. Then start the scheduled job again |
@@ -911,5 +921,5 @@ Options:
 | `--finalize-only` | Only queues them |
 | `--ids ...` | Migrates only these Odoo partner ids |
 | `--check-ids` | Lists the Farmer IDs that wouldn't arrive as they should. Read only. Not part of the load: run it before |
-| `--reserve-ids` | Marks every farmer profile number `TAKEN` in Gen2's ID generator. Needs `--allocation-paused` |
+| `--reserve-ids` | Marks the number of every farmer profile Farmer ID `TAKEN` in Gen2's ID generator. Needs `--allocation-paused` |
 | `--no-id-reservation` | Loads without checking that the Farmer IDs are reserved. Local tests only |

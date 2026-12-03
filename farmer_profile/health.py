@@ -722,7 +722,7 @@ class Health:
         self.all_of(IDS, "Land IDs that arrived", same, all_, record_type="land")
 
     def numbers_reserved(self):
-        """Gen1's numbers and Gen2's ID generator (farmer_ids.py): none can be given to someone else."""
+        """The numbers of Gen1's Farmer IDs and Gen2's ID generator (farmer_ids.py): none can be given to someone else."""
         owners = farmer_ids.numbers(farmer_ids.people(self.conn))
         self.cur.execute("CREATE TEMP TABLE h_number (number text, odoo_id bigint) ON COMMIT DROP")
         self.cur.copy_expert("COPY h_number FROM STDIN", io.StringIO(copy_data(

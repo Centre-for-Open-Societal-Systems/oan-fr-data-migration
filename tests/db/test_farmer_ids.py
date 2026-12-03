@@ -86,20 +86,26 @@ def test_check_is_clean_when_all_is_well(world):
     assert "not reserved in Gen2's ID generator" not in out  # the pool was not given
 
 
-def test_reserve_marks_every_gen1_number_taken(world):
-    world.farmers(4)
-    give_ids(world, 1)
-    world.source("UPDATE res_partner SET unique_id = '1000000002', is_farmer = 'no' WHERE id = 2")   # no Farmer ID
-    world.source("UPDATE res_partner SET unique_id = '1000000003', active = false WHERE id = 3")    # archived
+def test_reserve_marks_every_gen1_farmer_id_taken(world):
+    world.farmers(5)
+    give_ids(world, 1, 2, 3)
+    world.source("UPDATE res_partner SET active = false WHERE id = 3")                              # archived farmer
+    world.source("UPDATE res_partner SET unique_id = '1000000004', is_farmer = 'no' WHERE id = 4")   # no Farmer ID
+    world.source("UPDATE res_partner SET unique_id = '1000000005', active = false WHERE id = 5")    # neither
     world.pool("INSERT INTO id_pool_farmer (id_value) VALUES ('1000000001'), ('5000000001')")       # AVAILABLE
     world.pool("INSERT INTO id_pool_farmer (id_value, status) VALUES ('1000000002', 'TAKEN')")
     code, out = reserve(world)
     assert code == 0, out[-3000:]
+    # a unique_id without a Farmer ID is not reserved: it never becomes a Gen2 Farmer ID
     assert pool(world) == {"1000000001": "TAKEN", "1000000002": "TAKEN", "1000000003": "TAKEN",
                            "5000000001": "AVAILABLE"}
     assert "added as TAKEN: 1" in out and "AVAILABLE, now TAKEN: 1" in out and "already TAKEN: 1" in out
     code, out = reserve(world)  # again: nothing changes
     assert code == 0 and "already TAKEN: 3" in out and len(pool(world)) == 4
+    # Gen1 makes the person a farmer: their Farmer ID is reserved on the next run
+    world.source("UPDATE res_partner SET is_farmer = 'yes', farmer_id = 'FR-1000000004' WHERE id = 4")
+    code, out = reserve(world)
+    assert code == 0 and "added as TAKEN: 1" in out and pool(world)["1000000004"] == "TAKEN"
 
 
 def test_reserve_needs_allocation_paused(world):
@@ -181,8 +187,8 @@ def test_health_flags(world):
                    "Farmers in Gen2 the migration did not load"):
         assert world.measured(metric, "farmer")[2] == "GREEN", metric
     assert world.measured("Gen1 numbers not reserved in Gen2's ID generator", "farmer")[:2] == (0, 2)
-    # a person Gen1 gave a number since; a Gen1 number on another farmer; a farmer not from Gen1
-    world.source("UPDATE res_partner SET unique_id = '1000000003' WHERE id = 3")
+    # a farmer Gen1 gave a Farmer ID since; a Gen1 number on another farmer; a farmer not from Gen1
+    give_ids(world, 3)
     world.rows("UPDATE g2p_register_farmers SET functional_record_id = 'FR-7000000007' WHERE first_name = 'Abebe2'")
     world.rows("UPDATE g2p_register_farmers SET functional_record_id = 'FR-1000000002' WHERE first_name = 'Abebe3'")
     world.rows("DELETE FROM migration.migrated_record WHERE kind = 'farmer' AND odoo_id = 1")

@@ -4,12 +4,23 @@ A farmer migrated with a Farmer ID keeps it (FR- and 10 digits, transform.py). G
 numbers to the others from the pool of its ID generator: a table of numbers made in
 advance, AVAILABLE or TAKEN (id_pool_farmer, in the generator's own database, IDGEN_DSN).
 The generator makes its numbers at random, so it can make one that is a Gen1 number. So
-every Gen1 number is marked TAKEN there before farmers are loaded: the generator then never
-gives it out. The generator has no call for this, so the table is written directly.
+the number of every Gen1 Farmer ID is marked TAKEN there before farmers are loaded: the
+generator then never gives it out. The generator has no call for this, so the table is
+written directly.
 
-Gen1's numbers are every person's: a person's unique_id is their number, and Gen1 shows
-it as the Farmer ID (FR- + unique_id) only for a person marked as a farmer. A person who is
-not a farmer, or is archived, has a number too, and it is reserved as well.
+Only the numbers of Gen1's Farmer IDs are reserved, archived people's included: those are
+the numbers a load can make a Gen2 Farmer ID. A person's unique_id alone is not reserved.
+Gen1 computes the Farmer ID (FR- + unique_id) only for a person marked as a farmer, so a
+person who is not a farmer is migrated without one, and Gen2 gives them a number of its own
+(finalize.py). A migrated record keeps its Gen2 number on every later run (delta.py KEEP),
+even if Gen1 makes the person a farmer, so their unique_id never becomes a Gen2 Farmer ID
+and reserving it would keep nobody from a clash. The one person it could reach is someone
+loaded for the first time after being made a farmer in Gen1 (archived as a non-farmer,
+then restored): by then they have a Farmer ID, so the next --reserve-ids reserves it, and
+check() and the health report flag it if Gen2 has given the number to someone else.
+
+Every person's unique_id is still read, to check the Farmer IDs: one whose number is
+another person's unique_id in Gen1 is reported (owners()).
 
 A Farmer ID is carried over as Gen1 has it, spaces around it left out, whatever its shape:
 it can be on cards and in other systems. One that is not FR- and 10 digits is reported, not
@@ -17,7 +28,7 @@ held back. Its number is reserved when it has 10 digits however it is written (f
 no FR-): a Gen2 number with those digits would read as the same Farmer ID.
 
   check()     Gen1's Farmer IDs that are repeated, someone else's in Gen2, or not FR- + unique_id (read only)
-  reserve()   every Gen1 number marked TAKEN in the pool
+  reserve()   the number of every Gen1 Farmer ID marked TAKEN in the pool
   missing()   of some numbers, those the pool does not have as TAKEN
 """
 import collections
@@ -110,7 +121,19 @@ def clean(farmer_id) -> str | None:
 
 
 def numbers(rows) -> dict:
-    """number -> the Odoo ids of the people who have it, from their Farmer ID and their unique_id."""
+    """number -> the Odoo ids of the people whose Farmer ID has it: the numbers to reserve.
+    Not a unique_id alone: it never becomes a Gen2 Farmer ID (the module's docstring says why)."""
+    out = collections.defaultdict(set)
+    for p in rows:
+        n = digits_of(p["farmer_id"])
+        if n:
+            out[n].add(p["odoo_id"])
+    return dict(out)
+
+
+def owners(rows) -> dict:
+    """number -> the Odoo ids of the people who have it, from their Farmer ID and their unique_id:
+    to find a Farmer ID whose number is another person's in Gen1. Not what is reserved (numbers())."""
     out = collections.defaultdict(set)
     for p in rows:
         for n in (digits_of(p["farmer_id"]), p["unique_id"] if _NUMBER.match(p["unique_id"] or "") else None):
@@ -125,7 +148,7 @@ def check(conn, engine, models) -> tuple[list[dict], collections.Counter]:
     from .transform import record_id
     rows = people(conn)
     conn.rollback()
-    owners = numbers(rows)
+    owned = owners(rows)
     with_id = {p["farmer_id"]: p["odoo_id"] for p in rows if p["farmer_id"]}
     in_gen2 = {}
     table = models.G2PRegisterFarmer.__tablename__
@@ -147,7 +170,7 @@ def check(conn, engine, models) -> tuple[list[dict], collections.Counter]:
             found.append(ODD_FORMAT)
         if number and p["unique_id"] and number != p["unique_id"]:
             found.append(NOT_UNIQUE_ID)
-        if same_id[p["farmer_id"]] > 1 or (number and len(owners.get(number, ())) > 1):
+        if same_id[p["farmer_id"]] > 1 or (number and len(owned.get(number, ())) > 1):
             found.append(REPEATED)
         if p["farmer_id"] in in_gen2 and in_gen2[p["farmer_id"]] != record_id("farmer", p["odoo_id"]):
             found.append(IN_GEN2)
@@ -155,7 +178,7 @@ def check(conn, engine, models) -> tuple[list[dict], collections.Counter]:
             counts[problem] += 1
             out.append({**p, "problem": problem, "holds_back_the_load": "yes" if problem in PROBLEMS else "no"})
     counts["Gen1 people with a number"] = len(rows)
-    counts["Gen1 numbers to reserve"] = len(owners)
+    counts["Gen1 numbers to reserve"] = len(numbers(rows))
     return out, counts
 
 

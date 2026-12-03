@@ -255,7 +255,7 @@ Can every record be traced back to Gen1, and did the IDs people use come across?
 
 It has 15 checks: both IDs saved, for each of the six kinds of record; five kinds of Gen1 ID that should
 be in Gen2 (Farmer ID, Fayda ID, RID, ODK farmer ID, land ID); and four about farmer numbers in Gen2's ID
-generator: every Gen1 number reserved, no farmer waiting to have their number written over, no Gen1 number
+generator: every Gen1 Farmer ID's number reserved, no farmer waiting to have their number written over, no Gen1 number
 on another farmer, and no farmer in Gen2 that the migration did not load.
 
 | Metric | Target | Blocks sign-off | What it means | What to do when it is not green |
@@ -268,9 +268,9 @@ on another farmer, and no farmer in Gen2 that the migration did not load.
 | FANs not carried: the farmer has a UID too | none |  | These farmers have two Fayda IDs in Gen1, a UID and a FAN. Gen2 keeps one, the UID. The FAN is in Gen1 only. |  |
 | Gen1 Farmer IDs not FR- and 10 digits, carried over as they are | none |  | Of the farmers with a Farmer ID in Gen1, how many have one of another shape (fewer or more digits, fr-, no FR-). Gen2 keeps it as Gen1 has it, spaces around it left out, because it can be on cards and in other systems. Crop and Livestock, and other systems that check the shape, may not accept it. migrate.py --check-ids lists them in farmer-ids.csv. |  |
 | Land IDs that arrived | 100% |  | Of the lands that had a land ID in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
-| Gen1 numbers not reserved in Gen2's ID generator | 0 | **yes** | Every person in Gen1 has a number, farmers or not, archived or not; a farmer's Farmer ID is FR- and that number. Gen2 gives numbers from a pool of its ID generator, made at random, so every Gen1 number must be marked as taken there. This is how many are not. Not checked when the migration is not given the ID generator's database (IDGEN_DSN). | Run migrate --reserve-ids before Gen2 gives out more numbers. |
+| Gen1 numbers not reserved in Gen2's ID generator | 0 | **yes** | The numbers of Gen1's Farmer IDs (FR- and 10 digits), archived farmers' included. Gen2 gives numbers from a pool of its ID generator, made at random, so each of these must be marked as taken there. This is how many are not. A person's number (unique_id) without a Farmer ID is not reserved: a migrated record keeps its Gen2 number, so it never becomes a Gen2 Farmer ID. Not checked when the migration is not given the ID generator's database (IDGEN_DSN). | Run migrate --reserve-ids before Gen2 gives out more numbers. |
 | Farmers with a number, waiting in Gen2's queue for another | 0 | **yes** | These farmers have their number, and Gen2 has also been asked to give them one. Gen2 would write the new number over the one they have. | Ask the registry team to remove these requests from Gen2's queue before its worker runs. |
-| Gen1 numbers that another farmer has in Gen2 | 0 | **yes** | A Gen2 farmer has a number (FR-...) that belongs to another person in Gen1. Two people have one number. | Ask the migration team: decide whose number it is. |
+| Gen1 numbers that another farmer has in Gen2 | 0 | **yes** | A Gen2 farmer has a Gen1 Farmer ID (FR-...) that belongs to another person in Gen1. Two people have one number. | Ask the migration team: decide whose number it is. |
 | Farmers in Gen2 the migration did not load | 0 |  | Farmers in Gen2 that are not from Gen1. The migration assumes Gen2 had no farmers of its own when it started, so these are flagged: their numbers and data were not checked against Gen1. | Find out where they come from: registered in Gen2 directly, or loaded in another way. |
 
 ### By region, source and status
