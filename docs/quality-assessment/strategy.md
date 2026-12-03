@@ -85,7 +85,7 @@ nobody, or to the wrong land.
 |---|---|---|
 | Land certificate (`land_certificate`) | Documents storage (MinIO) | `certificate_storage_id` of the land |
 | Supporting documents of a farmer | Documents storage (MinIO) | To be decided |
-| Farmer photo (`image_1920`) | Odoo's own attachments: **not in the bucket `move_to_garage.sh` copies** | `record_image_document_id` of the farmer |
+| Farmer photo (`image_1920`) | Odoo's own attachments: **not in the bucket `move_to_garage.sh` copies**; `gen1-photos-to-garage` copies them | `record_image_document_id` of the farmer, set by `gen1-photos-to-garage` (`link`); checked by its `verify` |
 
 The migration doesn't link documents yet. Once it does, these are checked for **every
 document of every loaded record**, by program:
@@ -162,7 +162,7 @@ compared by `verify` or `health`.
 | Some Gen1 values have no Gen2 code, e.g. land ownership "family gift" | Left empty | Mapping or Master Data, before the load |
 | Not yet tried: the live Master Data Service, the Kubernetes Job, real household groups | Surprises in production | The rehearsal (phase 2) |
 | Documents are copied but not yet linked to their records | Files nobody can open from a farmer or land | Build the linking, then check 9 |
-| Farmer photos are not in the bucket that is copied | Photos would stay behind | Find out if production has any; copy and link them |
+| Farmer photos are not in the bucket that is copied | Photos would stay behind | `gen1-photos-to-garage` copies (`run`, `check`) and links them (`link`, `verify`); find out if production keeps them in the database or the filestore |
 
 ## 10. Evidence kept for sign-off
 

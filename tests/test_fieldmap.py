@@ -26,3 +26,18 @@ def test_unknown_field_is_unreviewed_and_odoo_field_is_technical():
     assert F.source_status("res.partner", "brand_new_field", ["g2p_ati"])["status"] == F.UNREVIEWED
     assert F.source_status("res.partner", "color", ["base"])["status"] == F.TECHNICAL
     assert F.source_status("res.partner", "given_name", ["g2p_ati"])["status"] == F.MIGRATED
+
+
+def test_the_photo_is_set_after_the_load_and_never_written_over():
+    """gen1-photos-to-garage's link step sets record_image_document_id after the load. The farmer
+    rows a later run prepares hold it empty: delta.plan leaves AFTER columns as the registry has them."""
+    sources = F.sources_of("Farmer", "record_image_document_id")
+    assert ("res.partner", "image_1920") in sources
+    assert F.target_status("Farmer", "record_image_document_id", sources)[0] == F.AFTER
+    # migrate.py does not carry the photo: the report says so, and gen1-photos-to-garage's verify says which are linked
+    assert F.SOURCE[("res.partner", "image_1920")]["status"] == F.NOT_YET
+
+
+def test_a_rerun_never_writes_over_the_photo(models):
+    from farmer_profile import delta
+    assert "record_image_document_id" not in delta.plan(models.G2PRegisterFarmer.__tablename__)

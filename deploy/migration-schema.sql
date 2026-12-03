@@ -235,3 +235,30 @@ CREATE TABLE IF NOT EXISTS migration.document_map (
   updated_at              timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY (entity, gen1_record_id, gen1_storage_file_id)
 );
+
+-- One row per farmer photo (gen1-photos-to-garage, link): the Gen1 photo, the Gen2 photo
+-- in Garage, the original kept in the archive, and the Gen2 farmer it is linked to, so
+-- each photo can be checked against its farmer after the migration. A photo is not a
+-- storage_file, so it is not in document_map.
+CREATE TABLE IF NOT EXISTS migration.photo_map (
+  partner_id              bigint PRIMARY KEY, -- Odoo res_partner id of the farmer
+  farmer_id               text,              -- the farmer's FR- id in farmer profile
+  gen1_attachment_id      bigint,            -- ir_attachment.id of image_1920
+  gen2_internal_record_id text,              -- the Gen2 farmer
+  functional_record_id    text,              -- the Gen2 farmer's FR- id
+  gen2_document_id        text,              -- g2p_registry_documents.document_id = record_image_document_id
+  garage_bucket           text,
+  garage_key              text,              -- the Gen2 photo (empty when it could not be made)
+  size                    bigint,
+  md5                     text,
+  content_type            text,
+  original_key            text,              -- the Gen1 original, byte for byte, in the archive prefix
+  original_size           bigint,
+  original_md5            text,
+  status                  text   NOT NULL,   -- see gen1-photos-to-garage/README.md, "Link"
+  note                    text,
+  photo_run               text,              -- the photo run folder the row comes from
+  run_id                  text,              -- the link run that wrote the row
+  updated_at              timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX IF NOT EXISTS photo_map_gen2 ON migration.photo_map (gen2_internal_record_id);

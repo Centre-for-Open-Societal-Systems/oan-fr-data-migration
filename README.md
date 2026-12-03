@@ -76,6 +76,10 @@ image: one Job with these `args` (`deploy/job.yaml`; delete the Job before the
 next step), or `docker run ... <image> <args>` (see [Deploy](#deploy)).
 Locally, see [On a laptop](#on-a-laptop) below.
 
+The files are the exception: steps 2a and 6a copy and link the documents, land
+certificates and farmer photos with their own tools, run where those tools are
+set up, not as a Job of the image.
+
 ### Before the first run
 
 - **The image**, built on the staff-api image the registry runs (see
@@ -91,6 +95,15 @@ Locally, see [On a laptop](#on-a-laptop) below.
   ```sh
   kubectl -n <namespace> get deploy | grep -i beat
   ```
+- **The file tools**, for steps 2a and 6a:
+  - documents and land certificates: `minio-to-garage/`, set up on the Garage
+    server (rclone and its `rclone.conf`; for `map_documents.py`, Python with
+    `boto3` and `psycopg2`, and its `.env`). See `minio-to-garage/README.md`.
+  - farmer photos: `gen1-photos-to-garage/`, on a machine that reaches Gen1's
+    and Gen2's databases and Garage, with disk room for every photo and the
+    access rules of personal data. See `gen1-photos-to-garage/README.md`.
+  - Both write to the Garage bucket `documents`: Gen2 shows a farmer's files
+    only from there.
 
 ### The first load
 
@@ -98,10 +111,12 @@ Locally, see [On a laptop](#on-a-laptop) below.
 |---|---|---|---|
 | 1 | Try it | `migrate.py --limit 100 --dry-run` | The report and its issues hold nothing unexpected. Nothing is kept |
 | 2 | Check the Farmer IDs | `migrate.py --check-ids` | Exit code 0. With 3, fix in farmer profile the rows of `farmer-ids.csv` whose `holds_back_the_load` is `yes`, and run it again |
+| 2a | Copy the files to Garage | Documents and land certificates, on the Garage server: `./move_to_garage.sh size`, `list`, `copy`, `check`, then `catchup 48` once a day until the switch (see "The switch" below). Farmer photos: `photos_to_garage.py run`, then `check --run out/photos-<date-time>` | Both `check`s show nothing missing or different. Days before the window: nothing in Gen2 changes |
 | 3 | Pause Gen2's number allocation | `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=0`, then on the registry's database: `SELECT count(*) FROM g2p_functional_id_generation_queue WHERE id_allocation_status = 'PROCESSING';` | The count is 0. Every scheduled job of the registry waits until step 8 (scores, publishing, file imports): plan the window |
 | 4 | Reserve the Gen1 numbers | `migrate.py --reserve-ids --allocation-paused` | Exit code 0. The log has the counts. `--dry-run` first shows them and keeps nothing |
 | 5 | Load | `migrate.py --all` | Exit code 0. With 3, some households failed or are conflicts: see [Stopping, resuming and fixing](#stopping-resuming-and-fixing). With 1, it stopped: the end of its log says why. Run it again after a fix; what is in is skipped |
 | 6 | Check the load | `verify.py`, then `health.py` | `verify.py` exits 0, and `health-report.xlsx` has nothing red (see `docs/quality-assessment/reading-the-reports.md`) |
+| 6a | Link the files | Documents and land certificates: `map_documents.py plan`, resolve what it lists, `apply`, `fix-types`, `validate`. Farmer photos: `photos_to_garage.py link --run out/photos-<date-time> --dry-run`, then without `--dry-run`, then `verify --run ...`. The two don't depend on each other | `validate` and `verify` exit 0. `link` exits 0 too, or exits 1 only for farmers that are not to be migrated. Then `map_documents.py evidence <FR id>` for the sample farmer |
 | 7 | Record history | `history.py plan`, `history.py apply`, `history.py validate` | `validate` exits 0, and `left-out.csv` is read (see [Record history](#record-history)) |
 | 8 | Start the allocation again | `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | Gen2 gives a number to each farmer without a Farmer ID, and computes the completion scores |
 | 9 | Check again | `health.py`, once the queues are empty | Nothing red. Run health shows the numbers given out and the scores computed |
@@ -111,6 +126,20 @@ Farmer ID have a `TEMP-` placeholder in Gen2. Skip step 3 or 4 and step 5
 refuses, before writing anything: a Gen1 Farmer ID it would load isn't
 reserved.
 
+Step 6a comes after the load because both tools find each record's Gen2 id in
+`migration.migrated_record`, and before step 8 so that a farmer's files are in
+place when the registry's workers start again. It writes only the document
+rows, the records' links to them (`certificate_storage_id`, the farmer's
+document slots, `record_image_document_id`), and `migration.document_map` and
+`migration.photo_map`.
+
+**The switch.** Farmer profile keeps writing documents to MinIO until it is
+switched to Garage. On switch day: `catchup`, switch farmer profile to Garage,
+`catchup` again, then a final `check` (see `minio-to-garage/README.md`). When
+the switch falls relative to steps 3 to 8 is still to be agreed: a document
+added in farmer profile after the last `catchup` stays in MinIO until the next
+one.
+
 ### Later runs
 
 While farmer profile is still used, the same steps bring its changes (see
@@ -119,9 +148,11 @@ While farmer profile is still used, the same steps bring its changes (see
 | # | Step | What differs |
 |---|---|---|
 | 2 | `migrate.py --check-ids` | Also finds a new Farmer ID that another farmer has in Gen2 |
+| 2a | `./move_to_garage.sh catchup 48` (until the switch); `photos_to_garage.py run`, then `check` | Brings the documents and photos added or changed since. A photo changed in farmer profile is `different` in Garage: upload that run again with `--overwrite` |
 | 3, 4 | Pause, `migrate.py --reserve-ids --allocation-paused` | Reserves the numbers farmer profile gave since. Without it, the load refuses as soon as there is one |
 | 5 | `migrate.py --all` | Updates what changed, sets what is gone inactive, and ends with exit code 3 when households are conflicts: settle them with `--resolve` or `--overwrite` |
 | 6 | `verify.py`, `health.py` | |
+| 6a | `map_documents.py apply`, `validate`; `photos_to_garage.py link`, `verify` on the new photo run | Links the files of new records and the new files. A file or photo already linked, or set in Gen2, is kept |
 | 7 | `history.py apply`, then `history.py validate` | Turns the changes farmer profile logged since into versions |
 | 8, 9 | Start the allocation again, `health.py` | |
 
@@ -464,8 +495,9 @@ command to run.
 
 **The tables** are in the schema `migration` of the registry's database
 (`deploy/migration-schema.sql`): `run`, `household_progress`, `migrated_record`,
-`issue`, `change`, and `document_map` for the documents step
-(`minio-to-garage/map_documents.py`). A run creates them, or brings an earlier
+`issue`, `change`, `document_map` for the documents step
+(`minio-to-garage/map_documents.py`) and `photo_map` for the photos
+(`gen1-photos-to-garage`, `link`). A run creates them, or brings an earlier
 version's up to date, if it may; otherwise a DBA runs the file (running it
 again is safe). They hold personal data: give them the access rules of the
 register tables. A dry run doesn't write them.
@@ -802,11 +834,16 @@ These have Gen2 registers or columns:
 They show as "Not migrated yet" in the report, with how many records hold
 data.
 
-The farmer's photo is binary in farmer profile's database. Before the
-registry can link it, `gen1-photos-to-garage/` writes each photo back out as
-an image file and uploads it to Garage (see its README). The documents and
-land certificates are already files, in MinIO; `minio-to-garage/` copies
-them.
+The files are copied and linked by their own steps, not by `migrate.py` (see
+"Copy the files" and "Link the files" in [Running the migration, start to
+finish](#running-the-migration-start-to-finish)). The farmer's photo is binary
+in farmer profile's database. `gen1-photos-to-garage/` writes each photo back
+out as an image file, uploads it to Garage, and then links it: its `link` step
+sets the farmer's `record_image_document_id`, after the load (see its README),
+and a later run of `migrate.py` never writes over it. Its `verify` and
+`migration.photo_map` say which photos are linked. The documents and land
+certificates are already files, in MinIO; `minio-to-garage/` copies and links
+them, and its `validate` and `migration.document_map` say which are linked.
 
 ## Run it locally
 

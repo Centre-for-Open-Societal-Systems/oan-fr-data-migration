@@ -5,20 +5,23 @@ the photos as files: Odoo stores each one as binary in its database
 (`ir_attachment.db_datas`). This tool reads that binary, writes it back out as
 the image file it was (`.jpg`, `.png`, `.webp`, ...), and uploads two files per
 farmer to Garage: a small photo for Gen2 and the untouched original (see
-"Two files per farmer").
+"Two files per farmer"). Then it links each Gen2 photo to its farmer in Gen2
+(see "Link").
 
 It only reads Gen1 (a read-only connection) and never deletes anything in
-Garage.
+Garage. In Gen2 it writes only the photo's document row, the farmer's
+`record_image_document_id` and `migration.photo_map`.
 
 ## Layout
 
 ```
-photos_to_garage.py         the command: run | export | upload | check
+photos_to_garage.py         the command: run | export | upload | check | link | verify
 gen1_photos/
   image.py                  what image a stored value holds (format, base64), and shrinking it
   source.py                 export: Gen1's database -> image files + manifest
   garage.py                 Garage: listing, parallel upload, check
   manifest.py               the run folder's files
+  link.py                   link and verify: Garage -> Gen2 document -> the farmer's photo
 tests/                      unit tests, and test_local.sh (end to end)
 dev/                        local testing only:
   seed_sample_farmers.py    sample farmers with photos in a local farmer profile
@@ -58,7 +61,7 @@ Gen1's `image_1920` can be 1920 px and any size. So each farmer gets:
 
 | Object | What | Used for |
 |---|---|---|
-| `<PHOTO_PREFIX><id>.jpg` | the Gen2 photo: JPEG, longest side at most 750 px, at most 100 KB | `record_image_document_id` in the linking step |
+| `<PHOTO_PREFIX><id>.jpg` | the Gen2 photo: JPEG, longest side at most 750 px, at most 100 KB | the farmer's `record_image_document_id`, by `link` |
 | `<ORIGINAL_PREFIX><id>.<ext>` | the Gen1 original, byte for byte | the archive: not shown in Gen2, found through the manifest |
 
 The Gen2 photo is made by scaling the original down in one go (no crop,
@@ -71,7 +74,7 @@ position, camera, dates): the Gen2 photo is sent to other systems through DCI.
 The original keeps its metadata, in the archive. An image Pillow cannot open (SVG, HEIC, a damaged file) is listed
 in `issues.csv` as `cannot_shrink`. Its original is still archived, so nothing is
 lost, but the farmer gets no Gen2 photo: its manifest row has an empty
-`object_key`, and the linking step leaves `record_image_document_id` empty.
+`object_key`, and `link` leaves `record_image_document_id` empty.
 
 Older photos (replaced before the migration) are only in Gen1's change log. They
 belong to the history archive, not here.
@@ -89,6 +92,7 @@ Settings come from the environment. The names match the rest of the repository:
 | Name | What |
 |---|---|
 | `SOURCE_DSN` | Gen1's database, libpq form. Best with a read-only user |
+| `TARGET_DSN` | Gen2's registry database, for `link` and `verify` (libpq, `postgresql://` or `postgresql+psycopg2://`) |
 | `GARAGE_ENDPOINT` | e.g. `http://<GARAGE_IP>:3900` |
 | `GARAGE_ACCESS_KEY_ID`, `GARAGE_SECRET_ACCESS_KEY` | a Garage key with read and write on the bucket |
 | `GARAGE_REGION` | default `us-east-1` (see `minio-to-garage/README.md`, "Region") |
@@ -145,15 +149,12 @@ SELECT pg_size_pretty(sum(a.file_size)), count(*)
 The run folder holds every farmer's photo, so it is personal data: run it on a
 machine and disk meant for that, give the folder the same access rules as the
 databases, and delete `photos/` once `check` has passed (keep `manifest.csv`,
-`issues.csv` and the summaries: the linking step and the sign-off use them).
+`issues.csv` and the summaries: `link`, `verify` and the sign-off use them).
 
 `gen2_farmer_id` is the `internal_record_id` that `migrate.py` gives the
 farmer: uuid5 of `farmer-profile/farmer/<odoo id>`. `document_id` is a fixed
-id for the photo: uuid5 of `farmer-profile/photo/<odoo id>`. The step that
-links the photos in Gen2 uses these two. It adds a `g2p_registry_documents`
-row and sets `g2p_register_farmers.record_image_document_id`, the same way
-`farmer-registry`'s `docker/db-seed/upload_images.py` does. That step is not
-part of this tool.
+id for the photo: uuid5 of `farmer-profile/photo/<odoo id>`. `link` uses
+these two (see "Link").
 
 ### Speed
 
@@ -179,16 +180,101 @@ part of this tool.
 Exit code: 0 = clean, 1 = issues (see `issues.csv`, or the upload / check
 CSV), 2 = setup error.
 
+## Link
+
+After the database migration (`migrate.py`) has loaded the farmers, and after
+`check` has passed, `link` gives each farmer its Gen2 photo:
+
+```sh
+python photos_to_garage.py link --run out/photos-<date-time> --dry-run   # what it would do; writes nothing
+python photos_to_garage.py link --run out/photos-<date-time>             # do it (safe to run again)
+python photos_to_garage.py verify --run out/photos-<date-time>           # check it (must pass)
+```
+
+For each row of the run's `manifest.csv` that has a Gen2 photo, it writes in Gen2:
+
+| Gen2 | Value |
+|---|---|
+| `g2p_registry_documents` | `document_id` = the manifest's `document_id`, `document_store_id` = the Gen2 photo's object key, bucket `documents`, `source_filename` = `<odoo id>.jpg`, `created_by` = `farmer-profile-migration`, `created_at` = when Gen1 last wrote the photo (`odoo_write_date`) |
+| `g2p_register_farmers.record_image_document_id` | that `document_id`, on the farmer whose `internal_record_id` is the manifest's `gen2_farmer_id` |
+| `migration.photo_map` | one row per photo: the Gen1 attachment, the Gen2 farmer and document, the Gen2 photo and the original in Garage, and a status |
+
+That is how Gen2 itself keeps a photo, whichever way it comes in: a photo
+uploaded in the staff portal (the staff API's document route, bucket
+`documents` by default) and one from the ODK import are each stored in the
+`documents` bucket, with one `g2p_registry_documents` row, and the farmer's
+`record_image_document_id` names that row. `farmer-registry`'s
+`docker/db-seed/load_sample_data.py` goes through the staff API to the same
+result. The staff portal shows the photo from `record_image_document_id`
+(the API turns it into `record_image_url`), and the DCI response sends its
+bytes to Crop and Livestock. The register's `has_image` flag is not read for
+either, so it is left as it is. Writing the rows directly, as
+`minio-to-garage/map_documents.py` does for the documents, avoids sending
+every photo through the staff API a second time.
+
+`link` takes the farmer's Gen2 id from `migration.migrated_record`, and checks
+that it is the manifest's. It links a photo only when the object is in Garage
+with the manifest's size and MD5, so a photo is never linked before it is
+uploaded. It locks each batch of farmers while it writes, and never replaces
+a photo that is already set in Gen2 (`kept_gen2`): a photo taken in Gen2
+after the migration is newer. A rerun changes nothing that is already right,
+and links what was not linked before. A later run that has no Gen2 photo for a
+farmer already linked (`no_gen2_photo`, `not_exported`) leaves that farmer's
+`linked` row in `migration.photo_map`: Gen2 still shows that photo. `migrate.py` never writes over
+`record_image_document_id` when it brings later changes from farmer profile
+(`farmer_profile/fieldmap.py` marks it as set after the load).
+
+`migration.photo_map` is in `deploy/migration-schema.sql`. `link` creates it
+from that file when it is missing, if its user may; otherwise a DBA runs the
+file once (running it again is safe). The Garage bucket must be `documents` for `link` and `verify`
+(`GARAGE_BUCKET`): Gen2 shows and shares a farmer's photo only from there.
+
+Statuses in `migration.photo_map` and in the run's `link-<date-time>.csv`:
+
+| Status | Meaning | Linked |
+|---|---|---|
+| `linked` | The farmer's `record_image_document_id` is this photo | Yes |
+| `no_gen2_photo` | `cannot_shrink`: only the original is archived, the farmer has no photo | No, by decision |
+| `not_exported` | The export could not read the photo (`issues.csv`): nothing in Garage | No, by decision |
+| `kept_gen2` | The Gen2 farmer already has another photo, set in Gen2: kept, whatever state the migrated photo is in | No, by decision |
+| `not_migrated` | The farmer is not in `migration.migrated_record` or `g2p_register_farmers` | No: migrate it, then `link` again |
+| `id_mismatch` | `migrated_record` gives another Gen2 id than the manifest | No: to look into |
+| `missing` | The Gen2 photo is not in Garage | No: `upload`, then `link` again |
+| `differs` | The object in Garage is not the manifest's (size or MD5) | No: export and upload again |
+| `key_taken` | Another Gen2 document already uses the object key | No: to look into |
+| `doc_differs` | A Gen2 document with this id points at another object | No: to look into |
+
+`link` exits 1 while any photo has one of the last six statuses, and 0 when
+every one is linked or out of scope by decision.
+
+`verify` reads Gen2 and Garage only. For every manifest row with a Gen2 photo
+it checks that the farmer's `record_image_document_id` is the photo's
+`document_id` (or Gen2's own photo, for `kept_gen2`), that the document row
+points at the object key in the bucket `documents`, that Garage has the object
+with the manifest's size and MD5, that it is under the 2 MB the DCI response
+sends, and that `photo_map` says `linked`. It also lists any Gen2 document
+under `PHOTO_PREFIX` that neither the manifest nor `photo_map` names. It writes
+`verify-<date-time>.csv` (`PASS`, `KEPT`, `NO_PHOTO`, `FAIL` per photo) and
+exits 1 on any `FAIL`.
+
+To find a farmer's photo and its original:
+
+```sql
+SELECT partner_id, farmer_id, functional_record_id, gen2_document_id, garage_key, original_key, status
+  FROM migration.photo_map WHERE functional_record_id = 'FR-...';
+```
+
 ## Tests
 
 ```sh
 python -m pytest gen1-photos-to-garage/tests   # unit tests
-./gen1-photos-to-garage/tests/test_local.sh     # end to end, Docker: 28 checks
+./gen1-photos-to-garage/tests/test_local.sh     # end to end, Docker: 50 checks
 ```
 
 `test_local.sh` uses `postgres:16`, `dxflrs/garage:v2.1.0` and
 `python:3.12-slim`. It needs no real data, and it removes its containers when
-it finishes.
+it finishes. Its last part runs `link` and `verify` on a Gen2 database with
+the tables and columns `link` uses.
 
 ### Trying it on a local farmer profile
 

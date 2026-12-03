@@ -146,7 +146,7 @@ res.partner | is_member_in_farmer_cluster | Y | MembershipDetails.is_farmer_clus
 res.partner | role_in_farmer_cluster | Y | MembershipDetails.farmer_cluster_role |
 res.partner | primary_commodity | Y | MembershipDetails.primary_commodity |
 res.partner | supporting_documents_ids | Y | Farmer.record_image_document_id | documents and the photo are files: a separate step
-res.partner | image_1920 | Y | Farmer.record_image_document_id | the photo; a separate step with the documents
+res.partner | image_1920 | Y | Farmer.record_image_document_id | the photo: not by this migration; gen1-photos-to-garage copies it to Garage, and its link step sets record_image_document_id
 res.partner | phone | Y | FarmerPhone.phone_number | farmer profile keeps numbers in g2p.phone.number
 res.partner | mobile | Y | FarmerPhone.phone_number | farmer profile keeps numbers in g2p.phone.number
 res.partner | civil_status | N | |
@@ -353,6 +353,10 @@ TARGET = {
                                                 "ID worker allocates it from the queue the migration fills at the end"),
     ("Household", "functional_record_id"): (AFTER, "the registry's ID worker allocates it from the queue the "
                                                    "migration fills at the end"),
+    # Set by gen1-photos-to-garage's link step, after the load. AFTER keeps a later run of this
+    # migration from writing over it (delta.plan leaves AFTER columns as the registry has them).
+    ("Farmer", "record_image_document_id"): (AFTER, "the photo's Gen2 document, set by gen1-photos-to-garage "
+                                                    "(link) after the load; empty for a farmer with no Gen2 photo"),
     ("Farmer", "birth_date_ec"): (DERIVED, "birth_date in the Ethiopian calendar"),
     ("Farmer", "national_id_masked"): (DERIVED, "twelve * and the last four digits of foundational_id"),
     ("HouseholdMember", "birth_date_ec"): (DERIVED, "birth_date in the Ethiopian calendar"),
