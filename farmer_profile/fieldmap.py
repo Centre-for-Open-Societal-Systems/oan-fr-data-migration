@@ -68,15 +68,15 @@ res.partner | birthdate | M | Farmer.birth_date, HouseholdMember.birth_date |
 res.partner | birthdate_ec | R | Farmer.birth_date_ec, HouseholdMember.birth_date_ec | computed again from birthdate
 res.partner | age | R | | computed by Odoo, not stored
 res.partner | age_int | M | Farmer.estimated_age |
-res.partner | martial_status | M | Farmer.marital_status | MARITAL_STATUS code list
-res.partner | education | M | Farmer.education_level | EDUCATION_LEVEL code list
+res.partner | martial_status | M | Farmer.marital_status, HouseholdMember.marital_status | MARITAL_STATUS code list
+res.partner | education | M | Farmer.education_level, HouseholdMember.education_level | EDUCATION_LEVEL code list
 res.partner | is_disabled | M | Farmer.disabled, HouseholdMember.is_disabled | yes/no
 res.partner | farming_type | M | Farmer.farming_type | FARMING_TYPE code list
 res.partner | has_personal_phone | M | Farmer.has_personal_phone | yes/no
 res.partner | has_national_id | M | Farmer.has_national_id | yes/no; empty: whether a FIN or FAN is there
 res.partner | hh_is_household_head | M | Farmer.is_household_head | yes/no; also picks the head when the membership does not say
 res.partner | is_psnp_user | M | Farmer.is_psnp_user |
-res.partner | is_farmer | M | Farmer.is_farmer | yes/no; empty: yes
+res.partner | is_farmer | M | Farmer.is_farmer | yes/no; empty: yes. No: no Farmer record, a household member only (their lands and crops reported, skipped)
 res.partner | occupation | M | Farmer.occupation |
 res.partner | address | M | Farmer.address_line_1 |
 res.partner | email | M | Farmer.email |
@@ -92,12 +92,12 @@ res.partner | disabled_by | N | | who disabled the farmer
 res.partner | odk_instance_id | M | Farmer.odk_instance_id |
 res.partner | is_duplicated | M | Farmer.is_duplicated |
 res.partner | rec_import_source | M | Farmer.import_source | the source's name
-res.partner | region | M | Farmer.region_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json | P-code through the pack's id_map.csv
-res.partner | zone | M | Farmer.zone_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json |
-res.partner | woreda | M | Farmer.woreda_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json |
-res.partner | kebele | M | Farmer.kebele_name, Farmer.geo_lowest_level_value_id, Household.geo_lowest_level_value_id | an unmapped kebele falls back to its woreda (reported)
+res.partner | region | M | Farmer.region_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json, HouseholdMember.geo_code_hierarchy_json | P-code through the pack's id_map.csv
+res.partner | zone | M | Farmer.zone_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json, HouseholdMember.geo_code_hierarchy_json |
+res.partner | woreda | M | Farmer.woreda_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json, HouseholdMember.geo_code_hierarchy_json |
+res.partner | kebele | M | Farmer.kebele_name, Farmer.geo_lowest_level_value_id, Household.geo_lowest_level_value_id, HouseholdMember.geo_lowest_level_value_id | an unmapped kebele falls back to its woreda (reported)
 res.partner | hh_income_type | M | Farmer.income_sources, Farmer.source_of_income, Farmer.source_of_income_other | SOURCE_OF_INCOME code list; unmapped names go to source_of_income_other
-res.partner | additional_g2p_info | M | Farmer.source_of_income_other, Farmer.kebele_name, Farmer.woreda_name | the ODK form's free-text answers: income, kebele and woreda kept; the rest reported, dropped
+res.partner | additional_g2p_info | M | Farmer.source_of_income_other, Farmer.other_woreda, Farmer.other_kebele, Farmer.other_language, Farmer.region_name, Farmer.zone_name | the free-text 'Other' answers, by question (case, spaces and punctuation ignored): income to source_of_income_other, woreda, kebele and primary language to other_*, region and zone to the names Gen1 left empty; cooperatives and land kebele reported, dropped (no Gen2 column yet); a value that is not a JSON object reported, dropped
 res.partner | enumerator_id | M | Farmer.enumerator_name, Farmer.enumerator_user_id, Farmer.data_collection_date | see g2p.enumerator
 res.partner | eid | N | | enumerator_user_id comes from the enumerator record
 res.partner | size_of_family | M | Household.size_of_group | the head's answer; empty: the members counted
@@ -217,9 +217,9 @@ g2p.group.membership | ended_date | N | | ended memberships are not migrated
 g2p.group.membership | create_date | M | HouseholdMember.created_at | the farmer's dates
 g2p.group.membership | write_date | M | HouseholdMember.last_approved_at | the farmer's dates
 
-g2p.reg.id | partner_id | M | Farmer.foundational_id |
-g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, HouseholdMember.odk_member_id | UID (FIN) else FAN: foundational_id, without spaces, 12 or 16 digits (else reported, left out); RID: rid; ODK ack ids
-g2p.reg.id | value | M | Farmer.foundational_id, Farmer.rid, Farmer.odk_farmer_id, HouseholdMember.odk_member_id |
+g2p.reg.id | partner_id | M | Farmer.foundational_id, HouseholdMember.foundational_id |
+g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, HouseholdMember.foundational_id, HouseholdMember.odk_member_id | UID (FIN) else FAN: foundational_id, without spaces, 12 or 16 digits (else reported, left out); RID: rid; ODK ack ids
+g2p.reg.id | value | M | Farmer.foundational_id, Farmer.rid, Farmer.odk_farmer_id, HouseholdMember.foundational_id, HouseholdMember.odk_member_id |
 g2p.reg.id | status | N | | an id's status has no column (README)
 g2p.reg.id | expiry_date | N | | an id's expiry has no column (README)
 g2p.reg.id | description | N | |
@@ -249,7 +249,7 @@ g2p.land.information | current_land_use | M | Land.current_land_use | CURRENT_LA
 g2p.land.information | soil_fertility | M | Land.soil_fertility |
 g2p.land.information | means_of_acquisition | M | Land.means_of_acquisition |
 g2p.land.information | remark | M | Land.remark |
-g2p.land.information | land_kebele | M | Land.land_kebele | P-code
+g2p.land.information | land_kebele | M | Land.land_kebele, Land.geo_lowest_level_value_id, Land.geo_code_hierarchy_json | P-code; the land's location from it, else (no kebele, or none in Master Data) its farmer's location
 g2p.land.information | land_certificate | Y | Land.certificate_storage_id | a file: a separate step with the documents
 g2p.land.information | create_date | M | Land.created_at |
 g2p.land.information | create_uid | M | Land.created_by | the user's login
@@ -344,6 +344,10 @@ _EVERY_REGISTER = {
     "geo_code_hierarchy_json": (DERIVED, "built from the P-code with the pack's levels and values"),
 }
 
+# Columns farmer-registry added on 2 Dec 2026 (PR 374): a registry from before has not got them. The
+# migration writes them where the registry has them, and reports the value as dropped where it has not.
+NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "other_language")}
+
 TARGET = {
     ("Farmer", "functional_record_id"): (AFTER, "farmer profile's farmer_id as it is (spaces around it left out) when there is one; else the registry's "
                                                 "ID worker allocates it from the queue the migration fills at the end"),
@@ -353,6 +357,7 @@ TARGET = {
     ("Farmer", "national_id_masked"): (DERIVED, "twelve * and the last four digits of foundational_id"),
     ("HouseholdMember", "birth_date_ec"): (DERIVED, "birth_date in the Ethiopian calendar"),
     ("Farmer", "phone_numbers"): (DERIVED, "the farmer's migrated phone numbers"),
+    ("HouseholdMember", "phone_numbers"): (DERIVED, "the person's phone numbers, as on their Farmer record"),
     ("Farmer", "total_land_area"): (DERIVED, "the sum of the farmer's migrated lands"),
     ("Farmer", "total_land_owned_area"): (DERIVED, "the sum of the farmer's migrated lands"),
     ("Farmer", "total_land_rent_area"): (DERIVED, "the sum of the farmer's migrated lands"),

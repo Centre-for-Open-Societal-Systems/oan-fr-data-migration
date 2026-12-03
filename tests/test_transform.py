@@ -61,6 +61,96 @@ def test_other_language_names_used_when_no_amharic(transformer):
     assert f["first_name_local"] == "አበበ" and f["language_spoken"] == "AMHARIC"
 
 
+def test_free_text_answers_go_to_their_columns(transformer):
+    import json
+    answers = {"woreda": "Typed W", "Kebele ": "Typed K", "Primary Language": "Typed L", "Region": "Typed R",
+               "Zone": "Typed Z", "Household Income": "Bees", "Primary Cooperative": "Coop", "Land Kebele": "",
+               "Cooperative Union": None}
+    out = transformer(data([farmer(1, region_name="Amhara", additional_g2p_info=json.dumps(json.dumps(answers)))]))
+    f = out.farmers[0]
+    have = transformer.has_column("Farmer", "other_woreda")
+    assert (f.get("other_woreda"), f.get("other_kebele"), f.get("other_language")) == \
+        (("Typed W", "Typed K", "Typed L") if have else (None, None, None))
+    # Gen1's own region name is kept; the zone it left empty takes the typed one
+    assert (f["region_name"], f["zone_name"]) == ("Amhara", "Typed Z")
+    assert f["income_sources"] == ["SOI_OTHERS"] and f["source_of_income_other"] == "Bees"
+    assert f["woreda_name"] is None and f["kebele_name"] is None
+    dropped = sorted((i.field, i.reason) for i in out.issues if i.field.startswith("additional_g2p_info"))
+    expected = [("additional_g2p_info.Primary Cooperative", "free-text answer: no Gen2 column")]
+    if not have:
+        expected += [(f"additional_g2p_info.{q}", f"free-text answer: this registry has no {c} column yet")
+                     for q, c in (("kebele", "other_kebele"), ("primarylanguage", "other_language"),
+                                  ("woreda", "other_woreda"))]
+    assert dropped == sorted(expected)
+    # the report names the question, never what was typed
+    assert all(i.value is None for i in out.issues if i.field.startswith("additional_g2p_info"))
+
+
+def test_free_text_answers_on_a_registry_with_the_other_columns(transformer, monkeypatch):
+    import json
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: True))
+    answers = {"Woreda": "Typed W", "kebele": "Typed K", "Primary Language": "Typed L"}
+    out = transformer(data([farmer(1, woreda_name="Gen1 W", additional_g2p_info=json.dumps(answers))]))
+    f = out.farmers[0]
+    assert (f["other_woreda"], f["other_kebele"], f["other_language"], f["woreda_name"]) == \
+        ("Typed W", "Typed K", "Typed L", "Gen1 W")
+    assert not [i for i in out.issues if i.field.startswith("additional_g2p_info")]
+
+
+def test_free_text_answers_that_are_not_an_object(transformer):
+    for text, reported in (("not json", True), ('["a list"]', True), ("", False), (None, False), ("{}", False)):
+        out = transformer(data([farmer(1, additional_g2p_info=text)]))
+        got = [(i.severity, i.field, i.value, i.reason) for i in out.issues if i.field == "additional_g2p_info"]
+        assert got == ([("dropped", "additional_g2p_info", None, "not a JSON object: left out")] if reported else []), text
+
+
+def test_only_farmers_get_a_farmer_record(transformer):
+    from farmer_profile.transform import NOT_A_FARMER
+    head = farmer(1, is_farmer="yes", kebele_code="ET010101101001", martial_status="Married")
+    wife = farmer(2, is_farmer="no", farmer_id="FR-0000000002", martial_status="Married", education="primary",
+                  kebele_code="ET010101101001")
+    child = farmer(3, is_farmer=None)                       # not answered: a farmer
+    alone = farmer(4, is_farmer="No")                       # in no household
+    out = transformer(data(
+        [head, wife, child, alone], households=[{"id": 900}],
+        memberships=[{"id": 11, "household_id": 900, "farmer_id": 1, "kinds": "Head"},
+                     {"id": 12, "household_id": 900, "farmer_id": 2, "kinds": "Wife - Head"},
+                     {"id": 13, "household_id": 900, "farmer_id": 3, "kinds": "Son"}],
+        ids=[{"partner_id": 2, "id_type": "UID", "value": "1234 5678 9012"}],
+        phones=[phone(21, 2, "0911000002", "primary"), phone(22, 2, "bad")],
+        lands=[land(31, 2)], crops=[crop(41, 2, "Teff")]))
+    from farmer_profile.transform import record_id
+    assert {f["internal_record_id"] for f in out.farmers} == {record_id("farmer", 1), record_id("farmer", 3)}
+    # every person is a member: the wife in household 900, the one alone in a household of their own
+    assert len(out.households) == 2 and len(out.members) == 4
+    wife_row = next(m for m in out.members if m["internal_record_id"] == record_id("member", 12))
+    assert wife_row["foundational_id"] == "123456789012" and wife_row["marital_status"] == "MARRIED"
+    assert wife_row["education_level"] == "PRIMARY" and wife_row["geo_lowest_level_value_id"] == \
+        transformer.geo.pcode("kebele", "ET010101101001") and wife_row["geo_code_hierarchy_json"]
+    assert [n["number"][-4:] for n in wife_row["phone_numbers"]] == ["0002"] and wife_row["phone_numbers"][0]["is_primary"]
+    # a non-farmer's phone is on the member record only; the land and crop have nowhere to go
+    assert not out.phones and not out.lands and not out.crops
+    got = {(i.severity, i.entity, i.odoo_id, i.field, i.reason) for i in out.issues}
+    assert ("skipped", "land", 31, "partner_id", NOT_A_FARMER) in got and ("skipped", "crop", 41, "partner_id", NOT_A_FARMER) in got
+    assert {(i.entity, i.odoo_id) for i in out.issues if i.field == "is_farmer"} == {("household_member", 2), ("household_member", 4)}
+    assert [(i.entity, i.odoo_id, i.value) for i in out.issues if i.field == "farmer_id"] == [("household_member", 2, None)]
+    # the unreadable number is reported once, as a phone
+    assert [i.odoo_id for i in out.issues if i.field == "phone_no"] == [22]
+
+
+def test_a_farmers_details_are_reported_once(transformer):
+    out = transformer(data([farmer(1, martial_status="Unknown status", kebele_code="ET999999999999")],
+                           ids=[{"partner_id": 1, "id_type": "UID", "value": "12"}]))
+    member = out.members[0]
+    f = out.farmers[0]
+    for column in ("foundational_id", "marital_status", "geo_lowest_level_value_id", "phone_numbers"):
+        assert member[column] == f[column], column
+    # the household's own location is reported for the household
+    person = sorted((i.entity, i.field) for i in out.issues if i.entity != "household"
+                    and i.field in ("martial_status", "foundational_id", "location"))
+    assert person == [("farmer", "foundational_id"), ("farmer", "location"), ("farmer", "martial_status")]
+
+
 def test_disabled_farmer_is_inactive(transformer):
     f = transformer(data([farmer(1, disabled=datetime(2025, 3, 1), disabled_reason="dead")])).farmers[0]
     assert f["record_status"] == "INACTIVE" and f["record_status_reason"] == "dead"
@@ -96,6 +186,20 @@ def test_certificate_provided_is_whether_the_land_has_a_file(transformer):
         [("check", "land", 2)]
 
 
+def test_land_location_is_its_own_kebele_else_its_farmers(transformer):
+    home, other = "ET010101101001", "ET010101888001"
+    pcode = lambda code: transformer.geo.pcode("kebele", code)  # noqa: E731
+    assert pcode(home) and pcode(other) and pcode(home) != pcode(other)
+    out = transformer(data([farmer(1, kebele_code=home)], lands=[
+        land(1, 1, kebele_code=home), land(2, 1, kebele_code=other), land(3, 1), land(4, 1, kebele_code="ET999999999999")]))
+    f = out.farmers[0]
+    assert [l["geo_lowest_level_value_id"] for l in out.lands] == [pcode(home), pcode(other), pcode(home), pcode(home)]
+    assert [l["land_kebele"] for l in out.lands] == [pcode(home), pcode(other), None, None]
+    assert out.lands[1]["geo_code_hierarchy_json"] == transformer.geo.hierarchy(pcode(other))
+    assert out.lands[2]["geo_code_hierarchy_json"] == out.lands[3]["geo_code_hierarchy_json"] == f["geo_code_hierarchy_json"]
+    assert [(i.odoo_id, i.field) for i in out.issues if i.entity == "land"] == [(4, "land_kebele")]
+
+
 def test_land_codes_and_shape(transformer):
     out = transformer(data([farmer(1)], lands=[land(1, 1, means_of_acquisition="Rent", soil_fertility="High",
                                                     polygon_data="[[9.0, 38.0], [9.1, 38.0], [9.1, 38.1]]")]))
@@ -118,6 +222,20 @@ def test_crop_disease_codes(transformer):
         crop(4, 1, "Barley", "Leaf Rust")]))
     assert [c["disease_type"] for c in out.crops] == \
         ["AGENT_WHEAT_RUST", "AGENT_MAIZE_LETHAL_NECROSIS", "AGENT_OTHER", "AGENT_OTHER"]
+
+
+def test_values_written_as_other_are_reported(transformer):
+    from farmer_profile.transform import WRITTEN_AS_OTHER
+    out = transformer(data([farmer(1)], lands=[land(1, 1)], crops=[crop(1, 1, "Teff", "Smudge"),
+                                                                   crop(2, 1, "Maize", "Grey Leaf spot,MLND")],
+                           incomes=[{"partner_id": 1, "name": "Crop Production"}, {"partner_id": 1, "name": "Shop"},
+                                    {"partner_id": 1, "name": "Others"}]))
+    f = out.farmers[0]
+    assert f["income_sources"] == ["SOI_CROP_PRODUCTION", "SOI_OTHERS"] and f["source_of_income_other"] == "Shop"
+    other = [(i.severity, i.entity, i.field, i.value) for i in out.issues if i.reason.startswith(WRITTEN_AS_OTHER)]
+    # Others is a Gen1 answer of its own, and the second crop's diseases have a code of their own: not counted
+    assert other == [("check", "farmer", "hh_income", "Shop"), ("check", "crop", "illness_type", "Smudge")]
+    assert not [i for i in out.issues if i.reason == "no registry code for this value"]
 
 
 def test_crop_without_land_is_skipped(transformer):

@@ -75,6 +75,20 @@ GUIDE = {
         "health."),
     "Made for lone farmers": (
         "In Gen2 every farmer needs a household. The migration makes one for a farmer who has none in Gen1.", ""),
+    "People: in Gen2 once, as a Farmer or a household member": (
+        "Every active person in Gen1, against Gen2's Farmer records and the household member records of the people who "
+        "are not farmers. It is not Farmers plus Members: most farmers have both records. It shows that every person "
+        "arrived, whichever record they became.",
+        "Look at the two lines below it, and at the sheet Reconciliation for farmers and members."),
+    "Farmers (a farmer: yes or not answered): Farmer records": (
+        "The people whose answer to 'Are you a farmer?' is yes or empty in Gen1, against the Farmer records in Gen2.",
+        "Look at the farmer rows of the sheet Reconciliation: they show where the rest are."),
+    "Not farmers (a farmer: no): household members only": (
+        "The people who answered no to 'Are you a farmer?' in Gen1. They have a household member record in Gen2 and no "
+        "Farmer record.", "Look at the member rows of the sheet Reconciliation: they show where the rest are."),
+    "Farmer records of people who are not farmers": (
+        "Farmer records in Gen2 whose 'Is a farmer' is no. The migration makes none: someone who is not a farmer is a "
+        "household member only.", "Find out how they got there before signing off."),
     # -- Run health
     "Last run completed": ("Whether the last load ran to its end.", "Run migrate again. It goes on where it stopped."),
     "Last run: seconds": ("How many seconds the last load took.", ""),
@@ -142,6 +156,11 @@ GUIDE = {
     "Left empty: no Gen2 code for the value": (
         "The migration does not know which Gen2 value this Gen1 value corresponds to, so the field is empty in Gen2.",
         "Before the production load: add the value to the migration's mapping, or accept that it is left empty."),
+    "Written as Other: Gen2 has no code for the value": (
+        "Gen2 has no code for the value in Gen1, so the field holds Gen2's catch-all Other code: AGENT_OTHER for a crop "
+        "disease, SOI_OTHERS for an income, whose name is then in the Other source of income box.",
+        "Before the production load: add the value to Master Data and to the migration's mapping. Once the Gen1 "
+        "values are in Master Data (openg2p-data PR 91), this should be 0."),
     "Locations placed at a higher level": (
         "The kebele is not in Master Data, so the record is placed at its woreda, zone or region.",
         "Before the production load: add the kebele to Master Data, or accept it."),
@@ -155,6 +174,10 @@ GUIDE = {
     "Map shapes left out": (
         "The map shape of these lands could not be used, so the land is in Gen2 without it.",
         "Correct it in Gen1 before the production load, or accept it."),
+    "Lands and crops left out: not a farmer": (
+        "These lands and crops belong to someone who answered no to 'Are you a farmer?' in Gen1. They are in Gen2 as a "
+        "household member only, and Gen2 keeps lands on a Farmer record.",
+        "Before the production load: correct the answer in Gen1 if the person is a farmer, or accept it."),
     "Crops left out: the farmer has no land": (
         "In Gen2 a crop belongs to a land. These crops belong to a farmer who has no land, so they are not in Gen2.",
         "Add the land in Gen1 before the production load, or accept it."),
@@ -260,7 +283,12 @@ CHECKS = {
     "Completion scores failed": ("0", False, 1),
     "Values matching Gen1 (verify)": ("100%", True, 1),
     "Loaded codes and locations still in Master Data (verify)": ("100%", False, 1),
-    "Values lost without a reason": ("0", False, 4), **{rule: ("0", True, 1) for rule in _RULES},
+    "Values lost without a reason": ("0", False, 5),
+    "Written as Other: Gen2 has no code for the value": ("0", False, 1),
+    "People: in Gen2 once, as a Farmer or a household member": ("100%", False, 1),
+    "Farmers (a farmer: yes or not answered): Farmer records": ("100%", False, 1),
+    "Not farmers (a farmer: no): household members only": ("100%", False, 1),
+    "Farmer records of people who are not farmers": ("0", True, 1), **{rule: ("0", True, 1) for rule in _RULES},
     "Farmers sharing a Fayda ID with another migrated farmer": ("0", False, 1),
     "Farmers sharing a Fayda ID with a farmer already in Gen2": ("0", False, 1),
     "Migrated records with both IDs saved": ("100%", True, 6), "Gen1 Farmer IDs that arrived unchanged": ("100%", True, 1),

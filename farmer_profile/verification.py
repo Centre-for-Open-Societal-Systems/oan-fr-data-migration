@@ -24,7 +24,7 @@ from sqlalchemy import select, text
 
 from . import fieldmap as F
 from .tracking import mine
-from .transform import FAYDA, MASK, record_id
+from .transform import FAYDA, MASK, is_farmer, record_id
 
 PASS, FAIL, WARN = "PASS", "FAIL", "WARN"
 # Kept per column; every difference is in differences.csv
@@ -150,6 +150,9 @@ class Direct:
             rid = fids[f["id"]]
             t = got.get(rid)
             tag = f"Odoo {f['id']}"
+            if not is_farmer(f):  # a household member only
+                self._count("not a farmer: no Farmer record", t is None, tag)
+                continue
             if t is None:
                 self._count("farmer is in the registry", False, tag)
                 continue

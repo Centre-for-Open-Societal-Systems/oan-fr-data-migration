@@ -26,7 +26,7 @@ from sqlalchemy import text
 from . import fieldmap as F
 from . import farmer_ids, source, tracking
 from .load import copy_data
-from .transform import LARGE_PARCEL_HA, record_id
+from .transform import LARGE_PARCEL_HA, NOT_A_FARMER, WRITTEN_AS_OTHER, record_id
 
 SCHEMA_SQL = Path(__file__).resolve().parents[1] / "deploy" / "migration-report-schema.sql"
 GREEN, AMBER, RED, INFO, NOT_CHECKED = "GREEN", "AMBER", "RED", "INFO", "NOT CHECKED"
@@ -48,6 +48,14 @@ GROUPS = {"loaded": "Loaded", "failed": "Failed",
 # Why a record is out of scope: when it belongs to nobody in scope, and when it is ruled out itself.
 # Draft, rejected and disabled farmers are in scope: they are migrated. Who is in scope is what
 # source.units says, so a change of the migration's rules (e.g. archived farmers) is a change here too.
+# Every person once, as a Farmer or as a household member (Health.people), on the sheet Reconciliation below the table
+PEOPLE = ("People: in Gen2 once, as a Farmer or a household member",
+          "Farmers (a farmer: yes or not answered): Farmer records",
+          "Not farmers (a farmer: no): household members only",
+          "Farmer records of people who are not farmers")
+# Gen1's "Are you a farmer?" answered no (transform.is_farmer), on res_partner p
+NOT_FARMER = "lower(btrim(coalesce(p.is_farmer, ''))) IN ('no', 'false', '0')"
+NOT_A_FARMER_WHY = "Not a farmer in Gen1: a household member only"
 _OUT_OF_SCOPE = {"farmer": ("The farmer is archived in Gen1", ""),
                  "household": ("No active farmer is in it", ""),
                  "member": ("No active farmer is in the household", "The membership has ended in Gen1"),
@@ -216,6 +224,7 @@ class Health:
             raise NotMeasurable("nothing has been migrated yet (the migration's tables are missing or empty)")
         self.copy_gen1()
         self.reconcile()
+        self.people()
         self.run_health()
         self.quality()
         self.ids()
@@ -241,7 +250,7 @@ class Health:
             CREATE TEMP TABLE h_farmer_unit (farmer_id bigint, key text) ON COMMIT DROP;
             CREATE TEMP TABLE h_household_unit (household_id bigint, key text) ON COMMIT DROP;
             CREATE TEMP TABLE h_gen1 (kind text, odoo_id bigint, farmer_id bigint, household_id bigint, ruled_out boolean,
-              gen2_id text) ON COMMIT DROP;
+              why text, gen2_id text) ON COMMIT DROP;
             CREATE TEMP TABLE h_made (kind text, gen2_id text) ON COMMIT DROP;
             CREATE TEMP TABLE h_person (farmer_id bigint, region text, source text, state text, legacy_number text,
               uid text, fan text, rid text, odk text) ON COMMIT DROP;
@@ -258,15 +267,21 @@ class Health:
         people = "(p.is_registrant OR p.id = ANY(%s)) AND NOT p.is_group"
         registrants = set(chosen)
         extra = [f for u in planned for f in u.farmers if f not in registrants]
-        self.copy("h_gen1", f"SELECT 'farmer', p.id, p.id, NULL, false FROM res_partner p WHERE {people}", (extra,), with_id)
-        self.copy("h_gen1", "SELECT 'household', p.id, NULL, p.id, false FROM res_partner p WHERE p.is_group "
+        # someone who is not a farmer is a household member only (transform.is_farmer): no Farmer record, and
+        # their numbers are on their member record
+        self.copy("h_gen1", f"SELECT 'farmer', p.id, p.id, NULL, {NOT_FARMER}, CASE WHEN {NOT_FARMER} THEN "
+                            f"'{NOT_A_FARMER_WHY}' END FROM res_partner p WHERE {people}", (extra,), with_id)
+        self.copy("h_gen1", "SELECT 'household', p.id, NULL, p.id, false, NULL FROM res_partner p WHERE p.is_group "
                             "AND (p.is_registrant OR p.id = ANY(%s))", ([h for u in planned for h in u.households],), with_id)
-        self.copy("h_gen1", "SELECT 'member', m.id, m.individual, m.\"group\", coalesce(m.is_ended, false) "
+        self.copy("h_gen1", "SELECT 'member', m.id, m.individual, m.\"group\", coalesce(m.is_ended, false), NULL "
                             "FROM g2p_group_membership m WHERE m.\"group\" IS NOT NULL", None, with_id)
-        for kind, table, ruled_out in (("phone", "g2p_phone_number", "x.disabled IS NOT NULL"),
-                                       ("land", "g2p_land_information", "false"),
-                                       ("crop", "g2p_crop_information", "false")):
-            self.copy("h_gen1", f"SELECT '{kind}', x.id, x.partner_id, NULL, {ruled_out} FROM {table} x "
+        for kind, table, ruled_out, why in (
+                ("phone", "g2p_phone_number", f"x.disabled IS NOT NULL OR {NOT_FARMER}",
+                 f"CASE WHEN x.disabled IS NULL AND {NOT_FARMER} THEN 'Not a farmer in Gen1: the number is on the "
+                 "household member record' END"),
+                ("land", "g2p_land_information", "false", "NULL"),
+                ("crop", "g2p_crop_information", "false", "NULL")):
+            self.copy("h_gen1", f"SELECT '{kind}', x.id, x.partner_id, NULL, {ruled_out}, {why} FROM {table} x "
                                 f"JOIN res_partner p ON p.id = x.partner_id WHERE {people}", (extra,), with_id)
         first = lambda t: ("(SELECT r.value FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type "  # noqa: E731
                            f"WHERE r.partner_id = p.id AND t.name = '{t}' ORDER BY r.id LIMIT 1)")
@@ -308,7 +323,7 @@ class Health:
                   WHEN EXISTS (SELECT 1 FROM migration.issue i WHERE i.household_key = h.key
                                 AND i.severity IN ('skipped', 'dropped') AND i.entity = %s AND i.odoo_id = {named}::text)
                     THEN 'left_out'
-                  ELSE 'look' END, CASE WHEN h.key IS NULL THEN '{none}' ELSE '{ruled}' END
+                  ELSE 'look' END, CASE WHEN h.key IS NULL THEN '{none}' ELSE coalesce(g.why, '{ruled}') END
                   FROM h_gen1 g LEFT JOIN {unit}
                   LEFT JOIN migration.migrated_record m ON m.kind = g.kind AND m.odoo_id = g.odoo_id
                   LEFT JOIN {table} r ON r.internal_record_id = m.gen2_id
@@ -350,6 +365,29 @@ class Health:
                 self.add(SPLITS, "Farmers loaded", loaded, total, record_type="farmer",
                          split_by={"region": "Region", "source": "Import source", "state": "Gen1 status"}[by],
                          split_value=value)
+
+    def people(self):
+        """Every person in Gen1 is in Gen2 once: a farmer as a Farmer record, someone who is not a
+        farmer as a household member only."""
+        gen1 = dict(self.rows("""
+            SELECT g.ruled_out, count(DISTINCT g.odoo_id) FROM h_gen1 g JOIN h_farmer_unit u ON u.farmer_id = g.odoo_id
+             WHERE g.kind = 'farmer' GROUP BY 1"""))
+        farmers = self.one("SELECT count(*) FROM migration.migrated_record WHERE kind = 'farmer' AND removed_run_id IS NULL")
+        # the people who are not farmers with a member record: in a household, or in one of their own
+        members = self.one("""
+            SELECT count(DISTINCT g.odoo_id) FROM h_gen1 g WHERE g.kind = 'farmer' AND g.ruled_out
+               AND EXISTS (SELECT 1 FROM migration.migrated_record m LEFT JOIN h_gen1 s ON s.kind = 'member'
+                            AND s.odoo_id = m.odoo_id AND m.kind = 'member'
+                            WHERE m.removed_run_id IS NULL AND ((m.kind = 'member' AND s.farmer_id = g.odoo_id)
+                               OR (m.kind = 'solo_member' AND m.odoo_id = g.odoo_id)))""")
+        n_farmers, n_others = gen1.get(False, 0), gen1.get(True, 0)
+        self.all_of(RECONCILIATION, PEOPLE[0], farmers + members, n_farmers + n_others, record_type="person")
+        self.all_of(RECONCILIATION, PEOPLE[1], farmers, n_farmers, record_type="person")
+        self.all_of(RECONCILIATION, PEOPLE[2], members, n_others, record_type="person")
+        t = self.tables["farmer"]
+        self.zero(RECONCILIATION, PEOPLE[3],
+                  self.one(f"SELECT count(*) FROM {t} r WHERE {self.mine('r')} AND r.is_farmer IS FALSE"),
+                  blocking=True, record_type="farmer")
 
     def look(self):
         """Records of a loaded household that are not in and have no reason: Gen1 has changed
@@ -491,7 +529,9 @@ class Health:
     def fields(self):
         """For the fields that go to one column: filled in Gen1, filled in Gen2. Over the loaded
         records that neither side has changed since."""
-        gen1 = {"farmer": ("res.partner", "res_partner"), "phone": ("g2p.phone.number", "g2p_phone_number"),
+        # a member record carries its person's details (their Farmer record's, when they are a farmer)
+        gen1 = {"farmer": ("res.partner", "res_partner"), "member": ("res.partner", "res_partner"),
+                "phone": ("g2p.phone.number", "g2p_phone_number"),
                 "land": ("g2p.land.information", "g2p_land_information"),
                 "crop": ("g2p.crop.information", "g2p_crop_information")}
         # the last two Gen2 fills itself, also where Gen1 has nothing
@@ -518,11 +558,15 @@ class Health:
             if not pairs:
                 continue
             totals = collections.Counter()
+            # a member is counted by its person: the membership's, or the person a lone household is for
+            person = "coalesce(g.farmer_id, m.odoo_id)" if kind == "member" else "m.odoo_id"
             rows = self.rows(f"""
-                SELECT m.odoo_id, m.gen2_id FROM migration.migrated_record m
+                SELECT {person}, m.gen2_id FROM migration.migrated_record m
+                  LEFT JOIN h_gen1 g ON m.kind = 'member' AND g.kind = 'member' AND g.odoo_id = m.odoo_id
                   JOIN {self.tables[kind]} r ON r.internal_record_id = m.gen2_id AND NOT {self.edited(kind, 'r')}
                   JOIN migration.household_progress p ON p.household_key = m.household_key AND p.status = 'LOADED'
-                 WHERE m.kind = %s AND m.removed_run_id IS NULL""", (kind,))
+                 WHERE m.kind = ANY(%s) AND m.removed_run_id IS NULL""",
+                             ([kind, "solo_member"] if kind == "member" else [kind],))
             left = [_count_expr(name, have[(table, name)]) for name, _ in pairs]
             right = [f"count(nullif(nullif(nullif(nullif(btrim(x.\"{c}\"::text), ''), 'null'), '[]'), '{{}}'))" for _, c in pairs]
             for i in range(0, len(rows), 20000):
@@ -540,8 +584,9 @@ class Health:
             explained = collections.Counter()
             for field, n in self.rows("""
                     SELECT i.field, count(DISTINCT i.odoo_id) FROM migration.issue i
-                     WHERE i.severity = 'dropped' AND i.status = 'OPEN' AND i.entity = %s AND i.odoo_id = ANY(%s)
-                     GROUP BY 1""", (_ENTITY[kind], [str(r[0]) for r in rows])):
+                     WHERE i.severity = 'dropped' AND i.status = 'OPEN' AND i.entity = ANY(%s) AND i.odoo_id = ANY(%s)
+                     GROUP BY 1""", ([_ENTITY[kind], "farmer"] if kind == "member" else [_ENTITY[kind]],
+                                     [str(r[0]) for r in rows])):
                 explained[field] += n
             unexplained = 0
             for name, column in pairs:
@@ -565,6 +610,13 @@ class Health:
                 "SELECT entity, field, count(*) FROM migration.issue WHERE status = 'OPEN' AND severity = 'dropped' "
                 "AND reason = 'no registry code for this value' GROUP BY 1, 2 ORDER BY 3 DESC") or [("", "(none)", 0)]:
             self.add(QUALITY, "Left empty: no Gen2 code for the value", n, record_type=entity, split_by="Field", split_value=field)
+        # one check over all of them, and how many of each field (0 once Gen1's values are in Master Data)
+        other = self.rows("SELECT entity, field, count(*) FROM migration.issue WHERE status = 'OPEN' AND reason LIKE %s "
+                          "GROUP BY 1, 2 ORDER BY 3 DESC", (WRITTEN_AS_OTHER + "%",))
+        metric = "Written as Other: Gen2 has no code for the value"
+        self.zero(QUALITY, metric, sum(n for _, _, n in other))
+        for entity, field, n in other:
+            self.add(QUALITY, metric, n, record_type=entity, split_by="Field", split_value=field)
         count = lambda where, *p: self.one(  # noqa: E731
             "SELECT count(*) FROM migration.issue WHERE status = 'OPEN' AND " + where, p or None)
         for metric, where in (
@@ -576,7 +628,10 @@ class Health:
                 ("Phone numbers left out: not readable", "entity = 'phone' AND reason LIKE %s", ("not a readable%",)),
                 ("Phone numbers left out: the farmer has it already", "entity = 'phone' AND reason LIKE %s", ("the farmer has%",)),
                 ("Map shapes left out", "field = 'polygon_data' AND severity = 'dropped'", ()),
-                ("Crops left out: the farmer has no land", "entity = 'crop' AND severity = 'skipped'", ()),
+                ("Crops left out: the farmer has no land", "entity = 'crop' AND severity = 'skipped' AND reason LIKE %s",
+                 ("the farmer has no land%",)),
+                ("Lands and crops left out: not a farmer", "entity IN ('land', 'crop') AND severity = 'skipped' "
+                 "AND reason = %s", (NOT_A_FARMER,)),
                 (f"Lands over {LARGE_PARCEL_HA} ha, kept as they are", "field = 'total_land_area' AND severity = 'check'", ())):
             self.add(QUALITY, metric, count(where, *params))
 
