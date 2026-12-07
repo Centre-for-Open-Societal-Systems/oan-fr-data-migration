@@ -34,10 +34,12 @@ RECONCILIATION, RUNS, QUALITY, IDS, SPLITS, VERIFY = ("Reconciliation", "Run hea
 AREAS = (RECONCILIATION, RUNS, QUALITY, IDS)
 
 KINDS = {"farmer": "Farmer", "household": "Household", "member": "HouseholdMember", "phone": "FarmerPhone",
-         "land": "Land", "crop": "Crop", "livestock": "Livestock", "farm_inputs": "FarmInputs"}
+         "land": "Land", "crop": "Crop", "livestock": "Livestock", "farm_inputs": "FarmInputs",
+         "membership": "MembershipDetails"}
 # How the issues name a record of the kind
 _ENTITY = {"farmer": "farmer", "household": "household", "member": "household_member", "phone": "phone",
-           "land": "land", "crop": "crop", "livestock": "livestock", "farm_inputs": "farm_inputs"}
+           "land": "land", "crop": "crop", "livestock": "livestock", "farm_inputs": "farm_inputs",
+           "membership": "membership"}
 GROUPS = {"loaded": "Loaded", "failed": "Failed",
           "not_added": "Not added",
           "left_out": "Left out",
@@ -63,7 +65,8 @@ _OUT_OF_SCOPE = {"farmer": ("The farmer is archived in Gen1", ""),
                  "land": ("The farmer is archived in Gen1", ""),
                  "crop": ("The farmer is archived in Gen1", ""),
                  "livestock": ("The farmer is archived in Gen1", ""),
-                 "farm_inputs": ("The farmer is archived in Gen1", "")}
+                 "farm_inputs": ("The farmer is archived in Gen1", ""),
+                 "membership": ("The farmer is archived in Gen1", "")}
 # What verification.structure_checks asks for, as what is wrong when it is not so
 RULES = {"every Farmer links to a Household": "Farmers without their household",
          "every HouseholdMember links to a Household": "Members without their household",
@@ -72,9 +75,13 @@ RULES = {"every Farmer links to a Household": "Farmers without their household",
          "every Crop links to a Farmer": "Crops without their farmer",
          "every Livestock links to a Farmer": "Livestock without their farmer",
          "every FarmInputs links to a Farmer": "Farm inputs without their farmer",
+         "every MembershipDetails links to a Farmer": "Membership details without their farmer",
          "every household has exactly one head member": "Households without exactly one head",
          "every farmer with a phone has exactly one primary number": "Farmers with phones, and not exactly one primary"}
 MADE = "Made for lone farmers"
+# The farmer's columns that make a MembershipDetails record (the three lists are columns holding a list item's id)
+MEMBERSHIP_COLUMNS = ("is_member_of_primary_cooperative", "primary_cooperatives", "is_member_of_cooperative_union",
+                      "cooperative_unions", "is_member_in_farmer_cluster", "role_in_farmer_cluster", "primary_commodity")
 # The lists of a FarmInputs record's many-valued answers (its own answers: transform.FARM_INPUT_FIELDS)
 FARM_INPUT_LISTS = (("crop_water", "crop_water_source_rel"), ("livestock_water", "livestock_water_source_rel"),
                     ("g2p_machinery_res_partner_rel", "res_partner_id"),
@@ -296,6 +303,10 @@ class Health:
         answered = " OR ".join([f"nullif(trim(p.{c}::text), '') IS NOT NULL" for c in FARM_INPUT_FIELDS] + [
             f"EXISTS (SELECT 1 FROM {t} r WHERE r.{c} = p.id)" for t, c in FARM_INPUT_LISTS])
         self.copy("h_gen1", f"SELECT 'farm_inputs', p.id, p.id, NULL, false, NULL FROM res_partner p "
+                            f"WHERE ({people}) AND ({answered})", (extra,), with_id)
+        # membership details: the answers of a farmer who gave any of the seven, kept on the farmer in Gen1
+        answered = " OR ".join(f"nullif(trim(p.{c}::text), '') IS NOT NULL" for c in MEMBERSHIP_COLUMNS)
+        self.copy("h_gen1", f"SELECT 'membership', p.id, p.id, NULL, false, NULL FROM res_partner p "
                             f"WHERE ({people}) AND ({answered})", (extra,), with_id)
         first = lambda t: ("(SELECT r.value FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type "  # noqa: E731
                            f"WHERE r.partner_id = p.id AND t.name = '{t}' ORDER BY r.id LIMIT 1)")
@@ -551,7 +562,9 @@ class Health:
                 "phone": ("g2p.phone.number", "g2p_phone_number"),
                 "land": ("g2p.land.information", "g2p_land_information"),
                 "crop": ("g2p.crop.information", "g2p_crop_information"),
-                "livestock": ("g2p.livestock.information", "g2p_livestock_information")}
+                "livestock": ("g2p.livestock.information", "g2p_livestock_information"),
+                # a farmer's farm inputs and memberships are columns of the farmer
+                "farm_inputs": ("res.partner", "res_partner"), "membership": ("res.partner", "res_partner")}
         # the last two Gen2 fills itself, also where Gen1 has nothing
         skip = {"link_internal_record_id", "created_at", "last_approved_at", "country_code", "functional_record_id",
                 "record_status"}

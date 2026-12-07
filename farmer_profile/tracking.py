@@ -165,6 +165,7 @@ def retire(engine, planned_keys):
 # The registry's tables of the migrated kinds (solo_* are a household and a member)
 REGISTERS = {"farmer": "Farmer", "household": "Household", "member": "HouseholdMember", "phone": "FarmerPhone",
              "land": "Land", "crop": "Crop", "livestock": "Livestock", "farm_inputs": "FarmInputs",
+             "membership": "MembershipDetails",
              "solo_household": "Household", "solo_member": "HouseholdMember"}
 
 
@@ -276,6 +277,7 @@ def links(unit, data, gen2_ids) -> list[tuple]:
         ("land", "lands"), ("crop", "crops"), ("livestock", "livestock")) for row in data[part]]
     # farm inputs are the farmer's answers: their Odoo id is the farmer's
     wanted += [("farm_inputs", f["id"], record_id("farm_inputs", f["id"])) for f in data["farmers"]]
+    wanted += [("membership", f["id"], record_id("membership", f["id"])) for f in data["farmers"]]
     if not unit.households:
         for f in unit.farmers:
             wanted += [("solo_household", f, record_id("household", f"solo-{f}")),

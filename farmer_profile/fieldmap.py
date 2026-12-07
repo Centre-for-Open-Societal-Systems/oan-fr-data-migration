@@ -32,8 +32,8 @@ TARGET_STATUSES = [FILLED, DERIVED, AFTER, REGISTRY, T_NOT_YET, ABSENT]
 # The Gen2 registers in the migration's scope, parents first
 REGISTERS = ["Household", "Farmer", "HouseholdMember", "FarmerPhone", "Land", "Crop",
              "Livestock", "FarmInputs", "MembershipDetails"]
-WRITTEN = {"Household", "Farmer", "HouseholdMember", "FarmerPhone", "Land", "Crop", "Livestock", "FarmInputs"}
-
+WRITTEN = {"Household", "Farmer", "HouseholdMember", "FarmerPhone", "Land", "Crop", "Livestock", "FarmInputs",
+           "MembershipDetails"}
 # The farmer profile (Odoo) models read, with the rows that count as in scope
 SOURCE_MODELS = {
     "res.partner": "farmers in scope",
@@ -97,7 +97,7 @@ res.partner | zone | M | Farmer.zone_name, Farmer.geo_code_hierarchy_json, House
 res.partner | woreda | M | Farmer.woreda_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json, HouseholdMember.geo_code_hierarchy_json |
 res.partner | kebele | M | Farmer.kebele_name, Farmer.geo_lowest_level_value_id, Household.geo_lowest_level_value_id, HouseholdMember.geo_lowest_level_value_id | an unmapped kebele falls back to its woreda (reported)
 res.partner | hh_income_type | M | Farmer.income_sources, Farmer.source_of_income, Farmer.source_of_income_other | SOURCE_OF_INCOME code list; unmapped names go to source_of_income_other
-res.partner | additional_g2p_info | M | Farmer.source_of_income_other, Farmer.other_woreda, Farmer.other_kebele, Farmer.other_language, Farmer.region_name, Farmer.zone_name | the free-text 'Other' answers, by question (case, spaces and punctuation ignored): income to source_of_income_other, woreda, kebele and primary language to other_*, region and zone to the names Gen1 left empty; cooperatives and land kebele reported, dropped (no Gen2 column yet); a value that is not a JSON object reported, dropped
+res.partner | additional_g2p_info | M | Farmer.source_of_income_other, Farmer.other_woreda, Farmer.other_kebele, Farmer.other_language, Farmer.region_name, Farmer.zone_name | the free-text 'Other' answers, by question (case, spaces and punctuation ignored): income to source_of_income_other, woreda, kebele and primary language to other_*, region and zone to the names Gen1 left empty; the typed cooperative and union names go to MembershipDetails.primary_cooperative_name and cooperative_union_name when the list answer is 'Other' (see primary_cooperatives); beside any other list answer they are reported, dropped; the land kebele reported, dropped (no Gen2 column yet); a value that is not a JSON object reported, dropped
 res.partner | enumerator_id | M | Farmer.enumerator_name, Farmer.enumerator_user_id, Farmer.data_collection_date | see g2p.enumerator
 res.partner | eid | N | | enumerator_user_id comes from the enumerator record
 res.partner | size_of_family | M | Household.size_of_group | the head's answer; empty: the members counted
@@ -138,13 +138,13 @@ res.partner | type_of_machinery | M | FarmInputs.machinery_types, FarmInputs.mac
 res.partner | irrigation_types | M | FarmInputs.irrigation_type | IRRIGATION_METHOD
 res.partner | has_finance_access | M | FarmInputs.access_to_finance | yes/no
 res.partner | finance_accesses | M | FarmInputs.finance_access_types, FarmInputs.finance_access_type | FINANCE_ACCESS_TYPE; the single column is the first
-res.partner | is_member_of_primary_cooperative | Y | MembershipDetails.is_primary_cooperative_member |
-res.partner | primary_cooperatives | Y | MembershipDetails.primary_cooperative_name |
-res.partner | is_member_of_cooperative_union | Y | MembershipDetails.is_cooperative_union_member |
-res.partner | cooperative_unions | Y | MembershipDetails.cooperative_union_name |
-res.partner | is_member_in_farmer_cluster | Y | MembershipDetails.is_farmer_cluster_member |
-res.partner | role_in_farmer_cluster | Y | MembershipDetails.farmer_cluster_role |
-res.partner | primary_commodity | Y | MembershipDetails.primary_commodity |
+res.partner | is_member_of_primary_cooperative | M | MembershipDetails.is_primary_cooperative_member | yes/no; one MembershipDetails record per farmer who answered any of the seven membership questions, linked to the farmer
+res.partner | primary_cooperatives | M | MembershipDetails.primary_cooperative_name | Gen1's code, which is the cooperative's name and Master Data's PRIMARY_COOPERATIVE code; Gen2 keeps it as text. When the pick is 'Other PC', the name the farmer typed (additional_g2p_info, 'Primary Cooperative'); none typed: left empty and reported
+res.partner | is_member_of_cooperative_union | M | MembershipDetails.is_cooperative_union_member | yes/no
+res.partner | cooperative_unions | M | MembershipDetails.cooperative_union_name | Gen1's code, which is the union's name and Master Data's COOPERATIVE_UNION code; Gen2 keeps it as text. When the pick is 'Other CU', the name the farmer typed (additional_g2p_info, 'Cooperative Union'); none typed: left empty and reported
+res.partner | is_member_in_farmer_cluster | M | MembershipDetails.is_farmer_cluster_member | yes/no
+res.partner | role_in_farmer_cluster | M | MembershipDetails.farmer_cluster_role | FARMER_CLUSTER_ROLE: Gen1's choices (lead, deputy, secretary, accountant, member) are the codes
+res.partner | primary_commodity | M | MembershipDetails.primary_commodity | CROP_COMMODITY: Gen1's code, except malt, which is malt_barley
 res.partner | supporting_documents_ids | Y | Farmer.record_image_document_id | documents and the photo are files: a separate step
 res.partner | image_1920 | Y | Farmer.record_image_document_id | the photo: not by this migration; gen1-photos-to-garage copies it to Garage, and its link step sets record_image_document_id
 res.partner | phone | Y | FarmerPhone.phone_number | farmer profile keeps numbers in g2p.phone.number

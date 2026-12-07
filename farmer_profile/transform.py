@@ -44,6 +44,9 @@ LARGE_PARCEL_HA = 100
 # The reason a land or crop of someone who is not a farmer is not migrated
 NOT_A_FARMER = ("the person is not a farmer in farmer profile: Gen2 keeps lands, crops, livestock and farm inputs "
                 "on a Farmer record")
+# The reason a membership answer of someone who is not a farmer is not migrated
+NOT_A_FARMER_MEMBERSHIP = ("the person is not a farmer in farmer profile: Gen2 keeps membership details on a Farmer "
+                           "record")
 # The reason of a value written as a catch-all "Other" code, because Gen2 has no code for it (the health
 # report counts them by this beginning)
 WRITTEN_AS_OTHER = "no Gen2 code for the value: written as Other"
@@ -73,6 +76,7 @@ class Result:
     crops: list = field(default_factory=list)
     livestock: list = field(default_factory=list)
     farm_inputs: list = field(default_factory=list)
+    memberships: list = field(default_factory=list)
     issues: list = field(default_factory=list)
 
     @classmethod
@@ -80,7 +84,7 @@ class Result:
         out = cls()
         for r in results:
             for name in ("households", "farmers", "members", "phones", "lands", "crops", "livestock", "farm_inputs",
-                         "issues"):
+                         "memberships", "issues"):
                 getattr(out, name).extend(getattr(r, name))
         return out
 
@@ -88,7 +92,7 @@ class Result:
         # parents before children
         return [("Household", self.households), ("Farmer", self.farmers), ("HouseholdMember", self.members),
                 ("FarmerPhone", self.phones), ("Land", self.lands), ("Crop", self.crops), ("Livestock", self.livestock),
-                ("FarmInputs", self.farm_inputs)]
+                ("FarmInputs", self.farm_inputs), ("MembershipDetails", self.memberships)]
 
 
 def _base(kind, odoo_id, created, written, link=None, creator=None, approval=None, status=("ACTIVE", None)):
@@ -204,6 +208,36 @@ def _answered(person, lists) -> bool:
     return any(lists.values()) or any(person[f] not in (None, "") for f in FARM_INPUT_FIELDS)
 
 
+# The farmer's own answers on cooperatives and clusters: they make a MembershipDetails record
+MEMBERSHIP_FIELDS = ("is_member_of_primary_cooperative", "primary_cooperative", "is_member_of_cooperative_union",
+                     "cooperative_union", "is_member_in_farmer_cluster", "role_in_farmer_cluster", "primary_commodity")
+
+
+def _member_answered(person) -> bool:
+    """Whether a person answered any cooperative, union or cluster question in farmer profile."""
+    return any(person[f] not in (None, "") for f in MEMBERSHIP_FIELDS)
+
+
+# The Gen1 list items for a cooperative or union that is not in the list: the farmer types its name, which
+# farmer profile keeps in additional_g2p_info (Gen2's form does the same: "other" and a typed name)
+OTHER_COOPERATIVE = {"primary_cooperative": "other pc", "cooperative_union": "other cu"}
+# Their questions in additional_g2p_info, as _question() keys them
+TYPED_COOPERATIVE = {"primary_cooperative": "primarycooperative", "cooperative_union": "cooperativeunion"}
+
+
+def cooperative_name(person, which):
+    """(the name Gen2 gets, the typed answer left out) for a cooperative or a union. The farmer's pick from
+    the list is the name; when the pick is the list's 'Other', the name is what the farmer typed (None when
+    nothing was). A typed answer beside any other pick, or beside none, is left out: Gen2's form takes it
+    only with 'Other'."""
+    pick = _answer(person[which])
+    extra, _ = _additional_info(person["additional_g2p_info"])
+    typed = _answer(extra.get(TYPED_COOPERATIVE[which], (None, None))[1])
+    if pick and pick.lower() == OTHER_COOPERATIVE[which]:
+        return typed, None
+    return pick, typed
+
+
 def _ec(value):
     return gregorian_to_ethiopic_string(value) if isinstance(value, date) else None
 
@@ -288,6 +322,7 @@ class Transformer:
             self.crops(fid, farmer_row, crops_of.get(fid, []), follows)
             self.livestock(fid, farmer_row, livestock_of.get(fid, []), follows)
             self.farm_inputs(farmer, farmer_row, inputs_of.get(fid, {}), follows)
+            self.membership_details(farmer, farmer_row, follows)
             farmer_row.update(land_rollup((l["land_ownership_type"], l["area_in_hectare"]) for l in land_rows))
             out.farmers.append(self.checked("Farmer", "farmer", fid, farmer_row))
         for pid in people.keys() - farmers.keys():
@@ -300,6 +335,8 @@ class Transformer:
                 self.issue("skipped", "livestock", v["id"], "partner_id", None, NOT_A_FARMER)
             if _answered(people[pid], inputs_of.get(pid, {})):
                 self.issue("skipped", "farm_inputs", pid, "partner_id", None, NOT_A_FARMER)
+            if _member_answered(people[pid]):
+                self.issue("skipped", "membership", pid, "partner_id", None, NOT_A_FARMER_MEMBERSHIP)
         return out
 
     def details(self, pid, person, farmer: bool, reg_ids, phone_rows) -> dict:
@@ -460,6 +497,8 @@ class Transformer:
             else:
                 self.issue("dropped", "farmer", fid, f"additional_g2p_info.{question}", None,
                            f"free-text answer: this registry has no {column} column yet")
+        for question in TYPED_COOPERATIVE.values():  # membership_details takes them (or reports them)
+            extra.pop(question, None)
         for question, (key, value) in extra.items():
             if _answer(value):
                 self.issue("dropped", "farmer", fid, f"additional_g2p_info.{key}", None, "free-text answer: no Gen2 column")
@@ -737,3 +776,48 @@ class Transformer:
                     creator=f["creator"], approval=follows[0], status=follows[1])
         row.update(values)
         self.out.farm_inputs.append(self.checked("FarmInputs", "farm_inputs", fid, row))
+
+    def membership_details(self, f, farmer_row, follows):
+        """The farmer's answers on cooperative, union and cluster: one row, made only when the farmer answered
+        something. Its id is the farmer's, as farmer profile keeps them on the farmer."""
+        fid = f["id"]
+        names = {}
+        for which, field_ in (("primary_cooperative", "primary_cooperatives"), ("cooperative_union", "cooperative_unions")):
+            names[which], left_out = cooperative_name(f, which)
+            if left_out:  # the report names the field, not what was typed
+                self.issue("dropped", "membership", fid, f"additional_g2p_info.{TYPED_COOPERATIVE[which]}", None,
+                           "typed name beside a list answer that is not 'Other' (or beside none): left out")
+            elif f[which] and str(f[which]).strip().lower() == OTHER_COOPERATIVE[which] and not names[which]:
+                self.issue("dropped", "membership", fid, field_, f[which], "'Other' chosen and no name typed: left empty")
+        commodity = None
+        if f["primary_commodity"] not in (None, ""):
+            commodity = C.COMMODITY_ALIASES.get(str(f["primary_commodity"]).strip().lower(),
+                                                str(f["primary_commodity"]).strip())
+        values = {
+            "is_primary_cooperative_member": C.yes_no(f["is_member_of_primary_cooperative"]),
+            "primary_cooperative_name": self.named(fid, "primary_cooperatives", names["primary_cooperative"],
+                                                   "PRIMARY_COOPERATIVE", f["primary_cooperative"]),
+            "is_cooperative_union_member": C.yes_no(f["is_member_of_cooperative_union"]),
+            "cooperative_union_name": self.named(fid, "cooperative_unions", names["cooperative_union"],
+                                                 "COOPERATIVE_UNION", f["cooperative_union"]),
+            "is_farmer_cluster_member": C.yes_no(f["is_member_in_farmer_cluster"]),
+            "farmer_cluster_role": _answer(f["role_in_farmer_cluster"]),
+            "primary_commodity": commodity,
+        }
+        if not _member_answered(f):
+            return
+        row = _base("membership", fid, f["create_date"], f["write_date"], link=farmer_row["internal_record_id"],
+                    creator=f["creator"], approval=follows[0], status=follows[1])
+        row.update(values)
+        self.out.memberships.append(self.checked("MembershipDetails", "membership", fid, row))
+
+    def named(self, fid, field_, value, attribute, pick):
+        """A cooperative's or union's name: the list pick, which is Gen1's code, its name and Master Data's code;
+        or the name typed beside 'Other'. Gen2 keeps it as text, so a name Master Data does not list is kept and
+        reported. A typed name is not in the list, so it is not reported for that."""
+        name = _answer(value)
+        known = self.master.codes.get(attribute) if self.master is not None else None
+        if name and known and name not in known and name == _answer(pick):
+            self.issue("check", "membership", fid, field_, name,
+                       f"not in Master Data ({attribute}): kept as the name, which Gen2 holds as text")
+        return name

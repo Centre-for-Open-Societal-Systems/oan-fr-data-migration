@@ -43,6 +43,16 @@ def test_verify_compares_livestock_farm_inputs_and_member_names(world):
     assert code == 1 and "farm inputs: a record for a farmer who answered" in (world.folder() / "summary.txt").read_text() + out
 
 
+def test_farm_input_values_are_counted_and_a_lost_one_is_reported(world):
+    fill(world)
+    world.migrate()
+    world.health()
+    assert world.measured("Values lost without a reason", "farm_inputs")[0] == 0
+    world.rows("UPDATE g2p_register_farm_inputs SET amount_fertilizer_utilized = NULL")
+    world.health()
+    assert world.measured("Values lost without a reason", "farm_inputs")[0] == 1
+
+
 def test_the_ids_a_household_member_has_no_column_for_are_counted(world):
     fill(world, not_a_farmer=True)
     world.source("INSERT INTO g2p_id_type VALUES (4, 'Mavuno Farmer ID')")

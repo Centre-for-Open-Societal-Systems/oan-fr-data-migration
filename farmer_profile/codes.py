@@ -48,6 +48,9 @@ RELATIONSHIP = {"head": "SELF", "wife - head": "SPOUSE", "husband - head": "SPOU
 CROP_ALIASES = {"wheat": "CROP_BREAD_WHEAT", "maize (corn)": "CROP_MAIZE", "maize": "CROP_MAIZE",
                 "food barley": "CROP_BARLEY", "malt barley": "CROP_MALT_BARLEY", "nug": "CROP_NOUG",
                 "false banana": "CROP_ENSET", "korerima": "CROP_KORARIMA"}
+# Gen1 primary commodity codes whose Master Data code differs: Gen1 has Malt Barley as `malt` here and as
+# `malt_barley` in its crop list; Master Data has `malt_barley`
+COMMODITY_ALIASES = {"malt": "malt_barley"}
 # Odoo water source names whose pack name differs
 WATER_SOURCE_ALIASES = {"well water(groundwater)": "WS_WELL_GROUND", "well water (groundwater)": "WS_WELL_GROUND",
                         "irrigation - surface water": "WS_IRRIGATION_SURFACE",

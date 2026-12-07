@@ -797,6 +797,21 @@ These are reported per record, so each can be revisited:
   water, machinery, irrigation and finance: one FarmInputs record for a farmer
   who answered any of them, with the farmer's Odoo id. The answers farmer
   profile has on households (groups) are not migrated.
+- **Memberships.** The farmer's answers on cooperative, cooperative union and
+  farmer cluster are one MembershipDetails record for a farmer who answered
+  any of the seven questions, with the farmer's Odoo id (a farmer who answered
+  none has no record). The cooperative and the union are written as Gen1's
+  code, which is their name and Master Data's `PRIMARY_COOPERATIVE` and
+  `COOPERATIVE_UNION` code; Gen2 keeps them as text, so one that Master Data
+  does not list is kept and reported. Gen1's lists end with `Other PC` and
+  `Other CU`: a farmer who picked one typed the name, which farmer profile
+  keeps in `additional_g2p_info`. Then the typed name is the name, as in
+  Gen2's own form; if none was typed the name is left empty and reported. A
+  typed name beside any other pick, or none, is reported and left out. The cluster role is Gen1's choice
+  (`lead`, `deputy`, ...), which is the `FARMER_CLUSTER_ROLE` code. The primary
+  commodity is Gen1's code, which is the `CROP_COMMODITY` code, except `malt`,
+  which is `malt_barley`. A person who is not a farmer has no Farmer record
+  to hang them on: their answers are reported and not migrated.
 - **Households.** A farmer in no household gets a household of their own, as
   its head.
 - **Household head.** The head is taken from the `Head` membership. If there
@@ -846,7 +861,6 @@ These are reported per record, so each can be revisited:
 
 These have Gen2 registers or columns:
 
-- Membership details (cooperatives, clusters)
 - Documents, the farmer's photo, and land certificates (files)
 
 They show as "Not migrated yet" in the report, with how many records hold

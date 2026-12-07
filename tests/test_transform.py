@@ -27,7 +27,9 @@ def farmer(id_, **kw):
         "zone_code zone_name woreda_code woreda_name kebele_code kebele_name creator approved_at approved_by "
         "do_you_use_fertilizer do_you_use_pesticide do_you_use_insecticide do_you_use_improved_seed "
         "amount_fertilizer_utilized amount_pesticide_utilized amount_insecticide_utilized amount_improved_seed_utilized "
-        "access_to_machinery irrigation_types has_finance_access".split())
+        "access_to_machinery irrigation_types has_finance_access is_member_of_primary_cooperative primary_cooperative "
+        "is_member_of_cooperative_union cooperative_union is_member_in_farmer_cluster role_in_farmer_cluster "
+        "primary_commodity".split())
     row.update(id=id_, given_name="Abebe", family_name="Kebede", gf_name_eng="Tola", gender="male",
                birthdate=date(1980, 1, 1), state="approved", create_date=datetime(2025, 1, 1),
                write_date=datetime(2025, 2, 1))
@@ -132,7 +134,8 @@ def test_free_text_answers_go_to_their_columns(transformer):
     assert f["income_sources"] == ["SOI_OTHERS"] and f["source_of_income_other"] == "Bees"
     assert f["woreda_name"] is None and f["kebele_name"] is None
     dropped = sorted((i.field, i.reason) for i in out.issues if i.field.startswith("additional_g2p_info"))
-    expected = [("additional_g2p_info.Primary Cooperative", "free-text answer: no Gen2 column")]
+    expected = [("additional_g2p_info.primarycooperative",
+                 "typed name beside a list answer that is not 'Other' (or beside none): left out")]
     if not have:
         expected += [(f"additional_g2p_info.{q}", f"free-text answer: this registry has no {c} column yet")
                      for q, c in (("kebele", "other_kebele"), ("primarylanguage", "other_language"),
@@ -342,6 +345,86 @@ def test_farm_inputs_one_row_per_farmer_who_answered(transformer):
     assert r["livestock_water_sources"] == ["WS_WELL_GROUND"] and r["machinery_types"] == ["MACH_TRACTOR"]
     assert r["finance_access_types"] == ["INSURANCE"]
     assert not [i for i in out.issues if i.entity == "farm_inputs"]
+
+
+def test_memberships_one_row_per_farmer_who_answered(transformer):
+    """Issue #13: the cooperative, union and cluster answers, linked to the farmer; nothing for one who answered none."""
+    from farmer_profile.transform import record_id
+    out = transformer(data([
+        farmer(1, is_member_of_primary_cooperative="yes", primary_cooperative="Hiwet", is_member_of_cooperative_union="no",
+               is_member_in_farmer_cluster="yes", role_in_farmer_cluster="lead", primary_commodity="malt"),
+        farmer(2, is_member_of_primary_cooperative="no"),
+        farmer(3)]))
+    assert [r["internal_record_id"] for r in out.memberships] == \
+        [record_id("membership", 1), record_id("membership", 2)]
+    r = out.memberships[0]
+    assert r["link_internal_record_id"] == out.farmers[0]["internal_record_id"]
+    assert (r["is_primary_cooperative_member"], r["primary_cooperative_name"], r["is_cooperative_union_member"],
+            r["cooperative_union_name"], r["is_farmer_cluster_member"], r["farmer_cluster_role"],
+            r["primary_commodity"]) == (True, "Hiwet", False, None, True, "lead", "malt_barley")
+    # "no" is an answer: the row is made, and holds it
+    assert out.memberships[1]["is_primary_cooperative_member"] is False
+    assert not [i for i in out.issues if i.entity == "membership"]
+
+
+def typed(**answers):
+    import json
+    return json.dumps(answers)
+
+
+def test_a_cooperative_typed_beside_other_is_the_name(transformer):
+    """Gen1's lists have 'Other PC' and 'Other CU': the farmer types the name. Gen2's form does the same."""
+    out = transformer(data([farmer(1, is_member_of_primary_cooperative="yes", primary_cooperative="Other PC",
+                                   is_member_of_cooperative_union="yes", cooperative_union="Other CU",
+                                   additional_g2p_info=typed(**{"Primary Cooperative": " Typed Coop ",
+                                                                "Cooperative Union": "Typed Union"}))]))
+    r = out.memberships[0]
+    assert (r["primary_cooperative_name"], r["cooperative_union_name"]) == ("Typed Coop", "Typed Union")
+    assert not [i for i in out.issues if i.entity in ("membership", "farmer") and i.severity == "dropped"]
+
+
+def test_other_without_a_typed_name_leaves_the_name_empty_and_says_so(transformer):
+    out = transformer(data([farmer(1, is_member_of_primary_cooperative="yes", primary_cooperative="Other PC")]))
+    assert out.memberships[0]["primary_cooperative_name"] is None
+    assert [(i.severity, i.field, i.value) for i in out.issues if i.entity == "membership"] == \
+        [("dropped", "primary_cooperatives", "Other PC")]
+
+
+def test_a_typed_name_beside_a_listed_cooperative_is_left_out_and_the_listed_one_kept(transformer):
+    out = transformer(data([farmer(1, primary_cooperative="Hiwet", cooperative_union="Hadnet raya",
+                                   additional_g2p_info=typed(**{"Primary Cooperative": "Typed Coop"})),
+                            farmer(2, is_member_of_primary_cooperative="yes",
+                                   additional_g2p_info=typed(**{"Primary Cooperative": "Typed Coop"}))]))
+    assert [r["primary_cooperative_name"] for r in out.memberships] == ["Hiwet", None]
+    assert [(i.severity, i.odoo_id, i.field) for i in out.issues if i.entity == "membership"] == \
+        [("dropped", 1, "additional_g2p_info.primarycooperative"), ("dropped", 2, "additional_g2p_info.primarycooperative")]
+    assert all(i.value is None for i in out.issues if i.entity == "membership")
+
+
+def test_a_commodity_gen1_has_under_one_code_keeps_it(transformer):
+    out = transformer(data([farmer(1, primary_commodity="teff")]))
+    assert out.memberships[0]["primary_commodity"] == "teff"
+
+
+def test_a_person_who_is_not_a_farmer_has_no_membership_record(transformer):
+    out = transformer(data([farmer(1, is_farmer="no", is_member_of_primary_cooperative="yes")]))
+    assert out.memberships == []
+    assert [(i.severity, i.entity, i.odoo_id) for i in out.issues if i.entity == "membership"] == \
+        [("skipped", "membership", 1)]
+
+
+def test_a_cooperative_master_data_does_not_list_is_kept_and_reported(models, pack_root):
+    from farmer_profile.codes import PackCodes
+    from farmer_profile.geo import Geo
+    from farmer_profile.masterdata import MasterData
+    from farmer_profile.transform import Transformer
+    master = MasterData.from_pack(pack_root)
+    master.codes["PRIMARY_COOPERATIVE"] = {"Hiwet"}
+    t = Transformer(PackCodes(pack_root), Geo(pack_root, master.nodes), master)
+    out = t(data([farmer(1, primary_cooperative="Hiwet"), farmer(2, primary_cooperative="Unknown coop")]))
+    assert [r["primary_cooperative_name"] for r in out.memberships] == ["Hiwet", "Unknown coop"]
+    assert [(i.severity, i.odoo_id, i.value) for i in out.issues if i.entity == "membership"] == \
+        [("check", 2, "Unknown coop")]
 
 
 def reg_ids(partner, **values):

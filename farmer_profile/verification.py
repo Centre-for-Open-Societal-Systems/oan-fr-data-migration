@@ -24,8 +24,8 @@ from sqlalchemy import select, text
 
 from . import fieldmap as F
 from .tracking import mine
-from .codes import yes_no
-from .transform import FARM_INPUT_FIELDS, FAYDA, MASK, is_farmer, record_id
+from .codes import COMMODITY_ALIASES, yes_no
+from .transform import FARM_INPUT_FIELDS, FAYDA, MASK, MEMBERSHIP_FIELDS, cooperative_name, is_farmer, record_id
 
 PASS, FAIL, WARN = "PASS", "FAIL", "WARN"
 # Kept per column; every difference is in differences.csv
@@ -148,6 +148,7 @@ class Direct:
         stock = own("g2p_register_livestocks", (record_id("livestock", r["id"]) for r in data["livestock"]))
         inputs = own("g2p_register_farm_inputs", (record_id("farm_inputs", f["id"]) for f in farmers))
         src_inputs = {r["partner_id"] for r in data["inputs"]}
+        memberships = own("g2p_register_membership_details", (record_id("membership", f["id"]) for f in farmers))
         member_rows = own("g2p_register_household_members",
                           (record_id("member", m["id"]) for m in data["memberships"] if m["farmer_id"] in fids))
         phones = collections.defaultdict(set)
@@ -236,6 +237,27 @@ class Direct:
                                     ("amount of improved seed", f["amount_improved_seed_utilized"],
                                      t["amount_improved_seed_utilized"])):
                     self._count(f"farm inputs: {label}", norm(a) == norm(b), f"{tag}: {norm(a)!r} / {norm(b)!r}")
+        for f in farmers:
+            if f["id"] not in in_registry:
+                continue
+            tag, t = f"Odoo {f['id']}", memberships.get(record_id("membership", f["id"]))
+            answered = any(f[c] not in (None, "") for c in MEMBERSHIP_FIELDS)
+            self._count("membership: a record for a farmer who answered, none for one who did not", answered == (t is not None),
+                        f"{tag}: answered {answered} / record {t is not None}")
+            if t is not None:
+                commodity = f["primary_commodity"]
+                commodity = COMMODITY_ALIASES.get(str(commodity).strip().lower(), commodity) if commodity else None
+                for label, a, b in (("primary cooperative member", yes_no(f["is_member_of_primary_cooperative"]),
+                                     t["is_primary_cooperative_member"]),
+                                    ("primary cooperative", cooperative_name(f, "primary_cooperative")[0], t["primary_cooperative_name"]),
+                                    ("cooperative union member", yes_no(f["is_member_of_cooperative_union"]),
+                                     t["is_cooperative_union_member"]),
+                                    ("cooperative union", cooperative_name(f, "cooperative_union")[0], t["cooperative_union_name"]),
+                                    ("farmer cluster member", yes_no(f["is_member_in_farmer_cluster"]),
+                                     t["is_farmer_cluster_member"]),
+                                    ("farmer cluster role", f["role_in_farmer_cluster"], t["farmer_cluster_role"]),
+                                    ("primary commodity", commodity, t["primary_commodity"])):
+                    self._count(f"membership: {label}", norm(a) == norm(b), f"{tag}: {norm(a)!r} / {norm(b)!r}")
         for m in data["memberships"]:
             person, t = by_id.get(m["farmer_id"]), member_rows.get(record_id("member", m["id"]))
             if person is None or t is None:
@@ -306,7 +328,8 @@ def existing_members(engine, models, wanted) -> list:
 # -- the registry on its own --------------------------------------------------------------
 
 _LINKS = [("Farmer", "Household"), ("HouseholdMember", "Household"), ("FarmerPhone", "Farmer"),
-          ("Land", "Farmer"), ("Crop", "Farmer"), ("Livestock", "Farmer"), ("FarmInputs", "Farmer")]
+          ("Land", "Farmer"), ("Crop", "Farmer"), ("Livestock", "Farmer"), ("FarmInputs", "Farmer"),
+          ("MembershipDetails", "Farmer")]
 
 
 def structure_checks(one, models, checks, mine):

@@ -15,6 +15,9 @@ def reference(world):
         world.farmers(200)
         world.household(9001, 1, 2, 3)
         world.household(9002, 4, 5)
+        # membership answers: of a household's farmers (1, 4), of farmers in none (70, 150)
+        world.source("UPDATE res_partner SET is_member_of_primary_cooperative = 'yes', primary_cooperatives = 1, "
+                     "is_member_in_farmer_cluster = 'no' WHERE id IN (1, 4, 70, 150)")
     fill()
     code, out = world.migrate(*SMALL)
     assert code == 0, out[-3000:]
@@ -50,6 +53,7 @@ def test_the_same_command_twice_adds_nothing(world, reference):
     first, queued = world.contents(), world.one("SELECT count(*) FROM g2p_functional_id_generation_queue")
     code, _ = world.migrate(*SMALL)
     assert code == 0 and world.contents() == first
+    assert world.one("SELECT count(*) FROM g2p_register_membership_details") == 4  # the four who answered, once each
     assert world.one("SELECT count(*) FROM g2p_functional_id_generation_queue") == queued
     assert world.summary()["households"]["already in"] == 197
 
