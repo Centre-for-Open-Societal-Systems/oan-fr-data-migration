@@ -15,8 +15,9 @@ There are three workbooks. **Start with the health report. Open the others when 
 
 ## In five minutes
 
-1. Open `health-report.xlsx`. It opens on **Overview**.
-2. Look at **Overall** (B2). Green: nothing to do. Amber: something to look at. Red: can't be signed off.
+1. Open `health-report.xlsx`. The first sheet, **Summary**, says in a few sentences how many farmers and households
+   arrived completely, partly or not at all, and why. For the checks, go to **Overview**.
+2. On **Overview**, look at **Overall** (B2). Green: nothing to do. Amber: something to look at. Red: can't be signed off.
 3. Below it, the line **Comparison of values (verify)** says whether the values were compared. If not, do that
    first.
 4. Go down **What is not green**. For each row read **What it means** and **What to do**.
@@ -59,9 +60,22 @@ Amber is not a failure. Many loads end amber: somebody looks at each item and ac
 Open [`examples/health-report-example.xlsx`](examples/health-report-example.xlsx) and follow along. Its
 data is invented, and problems were put in on purpose, so its overall result is red.
 
+### Summary
+
+The first sheet, for someone who reads nothing else. It has no checks of its own: its numbers come from the others.
+
+| On the sheet | What it tells you |
+|---|---|
+| **The sentences at the top** | How many farmers Gen1 has, and how many are in Gen2 completely, with something left out, or not at all. The same for households. |
+| **Farmers** and **Households** | The same numbers as a table, with the share of Gen1. *Fully*: nothing was left out for the farmer or any of their records. *Partially*: at least one value was left out for a recorded reason. *Not migrated*: not in Gen2, split by why (failed, not added, left out, not reached yet, unexplained). |
+| **Why farmers are migrated partially** | The most common reasons, with how many farmers have each. A farmer with two values left out for one reason counts once. |
+| **What came along** | For each kind of record, and for photos, documents and the history of changes: how many Gen1 has and how many are in Gen2. |
+| **Values lost without a reason** | Should be 0. A value left out with no recorded reason is not in *partially*: it is here. |
+| **Blocking checks that are red** | Should be 0. **Overview** lists them. |
+
 ### Overview
 
-Start here. From top to bottom:
+Start here for the checks. From top to bottom:
 
 | On the sheet | What it tells you |
 |---|---|
@@ -84,10 +98,11 @@ without a target is a number to know (INFO), and not a check.
 |---|---|---|---|
 | Reconciliation | Is every Gen1 record accounted for? It counts where each one ended up. | 19 | 49 |
 | Run health | Did the loads finish, what failed, and has Gen2 given out numbers and calculated scores? | 27 | 10 |
-| Quality | Are the values in Gen2 right and complete, and are the records linked correctly? | 31 | 23 |
-| IDs | Can every record be traced back to Gen1, and did the IDs people use come across? | 15 | 19 |
+| Quality | Are the values in Gen2 right and complete, and are the records linked correctly? | 46 | 35 |
+| IDs | Can every record be traced back to Gen1, and did the IDs people use come across? | 16 | 22 |
 | By region, source and status | Is one group of farmers worse off than the others? | 1 | none |
-| **Total** | | **93** | **101** |
+| Summary | The migration in a few numbers: how many farmers and households arrived completely, partly, or not at all. | 9 | none |
+| **Total** | | **118** | **116** |
 
 The numbers are always the same. The colours on the Overview add up to the checks. The metrics of each
 area are listed below, all of them, under the names they have in the workbook.
@@ -212,8 +227,12 @@ failed.
 
 Are the values in Gen2 right and complete, and are the records linked correctly?
 
-It has 20 checks: 2 that come from `verify`; values lost without a reason, for farmers, household members,
-phones, lands, crops and livestock; values written as Other; 9 rules about links, heads and primary phones; and 2 about shared Fayda IDs.
+It has 35 checks: 2 that come from `verify`; values lost without a reason, for each of 8 kinds of record; values written as Other;
+typed free-text answers that Gen2 has no place for; 10 rules about links, heads and primary phones; 2 about shared Fayda IDs;
+8 about Gen1's record history (`history.py`), which health counts itself, from Gen1's audit database and the registry; and 3 about
+photos and documents (photos of farmers; certificates of lands; documents of farmers), counted in Gen1 and in Gen2. The history checks
+are NOT CHECKED until `history.py apply` has run, and the first two also when `AUDIT_DSN` is not set for health. The photo
+and document checks are NOT CHECKED until `gen1-photos-to-garage` and `minio-to-garage` have written their maps.
 
 What needs attention comes first. The sheet can be filtered by **Result** or **Metric**.
 
@@ -221,15 +240,30 @@ What needs attention comes first. The sheet can be filtered by **Result** or **M
 |---|---|---|---|---|
 | Values matching Gen1 (verify) | 100% | **yes** | verify compares every value in Gen2 with what it should be from Gen1. This is how many match. | If not checked: run verify over everything, then health. If red: open verify-report.xlsx, sheet Differences. |
 | Loaded codes and locations still in Master Data (verify) | 100% |  | Master Data is Gen2's list of allowed values, such as crops and kebeles. This is how many of the values in Gen2 are on it. | If not checked: run verify, then health. If amber: open verify-report.xlsx, sheet Checks. |
-| Values that arrived | none |  | For each field: of the records that have a value in Gen1, how many have one in Gen2. For example, 44 of 47 for marital status means 3 are empty in Gen2. | If amber, some are empty without a recorded reason: ask the migration team. If below 100% and not amber, each has a reason. |
+| Values that arrived | none |  | For each field: of the records that have a value in Gen1, how many have one in Gen2. For example, 44 of 47 for marital status means 3 are empty in Gen2. A yes/no counts when it is answered (a no is an answer). A field with many values, such as water sources, counts a record once when it has at least one. The check cannot see a value that changed, or one value missing from a list: verify.py compares those. Fields the migration works out itself when Gen1 is empty (is a farmer, has a national ID, is the household head) are not counted. | If amber, some are empty without a recorded reason: ask the migration team. If below 100% and not amber, each has a reason. |
 | Values lost without a reason | 0 |  | These values are in Gen1, are empty in Gen2, and no reason was recorded. | Ask the migration team to find out why. |
+| Typed answers left out: Gen2 has no place for them | 0 |  | When an enumerator picks Other in Gen1 and types an answer, Gen1 keeps the text by question. These typed answers are not in Gen2 because Gen2 has no field for the question (for example the typed land kebele), or because the whole answer could not be read. The split names the question. | Ask the registry team whether Gen2 should get a field for the question, or accept that it stays in Gen1. migration-report.xlsx, sheet Issues, names the farmers, never the typed text. |
+| Typed cooperative or union names left out on purpose | none |  | A name was typed beside a list answer that is not Other. The list answer is the name in Gen2, as in Gen2's own form, so the typed text is left out. |  |
+| Gen1 photos that are in Gen2 | 100% | **yes** | Of the farmers the migration has who have a photo in Gen1, how many have a photo in Gen2. A farmer whose photo cannot be shrunk to Gen2's size has only the original archived, and is not counted. Counted in the databases: Gen1's photo attachments, and the farmer's photo link in Gen2 to a document that is there. It does not look in Garage: the photo tool's check and verify do. | If not checked: run gen1-photos-to-garage (run, check, link), then health again. If red: the tool's link report says why for each photo. Not exported usually means the export could not read the file: Gen1 keeps photos in Odoo's filestore, which the export needs (--filestore). |
+| Gen1 photos not carried: only the original is archived | none |  | Photos Gen2 cannot show, because the image cannot be shrunk to its size (for example HEIC or a damaged file). The original is in the archive, and the farmer has no photo in Gen2. |  |
+| Gen1 documents that are in Gen2 | 100% | **yes** | Of the images Gen1 holds for the farmers and lands the migration has, how many are in Gen2: a land's certificate, and a farmer's documents. Files that are archived, to be deleted or not an image are not counted. Counted in the databases; it does not look in Garage: the document tool's validate does. | If not checked: run minio-to-garage (copy, then map_documents.py apply), then health again. If red: the document map says why for each file (status column): not copied yet, a size that differs, no free slot in Gen2's form. |
+| Gen1 documents left in Gen1: not an image | none |  | Files of the farmers and lands the migration has that are not images, such as PDFs, or have no type. Gen2 only takes images from this migration, so they stay in Gen1. | Decide with the team how these are kept. |
 | Left empty: not in Master Data | none |  | The value in Gen1 is not on Gen2's list of allowed values, so the field is empty in Gen2. | Before the production load: add the value to Master Data, or accept that it is left empty. |
 | Left empty: no Gen2 code for the value | none |  | The migration does not know which Gen2 value this Gen1 value corresponds to, so the field is empty in Gen2. | Before the production load: add the value to the migration's mapping, or accept that it is left empty. |
 | Written as Other: Gen2 has no code for the value | 0 |  | Gen2 has no code for the value in Gen1, so the field holds Gen2's catch-all Other code: AGENT_OTHER for a crop disease, SOI_OTHERS for an income, whose name is then in the Other source of income box. | Before the production load: add the value to Master Data and to the migration's mapping. Once the Gen1 values are in Master Data (openg2p-data PR 91), this should be 0. |
+| Gen1 changes archived | 100% | **yes** | Gen1 keeps a log of every change made to a record (its audit database). This is how many of those changes are kept in Gen2, in the migration's archive. | If not checked: run history.py apply (it needs AUDIT_DSN), then health again. If red: run history.py validate and read what it lists. |
+| Gen1 change lines archived | 100% | **yes** | Each Gen1 change has one line for each field it changed. This is how many of those lines are in the archive. | If not checked: run history.py apply (it needs AUDIT_DSN), then health again. If red: run history.py validate and read what it lists. |
+| Gen1 update requests archived | 100% | **yes** | Gen1's requests to update a farmer's record, against the ones in the archive. | If not checked: run history.py apply (it needs AUDIT_DSN), then health again. If red: run history.py validate and read what it lists. |
+| Archived change lines nobody used | 0 | **yes** | Lines of Gen1's changes, for farmers that are in Gen2, that the history did not turn into a version or keep as a note. They may have been missed. | If not checked: run history.py apply (it needs AUDIT_DSN), then health again. If red: run history.py validate and read what it lists. |
+| Archived changes linked to a record that is not migrated | 0 | **yes** | Gen1 changes whose record the archive says is in Gen2, but is not in the migration's list of loaded records. | Ask the migration team to find out why. |
+| Records with no history | 0 | **yes** | Records of loaded households with no history at all in Gen2: not even the one version Gen2 keeps for a record as migrated. Shown below by kind of record. | If not checked: run history.py apply (it needs AUDIT_DSN), then health again. If red: run history.py validate and read what it lists. |
+| History versions missing in Gen2 | 0 | **yes** | The migration says it wrote these versions, and Gen2's history table does not have them. | If not checked: run history.py apply (it needs AUDIT_DSN), then health again. If red: run history.py validate and read what it lists. |
+| Newest history version is not the record | 0 | **yes** | The newest version should show the record as it is in Gen2. For these it does not, and nobody has edited the record in Gen2 since. | If not checked: run history.py apply (it needs AUDIT_DSN), then health again. If red: run history.py validate and read what it lists. |
+| History versions written | none |  | How many versions the migration wrote, for each kind of record. A number to know. |  |
 | Locations placed at a higher level | none |  | The kebele is not in Master Data, so the record is placed at its woreda, zone or region. | Before the production load: add the kebele to Master Data, or accept it. |
 | Locations left empty | none |  | No part of the location is in Master Data, so the record has no location in Gen2. | Before the production load: add the location to Master Data, or accept it. |
 | Phone numbers left out: not readable | none |  | These are not valid Ethiopian phone numbers, so they are not in Gen2. | Correct them in Gen1 before the production load, or accept it. |
-| Phone numbers left out: the farmer has it already | none |  | A farmer had the same number twice in Gen1. It is in Gen2 once. |  |
+| Phone numbers merged: the farmer has it already | none |  | A farmer had the same number twice in Gen1. It is in Gen2 once, so nothing is lost. |  |
 | Map shapes left out | none |  | The map shape of these lands could not be used, so the land is in Gen2 without it. | Correct it in Gen1 before the production load, or accept it. |
 | Lands and crops left out: not a farmer | none |  | These lands and crops belong to someone who answered no to 'Are you a farmer?' in Gen1. They are in Gen2 as a household member only, and Gen2 keeps lands on a Farmer record. | Before the production load: correct the answer in Gen1 if the person is a farmer, or accept it. |
 | Lands over 100 ha, kept as they are | none |  | These lands are very large, perhaps because of a wrong unit in Gen1. They are in Gen2 as Gen1 has them. |  |
@@ -255,16 +289,18 @@ What needs attention comes first. The sheet can be filtered by **Result** or **M
 
 Can every record be traced back to Gen1, and did the IDs people use come across?
 
-It has 19 checks: both IDs saved, for each of the nine kinds of record; six kinds of Gen1 ID that should
-be in Gen2 (Farmer ID, Fayda ID, RID, ODK farmer ID, Mavuno Farmer ID, land ID); and four about farmer numbers in Gen2's ID
-generator: every Gen1 number reserved, no farmer waiting to have their number written over, no Gen1 number
+It has 22 checks: both IDs saved, for each of the nine kinds of record; five kinds of Gen1 ID that should
+be in Gen2 (Farmer ID, RID, ODK farmer ID, Mavuno Farmer ID, land ID); the Fayda ID, which should have arrived and which
+Gen1 should not hold in a form Gen2 refuses (12 or 16 digits), each for farmers and for household members; and four about
+farmer numbers in Gen2's ID generator: every Gen1 number reserved, no farmer waiting to have their number written over, no Gen1 number
 on another farmer, and no farmer in Gen2 that the migration did not load.
 
 | Metric | Target | Blocks sign-off | What it means | What to do when it is not green |
 |---|---|---|---|---|
 | Migrated records with both IDs saved | 100% | **yes** | The record's Gen1 ID and its Gen2 ID are saved side by side, so that one can be found from the other. | Ask the migration team: a record without them cannot be traced back to Gen1. |
 | Gen1 Farmer IDs that arrived unchanged | 100% | **yes** | Of the farmers who had a number (FR-...) in Gen1, how many have the same number in Gen2. | Ask the migration team to find out why. |
-| Fayda IDs (UID or FAN) that arrived | 100% |  | Of the farmers who had a Fayda ID in Gen1, how many have it in Gen2. Spaces in the ID do not matter. | Open migration-report.xlsx, sheet Issues, to see whether a reason was recorded. |
+| Fayda IDs (UID or FAN) that arrived | 100% | **yes** | Of the farmers and the household members who had a valid Fayda ID in Gen1 (12 or 16 digits; spaces do not matter), how many have it in Gen2. The UID is kept; the FAN only when the UID is not valid. | Ask the migration team to find out why. |
+| Gen1 Fayda IDs left out: not 12 or 16 digits | 0 | **yes** | Fayda IDs in Gen1 that are not 12 digits (a FIN) or 16 digits (a FAN), so Gen2 cannot take them. The person has no Fayda ID in Gen2. Counted in Gen1 itself, for farmers and for household members. A recorded reason does not clear it: it stays red until each ID is corrected in Gen1 or someone signs the person off. | migration-report.xlsx, sheet Issues, names the people and shows the ID as it is typed in Gen1. Have the ID corrected in Gen1 and load again, or get the person signed off. |
 | RIDs that arrived | 100% |  | Of the farmers who had a Fayda registration number (RID) in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
 | ODK farmer IDs that arrived | 100% |  | Of the farmers who had an ODK form number in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
 | Mavuno Farmer IDs that arrived | 100% |  | Of the farmers who had a Mavuno Farmer ID in Gen1, how many have it in Gen2, as the Pula ID. | Ask the migration team to find out why. |
@@ -285,6 +321,23 @@ Is one group of farmers worse off than the others? An overall figure can hide a 
 | Metric | Target | Blocks sign-off | What it means | What to do when it is not green |
 |---|---|---|---|---|
 | Farmers loaded | none |  | Of the farmers who should be in Gen2, how many are, for each region, import source and Gen1 status. | If one group is far below the others, look for a cause they share, such as a region missing from Master Data. |
+
+### The numbers behind the Summary sheet
+
+The Summary sheet shows these. They are numbers to know, not checks: none has a target. They are on the sheet **Summary**
+only, and in the database under the area Summary.
+
+| Metric | Target | Blocks sign-off | What it means | What to do when it is not green |
+|---|---|---|---|---|
+| Farmers in Gen1 | none |  | How many farmers Gen1 has now, without those out of scope (archived, or someone who is not a farmer). This is the number the next three add up to. |  |
+| Farmers migrated fully | none |  | Farmers in Gen2 with nothing left out: no value of the farmer, or of their phones, lands, crops, livestock, farm inputs or membership, was left out. |  |
+| Farmers migrated partially | none |  | Farmers in Gen2 with at least one value left out for a recorded reason, for example a phone number that cannot be read, or a value Master Data does not have. 'Why farmers are migrated partially' names the reasons. | Open migration-report.xlsx, sheet Issues, filter the severity dropped. A value lost with no reason is not counted here: see 'Values lost without a reason' on the sheet Quality. |
+| Farmers not migrated | none |  | Farmers who are not in Gen2: their household failed to load, is a conflict, changed in Gen1 since, was not reached yet, or is not explained. The split says which. | See the sheet Reconciliation and 'Households that failed to load'. |
+| Households in Gen1 | none |  | How many households Gen1 has now, without those out of scope. Farmers on their own are not households in Gen1: Gen2 makes one for each. |  |
+| Households migrated fully | none |  | Households in Gen2 with nothing left out, for the household or for any of its farmers. |  |
+| Households migrated partially | none |  | Households in Gen2 where a value was left out for the household or for one of its farmers, for a recorded reason. |  |
+| Households not migrated | none |  | Households that are not in Gen2: they failed to load, are a conflict, changed since, or were not reached yet. | See the sheet Reconciliation. |
+| Why farmers are migrated partially | none |  | The most common reasons a value was left out, with how many farmers have it: the record, the field, and the reason. A farmer with two values left out for one reason counts once. |  |
 
 ### Trend
 

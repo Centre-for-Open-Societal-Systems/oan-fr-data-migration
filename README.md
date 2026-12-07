@@ -932,7 +932,7 @@ fill it in:
 | `TARGET_DSN` | The registry's database, in SQLAlchemy form (`postgresql+psycopg2://user:password@host:5432/db`) |
 | `MDS_API_URL`, `MDS_TOKEN_URL`, `MDS_CLIENT_ID`, `MDS_CLIENT_SECRET` | The Master Data Service the registry uses. See "Master Data decides what is migrated" above. |
 | `IDGEN_DSN` | The ID generator's database, in libpq form. Its user needs `SELECT`, `INSERT` and `UPDATE` on `id_pool_farmer`. See "Farmer IDs" above. |
-| `AUDIT_DSN` | Farmer profile's audit database, in libpq form, read-only. Only `history.py` uses it. See [Record history](#record-history). |
+| `AUDIT_DSN` | Farmer profile's audit database, in libpq form, read-only. `history.py` uses it, and `health.py` to count Gen1's changes against the archive (without it those two checks are NOT CHECKED). See [Record history](#record-history). |
 | `/out` | A volume for the run folders |
 
 ### Two ways to load
