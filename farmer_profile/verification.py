@@ -24,7 +24,8 @@ from sqlalchemy import select, text
 
 from . import fieldmap as F
 from .tracking import mine
-from .transform import FAYDA, MASK, is_farmer, record_id
+from .codes import yes_no
+from .transform import FARM_INPUT_FIELDS, FAYDA, MASK, is_farmer, record_id
 
 PASS, FAIL, WARN = "PASS", "FAIL", "WARN"
 # Kept per column; every difference is in differences.csv
@@ -141,6 +142,14 @@ class Direct:
             "SELECT link_internal_record_id AS farmer, count(*) AS n FROM g2p_register_livestocks "
             "WHERE link_internal_record_id = ANY(:ids) GROUP BY 1", ids=list(fids.values()))}
         src_livestock = collections.Counter(r["partner_id"] for r in data["livestock"])
+        # each livestock record and each farmer's farm inputs, by registry id
+        own = lambda table, ids: {r["internal_record_id"]: r for r in q(  # noqa: E731
+            f"SELECT * FROM {table} WHERE internal_record_id = ANY(:ids)", ids=list(ids))}
+        stock = own("g2p_register_livestocks", (record_id("livestock", r["id"]) for r in data["livestock"]))
+        inputs = own("g2p_register_farm_inputs", (record_id("farm_inputs", f["id"]) for f in farmers))
+        src_inputs = {r["partner_id"] for r in data["inputs"]}
+        member_rows = own("g2p_register_household_members",
+                          (record_id("member", m["id"]) for m in data["memberships"] if m["farmer_id"] in fids))
         phones = collections.defaultdict(set)
         for r in q("SELECT link_internal_record_id AS farmer, phone_number FROM g2p_register_farmer_phones "
                    "WHERE link_internal_record_id = ANY(:ids)", ids=list(fids.values())):
@@ -193,6 +202,51 @@ class Direct:
                         f"{tag}: {src_livestock[f['id']]} / {livestock.get(rid, 0)}")
             self._count("every phone number kept", src_phones[f["id"]] <= phones[rid],
                         f"{tag}: missing {sorted(src_phones[f['id']] - phones[rid])}")
+
+        by_id = {f["id"]: f for f in farmers}
+        in_registry = {f["id"] for f in farmers if is_farmer(f) and fids[f["id"]] in got}  # loaded, as the farmers above
+        for r in data["livestock"]:
+            if r["partner_id"] not in in_registry:
+                continue
+            tag, t = f"Odoo livestock {r['id']}", stock.get(record_id("livestock", r["id"]))
+            self._count("livestock record is in the registry", t is not None, tag)
+            if t is not None:
+                self._count("livestock head count = number_of_livestock", norm(r["number_of_livestock"]) == norm(t["head_count"]),
+                            f"{tag}: {r['number_of_livestock']!r} / {t['head_count']!r}")
+                self._count("livestock is diseased = is_diseased", yes_no(r["is_diseased"]) == t["is_diseased"],
+                            f"{tag}: {r['is_diseased']!r} / {t['is_diseased']!r}")
+        for f in farmers:
+            if f["id"] not in in_registry:
+                continue
+            tag, t = f"Odoo {f['id']}", inputs.get(record_id("farm_inputs", f["id"]))
+            answered = f["id"] in src_inputs or any(f[c] not in (None, "") for c in FARM_INPUT_FIELDS)
+            self._count("farm inputs: a record for a farmer who answered, none for one who did not", answered == (t is not None),
+                        f"{tag}: answered {answered} / record {t is not None}")
+            if t is not None:
+                for label, a, b in (("fertilizer use", yes_no(f["do_you_use_fertilizer"]), t["fertilizer_use"]),
+                                    ("pesticide use", yes_no(f["do_you_use_pesticide"]), t["pesticide_use"]),
+                                    ("insecticide use", yes_no(f["do_you_use_insecticide"]), t["insecticide_use"]),
+                                    ("improved seed use", yes_no(f["do_you_use_improved_seed"]), t["improved_seed_use"]),
+                                    ("access to machinery", yes_no(f["access_to_machinery"]), t["access_to_machinery"]),
+                                    ("access to finance", yes_no(f["has_finance_access"]), t["access_to_finance"]),
+                                    ("amount of fertilizer", f["amount_fertilizer_utilized"], t["amount_fertilizer_utilized"]),
+                                    ("amount of pesticide", f["amount_pesticide_utilized"], t["amount_pesticide_utilized"]),
+                                    ("amount of insecticide", f["amount_insecticide_utilized"],
+                                     t["amount_insecticide_utilized"]),
+                                    ("amount of improved seed", f["amount_improved_seed_utilized"],
+                                     t["amount_improved_seed_utilized"])):
+                    self._count(f"farm inputs: {label}", norm(a) == norm(b), f"{tag}: {norm(a)!r} / {norm(b)!r}")
+        for m in data["memberships"]:
+            person, t = by_id.get(m["farmer_id"]), member_rows.get(record_id("member", m["id"]))
+            if person is None or t is None:
+                continue
+            for label, a, b in (("Amharic first name", person["first_name_amh"], t["first_name_amharic"]),
+                                ("Amharic father's name", person["family_name_amh"], t["father_name_amharic"]),
+                                ("Amharic grandfather's name", person["gf_name_amh"], t["grandfather_name_amharic"]),
+                                ("own-language first name", person["first_name_other"], t["first_name_local"]),
+                                ("own-language father's name", person["family_name_other"], t["middle_name_local"]),
+                                ("own-language grandfather's name", person["gf_name_other"], t["last_name_local"])):
+                self._count(f"household member: {label}", norm(a) == norm(b), f"Odoo membership {m['id']}: {norm(a)!r} / {norm(b)!r}")
 
         members = collections.Counter(record_id("household", m["household_id"]) for m in data["memberships"]
                                       if m["farmer_id"] in fids)
