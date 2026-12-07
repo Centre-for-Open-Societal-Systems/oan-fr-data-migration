@@ -37,6 +37,8 @@ AMHARIC_NAMES = ("first_name_amharic", "father_name_amharic", "grandfather_name_
 LOCAL_NAMES = ("first_name_local", "middle_name_local", "last_name_local")
 # Farmer profile's ID types that have a Gen2 column. An ID of any other type has none, and is reported
 ID_TYPES = ("UID", "FAN", "RID", "Farmer ODK ACK ID", "Member ODK ACK ID", "Mavuno Farmer ID")
+# The ones a person who is not a farmer has a column for: only their household member record carries IDs
+MEMBER_ID_TYPES = ("UID", "FAN", "Member ODK ACK ID")
 # A parcel above this many hectares is kept as is but reported
 LARGE_PARCEL_HA = 100
 # The reason a land or crop of someone who is not a farmer is not migrated
@@ -321,8 +323,8 @@ class Transformer:
     def reg_ids(self, rows, people) -> dict:
         """person -> {ID type: value}, one value per type: the first (rows come in Odoo id order).
         people: person -> how the issues name them ("farmer" or "household_member").
-        An ID of a type with no Gen2 column, or a second, different one of a type, is reported for
-        the people migrated. The report names the type, never the value: these are national IDs."""
+        An ID of a type with no Gen2 column (for a person who is not a farmer: no column on their household
+        member record), or a second, different one of a type, is reported for the people migrated. The report names the type, never the value: these are national IDs."""
         out = {}
         for row in rows:
             pid, kind, value = row["partner_id"], row["id_type"], row["value"]
@@ -330,6 +332,10 @@ class Transformer:
             if kind not in ID_TYPES:
                 if pid in people:
                     self.issue("dropped", people[pid], pid, "reg_ids", kind, "no Gen2 column for this ID type")
+                continue
+            if people.get(pid) == "household_member" and kind not in MEMBER_ID_TYPES:
+                self.issue("dropped", "household_member", pid, "reg_ids", kind,
+                           "no Gen2 column for this ID type on a household member (only a Farmer record has one)")
                 continue
             if kind not in mine:
                 mine[kind] = value

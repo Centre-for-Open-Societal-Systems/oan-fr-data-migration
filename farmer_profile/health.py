@@ -729,6 +729,11 @@ class Health:
         self.add(IDS, "FANs not carried: the farmer has a UID too", lost, record_type="farmer")
         other = self.one(f"SELECT coalesce(sum(p.other_ids), 0) {base}")
         self.add(IDS, "Gen1 IDs not carried: their type has no Gen2 column (PSUT, ...)", int(other), record_type="farmer")
+        # a person who is not a farmer has only a household member record: no RID, farmer ODK or Mavuno column
+        lost = self.one("SELECT count(*) FROM migration.issue WHERE status = 'OPEN' AND entity = 'household_member' "
+                        "AND field = 'reg_ids' AND severity = 'dropped'")
+        self.add(IDS, "Gen1 IDs not carried: the person is not a farmer, and their member record has no column for the type",
+                 lost, record_type="member")
         shape = f"^{farmer_ids.PREFIX}[0-9]{{{farmer_ids.DIGITS}}}$"
         odd, all_ = self.rows(f"SELECT count(*) FILTER (WHERE p.legacy_number !~ %s), count(p.legacy_number) {base}",
                               (shape,))[0]

@@ -226,6 +226,11 @@ GUIDE = {
     "Gen1 IDs not carried: their type has no Gen2 column (PSUT, ...)": (
         "IDs of a type Gen2 has no column for, such as PSUT. They stay in Gen1 only. migration-report.xlsx, sheet Issues, "
         "names the farmers and the types, never the IDs.", ""),
+    "Gen1 IDs not carried: the person is not a farmer, and their member record has no column for the type": (
+        "A person who answered no to 'Are you a farmer?' is in Gen2 as a household member only, and that record has "
+        "columns for the Fayda ID and the ODK member ID, not for the RID, the ODK farmer ID or the Mavuno Farmer ID. "
+        "These IDs stay in Gen1 only. migration-report.xlsx, sheet Issues, names the people and the types, never the IDs.",
+        "Correct the answer in Gen1 if the person is a farmer, or accept it."),
     "Gen1 Farmer IDs not FR- and 10 digits, carried over as they are": (
         "Of the farmers with a Farmer ID in Gen1, how many have one of another shape (fewer or more digits, fr-, no FR-). "
         "Gen2 keeps it as Gen1 has it, spaces around it left out, because it can be on cards and in other systems. Crop "

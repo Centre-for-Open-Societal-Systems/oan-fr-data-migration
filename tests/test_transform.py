@@ -93,6 +93,18 @@ def test_ids_of_a_type_without_a_gen2_column_are_reported_not_their_value(transf
         [("dropped", "farmer", 1, "reg_ids", "PSUT", "no Gen2 column for this ID type")]
 
 
+def test_ids_a_household_member_has_no_column_for_are_reported(transformer):
+    """A person who is not a farmer has only a member record: it has the Fayda ID and the ODK member ID."""
+    ids = reg_ids(1, RID="R-1", **{"Mavuno Farmer ID": "MV-1", "Member ODK ACK ID": "M-1", "UID": "123456789012"})
+    out = transformer(data([farmer(1, is_farmer="no")], ids=ids))
+    assert not out.farmers
+    assert [(i.severity, i.entity, i.value) for i in out.issues if i.field == "reg_ids"] == \
+        [("dropped", "household_member", "RID"), ("dropped", "household_member", "Mavuno Farmer ID")]
+    # a farmer keeps all of theirs
+    out = transformer(data([farmer(1)], ids=ids))
+    assert out.farmers[0]["rid"] == "R-1" and not [i for i in out.issues if i.field == "reg_ids"]
+
+
 def test_a_second_id_of_a_type_keeps_the_first_and_is_reported(transformer):
     """Issue #42: the same value twice (spaces aside) is not reported."""
     ids = [{"partner_id": 1, "id_type": "UID", "value": v} for v in ("123456789012", "1234 5678 9012", "999988887777")]

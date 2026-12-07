@@ -814,7 +814,10 @@ These are reported per record, so each can be revisited:
 - **IDs.** Each Gen1 ID type has its Gen2 column: UID or FAN (below), RID
   `rid`, the ODK ack ids `odk_farmer_id` and `odk_member_id`, Mavuno Farmer ID
   `pula_id`. An ID of any other type (PSUT) has no column: it is reported as
-  "dropped", naming the type, never the value. A person with two different IDs
+  "dropped", naming the type, never the value. A person who is not a farmer has
+  only a household member record, with columns for the Fayda ID and
+  `odk_member_id`: their RID, ODK farmer ID or Mavuno Farmer ID is reported the
+  same way. A person with two different IDs
   of one type keeps the first, and is reported as "check".
 - **Record status.** Every Odoo state is migrated, kept in `legacy_state`.
   Gen2 has no draft or rejected status, so only an approved farmer (or one
