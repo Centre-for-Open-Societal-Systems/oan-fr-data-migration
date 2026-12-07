@@ -134,7 +134,8 @@ def test_free_text_answers_go_to_their_columns(transformer):
     assert f["income_sources"] == ["SOI_OTHERS"] and f["source_of_income_other"] == "Bees"
     assert f["woreda_name"] is None and f["kebele_name"] is None
     dropped = sorted((i.field, i.reason) for i in out.issues if i.field.startswith("additional_g2p_info"))
-    expected = [("additional_g2p_info.Primary Cooperative", "free-text answer: no Gen2 column")]
+    expected = [("additional_g2p_info.primarycooperative",
+                 "typed name beside a list answer that is not 'Other' (or beside none): left out")]
     if not have:
         expected += [(f"additional_g2p_info.{q}", f"free-text answer: this registry has no {c} column yet")
                      for q, c in (("kebele", "other_kebele"), ("primarylanguage", "other_language"),
@@ -364,6 +365,40 @@ def test_memberships_one_row_per_farmer_who_answered(transformer):
     # "no" is an answer: the row is made, and holds it
     assert out.memberships[1]["is_primary_cooperative_member"] is False
     assert not [i for i in out.issues if i.entity == "membership"]
+
+
+def typed(**answers):
+    import json
+    return json.dumps(answers)
+
+
+def test_a_cooperative_typed_beside_other_is_the_name(transformer):
+    """Gen1's lists have 'Other PC' and 'Other CU': the farmer types the name. Gen2's form does the same."""
+    out = transformer(data([farmer(1, is_member_of_primary_cooperative="yes", primary_cooperative="Other PC",
+                                   is_member_of_cooperative_union="yes", cooperative_union="Other CU",
+                                   additional_g2p_info=typed(**{"Primary Cooperative": " Typed Coop ",
+                                                                "Cooperative Union": "Typed Union"}))]))
+    r = out.memberships[0]
+    assert (r["primary_cooperative_name"], r["cooperative_union_name"]) == ("Typed Coop", "Typed Union")
+    assert not [i for i in out.issues if i.entity in ("membership", "farmer") and i.severity == "dropped"]
+
+
+def test_other_without_a_typed_name_leaves_the_name_empty_and_says_so(transformer):
+    out = transformer(data([farmer(1, is_member_of_primary_cooperative="yes", primary_cooperative="Other PC")]))
+    assert out.memberships[0]["primary_cooperative_name"] is None
+    assert [(i.severity, i.field, i.value) for i in out.issues if i.entity == "membership"] == \
+        [("dropped", "primary_cooperatives", "Other PC")]
+
+
+def test_a_typed_name_beside_a_listed_cooperative_is_left_out_and_the_listed_one_kept(transformer):
+    out = transformer(data([farmer(1, primary_cooperative="Hiwet", cooperative_union="Hadnet raya",
+                                   additional_g2p_info=typed(**{"Primary Cooperative": "Typed Coop"})),
+                            farmer(2, is_member_of_primary_cooperative="yes",
+                                   additional_g2p_info=typed(**{"Primary Cooperative": "Typed Coop"}))]))
+    assert [r["primary_cooperative_name"] for r in out.memberships] == ["Hiwet", None]
+    assert [(i.severity, i.odoo_id, i.field) for i in out.issues if i.entity == "membership"] == \
+        [("dropped", 1, "additional_g2p_info.primarycooperative"), ("dropped", 2, "additional_g2p_info.primarycooperative")]
+    assert all(i.value is None for i in out.issues if i.entity == "membership")
 
 
 def test_a_commodity_gen1_has_under_one_code_keeps_it(transformer):

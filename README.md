@@ -803,7 +803,11 @@ These are reported per record, so each can be revisited:
   none has no record). The cooperative and the union are written as Gen1's
   code, which is their name and Master Data's `PRIMARY_COOPERATIVE` and
   `COOPERATIVE_UNION` code; Gen2 keeps them as text, so one that Master Data
-  does not list is kept and reported. The cluster role is Gen1's choice
+  does not list is kept and reported. Gen1's lists end with `Other PC` and
+  `Other CU`: a farmer who picked one typed the name, which farmer profile
+  keeps in `additional_g2p_info`. Then the typed name is the name, as in
+  Gen2's own form; if none was typed the name is left empty and reported. A
+  typed name beside any other pick, or none, is reported and left out. The cluster role is Gen1's choice
   (`lead`, `deputy`, ...), which is the `FARMER_CLUSTER_ROLE` code. The primary
   commodity is Gen1's code, which is the `CROP_COMMODITY` code, except `malt`,
   which is `malt_barley`. A person who is not a farmer has no Farmer record

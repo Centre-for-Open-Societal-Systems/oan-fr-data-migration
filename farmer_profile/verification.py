@@ -25,7 +25,7 @@ from sqlalchemy import select, text
 from . import fieldmap as F
 from .tracking import mine
 from .codes import COMMODITY_ALIASES, yes_no
-from .transform import FARM_INPUT_FIELDS, FAYDA, MASK, MEMBERSHIP_FIELDS, is_farmer, record_id
+from .transform import FARM_INPUT_FIELDS, FAYDA, MASK, MEMBERSHIP_FIELDS, cooperative_name, is_farmer, record_id
 
 PASS, FAIL, WARN = "PASS", "FAIL", "WARN"
 # Kept per column; every difference is in differences.csv
@@ -249,10 +249,10 @@ class Direct:
                 commodity = COMMODITY_ALIASES.get(str(commodity).strip().lower(), commodity) if commodity else None
                 for label, a, b in (("primary cooperative member", yes_no(f["is_member_of_primary_cooperative"]),
                                      t["is_primary_cooperative_member"]),
-                                    ("primary cooperative", f["primary_cooperative"], t["primary_cooperative_name"]),
+                                    ("primary cooperative", cooperative_name(f, "primary_cooperative")[0], t["primary_cooperative_name"]),
                                     ("cooperative union member", yes_no(f["is_member_of_cooperative_union"]),
                                      t["is_cooperative_union_member"]),
-                                    ("cooperative union", f["cooperative_union"], t["cooperative_union_name"]),
+                                    ("cooperative union", cooperative_name(f, "cooperative_union")[0], t["cooperative_union_name"]),
                                     ("farmer cluster member", yes_no(f["is_member_in_farmer_cluster"]),
                                      t["is_farmer_cluster_member"]),
                                     ("farmer cluster role", f["role_in_farmer_cluster"], t["farmer_cluster_role"]),

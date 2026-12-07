@@ -39,9 +39,9 @@ CREATE TABLE res_partner (
   primary_commodity integer,
   create_uid integer, create_date timestamp DEFAULT '2025-01-01', write_date timestamp DEFAULT '2025-01-02');
 CREATE TABLE g2p_primary_cooperative (id integer PRIMARY KEY, code varchar, name varchar);
-INSERT INTO g2p_primary_cooperative VALUES (1, 'Wegahita', 'Wegahita'), (2, 'Hiwet', 'Hiwet');
+INSERT INTO g2p_primary_cooperative VALUES (1, 'Wegahita', 'Wegahita'), (2, 'Hiwet', 'Hiwet'), (3, 'Other PC', 'Other PC');
 CREATE TABLE g2p_cooperative_union (id integer PRIMARY KEY, code varchar, name varchar);
-INSERT INTO g2p_cooperative_union VALUES (1, 'Hadnet raya', 'Hadnet raya');
+INSERT INTO g2p_cooperative_union VALUES (1, 'Hadnet raya', 'Hadnet raya'), (2, 'Other CU', 'Other CU');
 CREATE TABLE g2p_primary_commodity (id integer PRIMARY KEY, code varchar, name varchar);
 INSERT INTO g2p_primary_commodity VALUES (1, 'teff', 'Teff'), (2, 'malt', 'Malt Barley');
 CREATE TABLE g2p_group_membership (id integer PRIMARY KEY, "group" integer, individual integer, start_date timestamp,

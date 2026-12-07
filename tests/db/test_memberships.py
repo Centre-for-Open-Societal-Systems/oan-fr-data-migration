@@ -79,3 +79,20 @@ def test_membership_answers_taken_back_in_gen1_set_the_record_inactive(world):
                      record_id("membership", 1)) == "INACTIVE"
     assert world.one("SELECT record_status FROM g2p_register_membership_details WHERE internal_record_id = %s",
                      record_id("membership", 2)) == "ACTIVE"
+
+
+def test_a_cooperative_the_farmer_typed_beside_other_is_loaded_and_compared(world):
+    world.farmers(2)
+    world.source("UPDATE res_partner SET is_member_of_primary_cooperative = 'yes', primary_cooperatives = 3, "
+                 "is_member_of_cooperative_union = 'yes', cooperative_unions = 2, "
+                 "additional_g2p_info = '{\"Primary Cooperative\": \"Typed Coop\", \"Cooperative Union\": \"Typed Union\"}' "
+                 "WHERE id = 1")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.rows("SELECT primary_cooperative_name, cooperative_union_name FROM g2p_register_membership_details "
+                      "WHERE internal_record_id = %s", record_id("membership", 1)) == [("Typed Coop", "Typed Union")]
+    world.health()
+    assert world.measured("Values lost without a reason", "membership")[0] == 0
+    assert world.measured("Unexplained", "membership")[0] == 0
+    code, out = world.verify()
+    assert code == 0, out[-4000:]
