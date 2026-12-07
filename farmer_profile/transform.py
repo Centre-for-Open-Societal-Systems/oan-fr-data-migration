@@ -468,7 +468,8 @@ class Transformer:
             "is_farmer": C.yes_no(f["is_farmer"]) if f["is_farmer"] else True,
             "occupation": f["occupation"] or None, "address_line_1": f["address"] or None,
             "email": f["email"], "registration_date": f["registration_date"],
-            "source_of_income": income[0] if len(income) == 1 else None,
+            # the main income: the only one, or the first of several by the mapping sheet's priority (issue 34)
+            "source_of_income": C.main_income(income),
             "income_sources": income or None,
             "source_of_income_other": ", ".join(others) or None,
             "national_id_masked": masked(foundational), "rid": reg_ids.get("RID"),

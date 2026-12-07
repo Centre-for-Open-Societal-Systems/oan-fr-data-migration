@@ -40,6 +40,17 @@ RUSTS = {"stem rust", "yellow rust", "leaf rust", "stripe rust"}
 INCOME = {"crop production": "SOI_CROP_PRODUCTION", "livestock production": "SOI_LIVESTOCK_PRODUCTION",
           "government/ ngo support": "SOI_GOVERNMENT_NGO_SUPPORT", "government/ngo support": "SOI_GOVERNMENT_NGO_SUPPORT",
           "others": "SOI_OTHERS"}
+# A farmer's main income, when they have several: the first of these they have (the mapping sheet's Farmer tab,
+# row 40, and Value Mappings rows 16-19; decided in issue 34). Gen1 never asked for a main one.
+INCOME_PRIORITY = [INCOME[name] for name in ("crop production", "livestock production", "government/ngo support",
+                                             "others")]
+
+
+def main_income(codes):
+    """The main one of a farmer's income codes: the first by INCOME_PRIORITY, None when there is none."""
+    ranked = sorted(dict.fromkeys(c for c in codes if c),
+                    key=lambda c: INCOME_PRIORITY.index(c) if c in INCOME_PRIORITY else len(INCOME_PRIORITY))
+    return ranked[0] if ranked else None
 # g2p_group_membership_kind names; the head is marked separately (is_head)
 RELATIONSHIP = {"head": "SELF", "wife - head": "SPOUSE", "husband - head": "SPOUSE",
                 "wife": "SPOUSE", "husband": "SPOUSE", "son": "CHILD", "daughter": "CHILD",

@@ -283,6 +283,24 @@ def test_crop_disease_codes(transformer):
         ["AGENT_WHEAT_RUST", "AGENT_MAIZE_LETHAL_NECROSIS", "AGENT_OTHER", "AGENT_OTHER"]
 
 
+def test_the_main_income_is_the_first_by_the_mapping_sheets_priority(transformer):
+    """Issue #34: crop > livestock > government/NGO support > others; every income stays in income_sources."""
+    def main(*names):
+        incomes = [{"partner_id": 1, "name": n} for n in names]
+        f = transformer(data([farmer(1)], incomes=incomes)).farmers[0]
+        return f["source_of_income"], f["income_sources"]
+
+    assert main() == (None, None)
+    assert main("Others") == ("SOI_OTHERS", ["SOI_OTHERS"])
+    assert main("Government/ NGO Support", "Livestock Production")[0] == "SOI_LIVESTOCK_PRODUCTION"
+    assert main("Others", "Government/NGO Support")[0] == "SOI_GOVERNMENT_NGO_SUPPORT"
+    assert main("Livestock Production", "Crop Production", "Others") == \
+        ("SOI_CROP_PRODUCTION", ["SOI_LIVESTOCK_PRODUCTION", "SOI_CROP_PRODUCTION", "SOI_OTHERS"])
+    # a name with no code is an "Others" income
+    assert main("Shop", "Livestock Production")[0] == "SOI_LIVESTOCK_PRODUCTION"
+    assert main("Shop")[0] == "SOI_OTHERS"
+
+
 def test_values_written_as_other_are_reported(transformer):
     from farmer_profile.transform import WRITTEN_AS_OTHER
     out = transformer(data([farmer(1)], lands=[land(1, 1)], crops=[crop(1, 1, "Teff", "Smudge"),
@@ -291,6 +309,7 @@ def test_values_written_as_other_are_reported(transformer):
                                     {"partner_id": 1, "name": "Others"}]))
     f = out.farmers[0]
     assert f["income_sources"] == ["SOI_CROP_PRODUCTION", "SOI_OTHERS"] and f["source_of_income_other"] == "Shop"
+    assert f["source_of_income"] == "SOI_CROP_PRODUCTION"
     other = [(i.severity, i.entity, i.field, i.value) for i in out.issues if i.reason.startswith(WRITTEN_AS_OTHER)]
     # Others is a Gen1 answer of its own, and the second crop's diseases have a code of their own: not counted
     assert other == [("check", "farmer", "hh_income", "Shop"), ("check", "crop", "illness_type", "Smudge")]
