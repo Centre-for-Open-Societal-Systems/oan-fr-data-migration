@@ -3,19 +3,26 @@
 The codes are the country pack's (openg2p-data packs/ETH and ETH-OAN), the
 lists Master Data serves to the registry. A value with no code returns None
 and the caller records it as a problem: nothing is guessed.
+
+Since openg2p-data PR 94 the ETH-OAN lists take Gen1's own codes and names
+(scripts/packs/sources/gen1_alignment/crosswalk.csv), so most Gen1 values are
+their Gen2 code as they are. The tables below are what still differs: Gen1's
+selection keys written in another case, and the Gen2-only codes Gen1 has a value for.
 """
 import json
 import re
 from pathlib import Path
 
-GENDER = {"male": "MALE", "female": "FEMALE"}
-MARITAL_STATUS = {"single": "SINGLE", "married": "MARRIED", "widowed": "WIDOWED",
-                  "divorced": "DIVORCED", "separated": "SEPARATED"}
-EDUCATION = {"illiterate": "ILLITERATE", "read_write": "CAN_READ_AND_WRITE", "non_formal": "NON_FORMAL",
-             "basic": "BASIC", "primary": "PRIMARY", "intermediary": "INTERMEDIARY",
-             "secondary": "SECONDARY", "tertiary": "TERTIARY", "higher_education": "HIGHER_EDUCATION"}
-FARMING_TYPE = {"crop_farming": "CROP", "livestock_farming": "LIVESTOCK", "mixed_farming": "MIXED"}
-LAND_OWNERSHIP = {"owner": "OWNER", "tenant": "TENANT", "crop_share": "CROP_SHARE"}
+GENDER = {"male": "Male", "female": "Female"}
+MARITAL_STATUS = {"single": "single", "married": "married", "widowed": "widowed",
+                  "divorced": "divorced", "separated": "SEPARATED"}
+# Gen1 also has read_and_write for read_write
+EDUCATION = {"illiterate": "illiterate", "read_write": "read_write", "read_and_write": "read_write",
+             "non_formal": "NON_FORMAL", "basic": "basic", "primary": "PRIMARY", "intermediary": "intermediary",
+             "secondary": "SECONDARY", "tertiary": "TERTIARY", "higher_education": "higher_education"}
+FARMING_TYPE = {"crop_farming": "crop_farming", "livestock_farming": "livestock_farming",
+                "mixed_farming": "mixed_farming"}
+LAND_OWNERSHIP = {"owner": "owner", "tenant": "tenant", "crop_share": "crop_share", "family_gift": "family_gift"}
 CURRENT_LAND_USE = {"agricultural": "AGRICULTURAL", "residential": "RESIDENTIAL",
                     "grazing": "GRAZING", "forest": "FOREST"}
 # g2p_land_information.means_of_acquisition (free text in farmer profile)
@@ -31,21 +38,17 @@ MEANS_OF_ACQUISITION = {"inheritance": "MOA_INHERITANCE", "inherited": "MOA_INHE
                         "land_redistribution": "MOA_REALLOCATION",
                         "divorce": "MOA_DIVORCE_SETTLEMENT", "divorce_settlement": "MOA_DIVORCE_SETTLEMENT"}
 SOIL_FERTILITY = {"high": "SF_HIGH", "medium": "SF_MEDIUM", "moderate": "SF_MEDIUM", "low": "SF_LOW"}
-# g2p_illness_type names (crop) -> INFESTATION_AGENT. The registry's list is coarser:
-# a disease without its own agent is AGENT_OTHER (reported with its name)
-INFESTATION_AGENT = {"mlnd": "AGENT_MAIZE_LETHAL_NECROSIS", "maize lethal necrosis": "AGENT_MAIZE_LETHAL_NECROSIS",
-                     "septoria leaf spot": "AGENT_SEPTORIA", "septoria": "AGENT_SEPTORIA",
-                     "fall armyworm": "AGENT_FALL_ARMYWORM", "desert locust": "AGENT_DESERT_LOCUST",
-                     "stalk borer": "AGENT_STALK_BORER", "aphids": "AGENT_APHIDS", "aphid": "AGENT_APHIDS",
-                     "striga": "AGENT_STRIGA", "parthenium": "AGENT_PARTHENIUM"}
-# rusts are the wheat-rust agent on wheat only
-RUSTS = {"stem rust", "yellow rust", "leaf rust", "stripe rust"}
-# g2p_hh_income names
-INCOME = {"crop production": "SOI_CROP_PRODUCTION", "livestock production": "SOI_LIVESTOCK_PRODUCTION",
-          "government/ ngo support": "SOI_GOVERNMENT_NGO_SUPPORT", "government/ngo support": "SOI_GOVERNMENT_NGO_SUPPORT",
-          "others": "SOI_OTHERS"}
+# g2p_hh_income names (the pack's names are Gen1's too: Crop Production is crop)
+INCOME = {"crop production": "crop", "livestock production": "livestock",
+          "government/ ngo support": "gov_ngo", "government/ngo support": "gov_ngo",
+          "others": "other", "shop": "shop"}
+# The income code a value Gen2 has no code for is written as (its name goes in source_of_income_other)
+OTHER_INCOME = "other"
+# The relationship of the household head
+HEAD = "Head"
 # A farmer's main income, when they have several: the first of these they have (the mapping sheet's Farmer tab,
-# row 40, and Value Mappings rows 16-19; decided in issue 34). Gen1 never asked for a main one.
+# row 40, and Value Mappings rows 16-19; decided in issue 34). Gen1 never asked for a main one. A code the
+# sheet does not rank (shop) comes after them.
 INCOME_PRIORITY = [INCOME[name] for name in ("crop production", "livestock production", "government/ngo support",
                                              "others")]
 
@@ -55,23 +58,14 @@ def main_income(codes):
     ranked = sorted(dict.fromkeys(c for c in codes if c),
                     key=lambda c: INCOME_PRIORITY.index(c) if c in INCOME_PRIORITY else len(INCOME_PRIORITY))
     return ranked[0] if ranked else None
+
+
 # g2p_group_membership_kind names; the head is marked separately (is_head)
-RELATIONSHIP = {"head": "SELF", "wife - head": "SPOUSE", "husband - head": "SPOUSE",
-                "wife": "SPOUSE", "husband": "SPOUSE", "son": "CHILD", "daughter": "CHILD",
-                "child": "CHILD", "parent": "PARENT", "sibling": "SIBLING", "other": "OTHER_RELATIVE"}
-# Odoo crop names whose pack name differs (as odk/transform.py's CROPS)
-CROP_ALIASES = {"wheat": "CROP_BREAD_WHEAT", "maize (corn)": "CROP_MAIZE", "maize": "CROP_MAIZE",
-                "food barley": "CROP_BARLEY", "malt barley": "CROP_MALT_BARLEY", "nug": "CROP_NOUG",
-                "false banana": "CROP_ENSET", "korerima": "CROP_KORARIMA"}
+RELATIONSHIP = {"head": "Head", "wife - head": "Wife - Head", "husband - head": "Husband - Head",
+                "son": "Son", "daughter": "Daughter", "parent": "PARENT", "sibling": "SIBLING", "other": "Other"}
 # Gen1 primary commodity codes whose Master Data code differs: Gen1 has Malt Barley as `malt` here and as
 # `malt_barley` in its crop list; Master Data has `malt_barley`
 COMMODITY_ALIASES = {"malt": "malt_barley"}
-# Odoo water source names whose pack name differs
-WATER_SOURCE_ALIASES = {"well water(groundwater)": "WS_WELL_GROUND", "well water (groundwater)": "WS_WELL_GROUND",
-                        "irrigation - surface water": "WS_IRRIGATION_SURFACE",
-                        "irrigation - ground water": "WS_IRRIGATION_GROUND"}
-LANGUAGE_ALIASES = {"afaan oromoo": "AFAAN_OROMO", "afaan oromo": "AFAAN_OROMO", "oromiffa": "AFAAN_OROMO",
-                    "other languages": "OTHER"}
 
 
 def yes_no(value):
@@ -105,10 +99,11 @@ class PackCodes:
 
     def __init__(self, pack_root: Path):
         self.root = Path(pack_root)
-        self.crops = self._index("ETH/domains/agriculture/crop_commodity.json")
-        self.seasons = self._index("ETH/domains/agriculture/crop_season.json")
-        self.languages = self._index("ETH-OAN/codelists/language.json")
         agriculture = "ETH-OAN/domains/agriculture/"
+        self.crops = self._index(agriculture + "crop_commodity.json")
+        self.seasons = self._index(agriculture + "crop_season.json")
+        self.infestation_agents = self._index(agriculture + "infestation_agent.json")
+        self.languages = self._index("ETH-OAN/codelists/language.json")
         self.livestock_types = self._index(agriculture + "livestock_type.json")
         self.livestock_diseases = self._index(agriculture + "livestock_disease.json")
         self.water_sources = self._index(agriculture + "water_source.json")
@@ -133,8 +128,7 @@ class PackCodes:
     def crop(self, name):
         if not name:
             return None
-        alias = CROP_ALIASES.get(str(name).strip().lower())
-        return alias or self.crops.get(_key(name)) or self.crops.get(_key("crop " + str(name)))
+        return self.crops.get(_key(name)) or self.crops.get(_key("crop " + str(name)))
 
     def season(self, name):
         if not name:
@@ -142,10 +136,11 @@ class PackCodes:
         return self.seasons.get(_key(name)) or self.seasons.get(_key("season " + str(name)))
 
     @staticmethod
-    def _find(index, name, aliases=None):
-        if not name:
-            return None
-        return (aliases or {}).get(str(name).strip().lower()) or index.get(_key(name))
+    def _find(index, name):
+        return index.get(_key(name)) if name else None
+
+    def infestation_agent(self, name):
+        return self._find(self.infestation_agents, name)
 
     def livestock_type(self, name):
         return self._find(self.livestock_types, name)
@@ -154,7 +149,7 @@ class PackCodes:
         return self._find(self.livestock_diseases, name)
 
     def water_source(self, name):
-        return self._find(self.water_sources, name, WATER_SOURCE_ALIASES)
+        return self._find(self.water_sources, name)
 
     def machinery_type(self, name):
         return self._find(self.machinery_types, name)
@@ -166,6 +161,4 @@ class PackCodes:
         return self._find(self.irrigation_methods, name)
 
     def language(self, name):
-        if not name:
-            return None
-        return LANGUAGE_ALIASES.get(str(name).strip().lower()) or self.languages.get(_key(name))
+        return self._find(self.languages, name)

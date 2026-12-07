@@ -209,7 +209,7 @@ res.partner | consent_request_ids | W | | consent management
 
 g2p.group.membership | group | M | HouseholdMember.link_internal_record_id, Farmer.link_internal_record_id | the household
 g2p.group.membership | individual | M | HouseholdMember.first_name | the member's names and details come from the farmer
-g2p.group.membership | kind | M | HouseholdMember.relationship_to_the_head, HouseholdMember.is_head | Head: SELF; Wife/Husband - Head: SPOUSE; else OTHER_RELATIVE
+g2p.group.membership | kind | M | HouseholdMember.relationship_to_the_head, HouseholdMember.is_head | Gen1's kind as it is (Head, Wife - Head, Husband - Head, Son, Daughter, Other): the ETH-OAN codes since openg2p-data PR 94
 g2p.group.membership | is_ended | M | | ended memberships are not migrated
 g2p.group.membership | status | N | |
 g2p.group.membership | start_date | N | |
