@@ -78,7 +78,7 @@ res.partner | hh_is_household_head | M | Farmer.is_household_head | yes/no; also
 res.partner | is_psnp_user | M | Farmer.is_psnp_user |
 res.partner | is_farmer | M | Farmer.is_farmer | yes/no; empty: yes. No: no Farmer record, a household member only (their lands and crops reported, skipped)
 res.partner | occupation | M | Farmer.occupation |
-res.partner | address | M | Farmer.address_line_1 |
+res.partner | address | M | Farmer.address_line_1, Household.address_line_1 | a household's is the group's own address
 res.partner | email | M | Farmer.email |
 res.partner | registration_date | M | Farmer.registration_date |
 res.partner | partner_latitude | M | Farmer.latitude |
@@ -86,8 +86,8 @@ res.partner | partner_longitude | M | Farmer.longitude |
 res.partner | farmer_id | M | Farmer.functional_record_id | as it is, spaces around it left out; when empty the farmer has none in Gen2 either: the migration does not ask the registry for one
 res.partner | state | M | Farmer.legacy_state, Farmer.record_status | kept in legacy_state; approved or update_requested: ACTIVE, draft or rejected: INACTIVE
 res.partner | rejection_reason | M | Farmer.record_status_reason | for a rejected farmer
-res.partner | disabled | M | Farmer.record_status | a disabled farmer is INACTIVE
-res.partner | disabled_reason | M | Farmer.record_status_reason | for a disabled farmer
+res.partner | disabled | M | Farmer.record_status, Household.record_status | a disabled farmer or household is INACTIVE
+res.partner | disabled_reason | M | Farmer.record_status_reason, Household.record_status_reason | for a disabled farmer or household
 res.partner | disabled_by | N | | who disabled the farmer
 res.partner | odk_instance_id | M | Farmer.odk_instance_id |
 res.partner | is_duplicated | M | Farmer.is_duplicated |
@@ -164,8 +164,8 @@ res.partner | service_ids | N | | API service records
 res.partner | message_ids | M | Farmer.last_approved_at, Farmer.last_approved_by | Odoo chatter: only the state's tracking is read, the latest change to Approved; Gen2 history starts at the migration
 res.partner | is_registrant | T | | selects the farmers
 res.partner | is_group | T | | selects the farmers
-res.partner | active | T | | selects the farmers: archived ones are not migrated
-res.partner | kind | T | | household groups
+res.partner | active | T | | selects the farmers: archived ones are not migrated. An archived household that still has an active member is loaded INACTIVE (reported)
+res.partner | kind | T | | household groups: no kind, or Household. A group of another kind (e.g. Family) is loaded INACTIVE (reported)
 res.partner | is_partial_group | T | |
 res.partner | z_ind_grp_num_individuals | T | |
 res.partner | force_recompute_canary | T | |
@@ -338,7 +338,8 @@ _EVERY_REGISTER = {
                                   "household, members, phones, lands and crops; never approved: the last change"),
     "record_status": (DERIVED, "the farmer's state: approved or update requested ACTIVE; draft, rejected or disabled "
                                "INACTIVE. Phones, lands and crops follow their farmer; a household and its members "
-                               "are ACTIVE when one of its farmers is"),
+                               "are INACTIVE when the household is disabled or archived, or is a group of another kind "
+                               "than Household; otherwise ACTIVE when one of its farmers is"),
     "record_name": (REGISTRY, "the registry's insert hook"),
     "search_text": (REGISTRY, "the registry's insert hook"),
     "country_code": (DERIVED, "ET"),

@@ -496,6 +496,38 @@ def test_household_is_active_when_one_of_its_farmers_is(transformer):
         {("INACTIVE", "None of its farmers is approved in farmer profile")}
 
 
+def test_the_household_record_is_read_its_address_disabled_archived_and_kind(transformer):
+    """Issue #41: the household is built from the group too, not from its farmers only."""
+    memberships = [{"id": 11, "household_id": 9, "farmer_id": 1, "kinds": "Head"},
+                   {"id": 12, "household_id": 9, "farmer_id": 2, "kinds": "Son"}]
+
+    def household(**kw):
+        group = {"id": 9, "name": "hh", "create_date": datetime(2025, 1, 1), "write_date": datetime(2025, 1, 1),
+                 "creator": "clerk", "address": None, "disabled": None, "disabled_reason": None, "active": True,
+                 "kind": None}
+        group.update(kw)
+        out = transformer(data([farmer(1), farmer(2)], households=[group], memberships=memberships))
+        statuses = {(r["record_status"], r["record_status_reason"]) for r in out.households + out.members}
+        return out.households[0], statuses, [(i.severity, i.field) for i in out.issues if i.entity == "household"]
+
+    # the group's address; no kind, or Household: its farmers decide, as before
+    for kind in (None, "Household"):
+        row, statuses, issues = household(address="  Kebele 03, house 12 ", kind=kind)
+        assert row["address_line_1"] == "Kebele 03, house 12"
+        assert statuses == {("ACTIVE", None)} and issues == []
+    assert household(address="  ")[0]["address_line_1"] is None
+    # disabled: INACTIVE with its reason, whatever its farmers' (the mapping sheet's Household tab, row 14)
+    _, statuses, issues = household(disabled=datetime(2025, 3, 1), disabled_reason="moved away")
+    assert statuses == {("INACTIVE", "moved away")} and issues == []
+    assert household(disabled=datetime(2025, 3, 1))[1] == {("INACTIVE", "Disabled in farmer profile")}
+    # archived, or not a household: loaded INACTIVE and reported
+    _, statuses, issues = household(active=False)
+    assert statuses == {("INACTIVE", "Archived in farmer profile")} and issues == [("check", "active")]
+    _, statuses, issues = household(kind="Family")
+    assert statuses == {("INACTIVE", "Not a household in farmer profile (group kind Family)")}
+    assert issues == [("check", "kind")]
+
+
 def test_creator_and_approval_come_from_farmer_profile(transformer):
     """Issues #6, #7 and #8."""
     from farmer_profile.transform import MIGRATED_BY
