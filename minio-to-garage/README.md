@@ -87,6 +87,12 @@ scope by decision; every other status that is not `ok` fails it until it is reso
 and `apply` is run again. It prints the three groups: linked and checked, out of
 scope, still to resolve (`to-resolve.csv`).
 
+Leaving a file out as not an image is a decision, and it must not go unnoticed. `plan` and
+`validate` print the `not_image` files by type (`Not images, by type: application/pdf 3`).
+A file left out that Gen2 takes for a farmer document (a PDF), and any file over Gen2's 5 MB,
+is a warning, and is listed in `not-image-review.csv` with the reason. The warning does not
+fail `validate`: look at the list, then migrate those files or accept leaving them out.
+
 `fix-types` keeps each object's metadata, rclone's saved file date included, so a
 later `catchup`, `--update` or `copyback` still compares the file's own date.
 
@@ -121,7 +127,7 @@ Statuses in the document map:
 | `differs` | Size in Garage differs from Gen1 | No |
 | `not_migrated` | The land or farmer is not in `migrated_record` | No |
 | `inactive` | Archived or marked for deletion in Gen1 | No |
-| `not_image` | Not an image: out of scope | No |
+| `not_image` | Not an image: out of scope. A file Gen1 saved without a type (none, or `application/octet-stream`) is judged by its first bytes: a JPEG, PNG or WebP is migrated with that type, set in Garage by `fix-types`. An empty file has no type to find: it is left out. A PDF is left out too, and listed in `not-image-review.csv` | No |
 | `over_slots` | No free slot left in the file's category (Gen2 shows 5 per category) | No |
 | `orphan` | A MinIO object no Gen1 file names (in `orphans.csv`) | No |
 
@@ -146,7 +152,7 @@ longer serves the MinIO release: `MINIO_IMG=minio/minio:latest` uses another.
 
 ```
 ./test_local.sh                     # Part A: 19 checks
-PYTHON=<python with boto3 and psycopg2> ./test_map_documents.sh   # Part B: 27 checks
+PYTHON=<python with boto3 and psycopg2> ./test_map_documents.sh   # Part B: 48 checks
 PYTHON=<python with minio==7.2.15> \
 FP_PYTHONS="<python with boto3==1.15.18> <python with boto3==1.35.36>" \
 REGION=us-east-1 ./test_gen2_client.sh
