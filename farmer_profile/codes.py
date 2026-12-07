@@ -24,7 +24,11 @@ MEANS_OF_ACQUISITION = {"inheritance": "MOA_INHERITANCE", "inherited": "MOA_INHE
                         "expropriation": "MOA_EXPROPRIATION", "rent": "MOA_RENTING_LEASING",
                         "renting": "MOA_RENTING_LEASING", "lease": "MOA_RENTING_LEASING",
                         "leasing": "MOA_RENTING_LEASING", "renting_leasing": "MOA_RENTING_LEASING", "renting_or_leasing": "MOA_RENTING_LEASING",
-                        "reallocation": "MOA_REALLOCATION", "allocation": "MOA_REALLOCATION",
+                        # reallocation: land redistributed from one holder to another, which is what Gen1's typed
+                        # "land redistribution" is. "allocation" (land given out the first time) is not mapped:
+                        # Gen2's list has no such value, so it is left empty and reported (issue 30)
+                        "reallocation": "MOA_REALLOCATION", "redistribution": "MOA_REALLOCATION",
+                        "land_redistribution": "MOA_REALLOCATION",
                         "divorce": "MOA_DIVORCE_SETTLEMENT", "divorce_settlement": "MOA_DIVORCE_SETTLEMENT"}
 SOIL_FERTILITY = {"high": "SF_HIGH", "medium": "SF_MEDIUM", "moderate": "SF_MEDIUM", "low": "SF_LOW"}
 # g2p_illness_type names (crop) -> INFESTATION_AGENT. The registry's list is coarser:

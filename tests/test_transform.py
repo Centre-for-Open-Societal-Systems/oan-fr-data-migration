@@ -301,6 +301,16 @@ def test_the_main_income_is_the_first_by_the_mapping_sheets_priority(transformer
     assert main("Shop")[0] == "SOI_OTHERS"
 
 
+def test_means_of_acquisition_allocation_is_not_guessed(transformer):
+    """Issue #30: allocation is not reallocation; Gen2 has no value for it, so it is left empty and reported."""
+    lands = [land(1, 1, means_of_acquisition="Allocation"), land(2, 1, means_of_acquisition="Land redistribution"),
+             land(3, 1, means_of_acquisition="Reallocation")]
+    out = transformer(data([farmer(1)], lands=lands))
+    assert [l["means_of_acquisition"] for l in out.lands] == [None, "MOA_REALLOCATION", "MOA_REALLOCATION"]
+    assert [(i.severity, i.entity, i.odoo_id, i.value) for i in out.issues if i.field == "means_of_acquisition"] == \
+        [("dropped", "land", 1, "allocation")]
+
+
 def test_values_written_as_other_are_reported(transformer):
     from farmer_profile.transform import WRITTEN_AS_OTHER
     out = transformer(data([farmer(1)], lands=[land(1, 1)], crops=[crop(1, 1, "Teff", "Smudge"),
