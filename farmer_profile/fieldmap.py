@@ -83,7 +83,7 @@ res.partner | email | M | Farmer.email |
 res.partner | registration_date | M | Farmer.registration_date |
 res.partner | partner_latitude | M | Farmer.latitude |
 res.partner | partner_longitude | M | Farmer.longitude |
-res.partner | farmer_id | M | Farmer.functional_record_id | as it is, spaces around it left out; when empty the registry allocates one after the load
+res.partner | farmer_id | M | Farmer.functional_record_id | as it is, spaces around it left out; when empty the farmer has none in Gen2 either: the migration does not ask the registry for one
 res.partner | state | M | Farmer.legacy_state, Farmer.record_status | kept in legacy_state; approved or update_requested: ACTIVE, draft or rejected: INACTIVE
 res.partner | rejection_reason | M | Farmer.record_status_reason | for a rejected farmer
 res.partner | disabled | M | Farmer.record_status | a disabled farmer is INACTIVE
@@ -350,8 +350,9 @@ _EVERY_REGISTER = {
 NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "other_language")}
 
 TARGET = {
-    ("Farmer", "functional_record_id"): (AFTER, "farmer profile's farmer_id as it is (spaces around it left out) when there is one; else the registry's "
-                                                "ID worker allocates it from the queue the migration fills at the end"),
+    ("Farmer", "functional_record_id"): (AFTER, "farmer profile's farmer_id as it is (spaces around it left out) when there is one; else empty: "
+                                                "the migration does not ask the registry for one. A later run fills it when farmer "
+                                                "profile gives one and the registry's is still empty"),
     ("Household", "functional_record_id"): (AFTER, "the registry's ID worker allocates it from the queue the "
                                                    "migration fills at the end"),
     # Set by gen1-photos-to-garage's link step, after the load. AFTER keeps a later run of this
@@ -379,8 +380,9 @@ TARGET = {
 
 # Produced after the rows are written: what the registry does for an approved record
 AFTER_LOAD = [
-    ("Functional ids (Farmer, Household)", "g2p_functional_id_generation_queue",
-     "queued at the end of the migration for records without one; the registry's ID worker allocates them"),
+    ("Functional ids (Household)", "g2p_functional_id_generation_queue",
+     "queued at the end of the migration for records without one; the registry's ID worker allocates them. Not for "
+     "farmers: a farmer without a Farmer ID in farmer profile is given none"),
     ("Completion scores (Farmer)", "g2p_completion_score_computation_queue",
      "queued at the end of the migration, one row per section; the registry's score worker computes them"),
     ("Record history", "g2p_register_history_*",
