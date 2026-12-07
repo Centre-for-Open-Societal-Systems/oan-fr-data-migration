@@ -159,7 +159,14 @@ class Store:
         return {"size": h["ContentLength"], "type": h.get("ContentType"), "date": h.get("LastModified")}
 
     def first_bytes(self, key, n=16):
-        return self.client.get_object(Bucket=self.bucket, Key=key, Range=f"bytes=0-{n - 1}")["Body"].read()
+        """The first n bytes of an object; nothing for an empty one (a ranged read of it is refused, 416)."""
+        from botocore.exceptions import ClientError
+        try:
+            return self.client.get_object(Bucket=self.bucket, Key=key, Range=f"bytes=0-{n - 1}")["Body"].read()
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") in ("InvalidRange", "416", "NoSuchKey", "404", "NotFound"):
+                return b""
+            raise
 
     def sha1(self, key):
         body = self.client.get_object(Bucket=self.bucket, Key=key)["Body"]
@@ -205,6 +212,42 @@ def sniff(head):
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "image/webp"
     return None
+
+
+# What Gen2 takes for a farmer document (its categories: .pdf, .jpg, .jpeg, .png, up to 5 MB each).
+# A file left out as not an image, or too big, is not lost without a word: it is listed for a decision.
+GEN2_FILE_TYPES = ("application/pdf",)
+GEN2_MAX_BYTES = 5 * 1024 * 1024
+
+
+def left_out_for_review(map_rows):
+    """The map rows a person should look at: a file of a type Gen2 takes that is not migrated because it
+    is not an image (a PDF), and any file over Gen2's size limit. Each as (row, why)."""
+    out = []
+    for r in map_rows:
+        why = []
+        if r.get("status") == "not_image" and (r.get("mimetype") or "").strip().lower() in GEN2_FILE_TYPES:
+            why.append(f"{r['mimetype']} is a type Gen2 takes for a farmer document, but only images are migrated")
+        if r.get("status") not in ("inactive", "no_gen1_file") and (r.get("size") or 0) > GEN2_MAX_BYTES:
+            why.append("over 5 MB: Gen2 would not take it from an upload")
+        if why:
+            out.append((r, "; ".join(why)))
+    return out
+
+
+def report_not_images(map_rows, folder):
+    """Print the files left out as not images, by type, and the ones to look at; the latter in
+    not-image-review.csv. A warning only: leaving them out stays a decision."""
+    by_type = collections.Counter((r.get("mimetype") or "(none)") for r in map_rows if r.get("status") == "not_image")
+    if by_type:
+        print("Not images, by type: " + ", ".join(f"{k} {v}" for k, v in sorted(by_type.items())))
+    review = left_out_for_review(map_rows)
+    write_csv(os.path.join(folder, "not-image-review.csv"), MAP_COLUMNS + ["why"],
+              [{**r, "why": why} for r, why in review])
+    if review:
+        print(f"WARNING: {len(review)} file(s) a person should look at: a type Gen2 takes that is not migrated, or "
+              f"over 5 MB. {folder}/not-image-review.csv")
+    return len(review)
 
 
 def run_dir(command):
@@ -394,6 +437,7 @@ def cmd_plan(args, write=False):
     counts = summarise(map_rows, orphans)
     print_counts(f"{'Applied' if write else 'Plan'}: {len(map_rows)} Gen1 document references; "
                  f"reports in {folder}", counts)
+    report_not_images(map_rows, folder)
     if not write:
         print(f"Nothing was written. 'apply' links the {counts[LINKED]} rows with status ok.")
     return 0 if counts[LINKED] == len(map_rows) and not orphans else 1
@@ -590,6 +634,7 @@ def cmd_validate(args):
           f"{len(results) - len(failed)} pass, {len(failed)} fail.")
     print("Out of scope (not linked by decision): "
           + (", ".join(f"{k} {v}" for k, v in sorted(out_of_scope.items())) or "none"))
+    report_not_images(stored, folder)
     print("Still to resolve: " + (", ".join(f"{k} {v}" for k, v in sorted(pending.items())) or "none")
           + ("  (to-resolve.csv: resolve them, then apply again)" if pending else ""))
     print(f"Gen1 references not in the map: {len(not_mapped)}   map rows with no Gen1 reference: {len(no_ref)}")

@@ -156,7 +156,7 @@ status_of() {  # $1 entity, $2 record, $3 file -> status in the latest run's map
 }
 
 # 1. plan: every status, nothing written
-MAP plan >/dev/null && bad "plan should report rows to resolve" || ok "plan reports rows to resolve (exit 1)"
+PLAN_OUT=$(MAP plan 2>&1) && bad "plan should report rows to resolve" || ok "plan reports rows to resolve (exit 1)"
 P=$(last plan)
 want=( "land 11 101 ok" "farmer 1 101 ok" "farmer 1 102 ok" "farmer 1 106 ok" "land 31 109 ok" "farmer 3 109 ok"
        "land 12 103 missing_in_minio" "farmer 1 104 inactive" "farmer 1 105 not_image" "farmer 2 107 not_migrated"
@@ -165,6 +165,11 @@ good=1
 for w in "${want[@]}"; do set -- $w; got=$(status_of "$1" "$2" "$3" "$P"); [ "$got" = "$4" ] || { good=0; echo "  $1 $2 file $3: $got, want $4"; }; done
 [ $good -eq 1 ] && ok "plan gives each reference its status (ok, missing_in_minio, missing, inactive, not_image, not_migrated, differs)" || bad "plan statuses"
 grep -q "orphan-999.jpg" "$P/orphans.csv" && ok "plan lists the MinIO object with no Gen1 row as orphan" || bad "orphan not listed"
+# a file left out as not an image is not lost without a word: counted by type, and a PDF is listed for review
+echo "$PLAN_OUT" | grep -q "Not images, by type: application/pdf 1" \
+  && ok "plan counts the files left out as not images, by type" || bad "not images by type: $(echo "$PLAN_OUT" | grep 'Not images')"
+echo "$PLAN_OUT" | grep -q "WARNING: 1 file(s)" && ok "plan warns about a file a person should look at" || bad "no warning for the PDF"
+grep -q "1754211609500-105.pdf" "$P/not-image-review.csv" && ok "a PDF left out as not an image is in not-image-review.csv" || bad "PDF not in not-image-review.csv"
 [ "$(VAL "SELECT count(*) FROM g2p_registry_documents")" = 0 ] && [ -z "$(VAL "SELECT to_regclass('migration.document_map')")" ] \
   && ok "plan writes nothing to Gen2" || bad "plan wrote to Gen2"
 
@@ -299,7 +304,20 @@ g=$(rc lsjson --metadata garage:documents/1754211610300-113.jpg | grep -o '"cont
 MAP validate >/dev/null || true
 grep "1754211610300-113.jpg" "$(last validate)/validate.csv" | grep -q PASS && ok "validate passes it" || bad "validate on 113"
 
-# 11. settings errors exit 2; no secret in the logs
+# 11. an empty file without a type does not stop the run; a file over Gen2's 5 MB is listed for review
+: > "$W/files/1754211610500-115.jpg"; mk 1754211610600-116.jpg 5300000
+echo "INSERT INTO storage_file VALUES
+ (115, '1754211610500.jpg', '1754211610500-115.jpg', $(meta 1754211610500-115.jpg), NULL, true, false, 4, '2025-09-24 10:13', 2, 1),
+ (116, '1754211610600.jpg', '1754211610600-116.jpg', $(meta 1754211610600-116.jpg), 'image/jpeg', true, false, 4, '2025-09-24 10:14', 2, 1);" | SQL gen1
+rc copyto "$W/files/1754211610500-115.jpg" old:documents/1754211610500-115.jpg --header-upload "Content-Type: application/octet-stream" -q
+OUT=$(MAP plan 2>&1 || true)
+echo "$OUT" | grep -q Traceback && bad "an empty untyped file stops plan: $(echo "$OUT" | tail -3)" || ok "an empty untyped file does not stop plan"
+[ "$(status_of farmer 4 115 "$(last plan)")" = "not_image" ] && ok "an empty file without a type is not an image" || bad "empty untyped file: $(status_of farmer 4 115 "$(last plan)")"
+echo "$OUT" | grep -q "(none) 1" && ok "the files without a type are counted as (none)" || bad "no (none) in: $(echo "$OUT" | grep 'Not images')"
+grep "1754211610600-116.jpg" "$(last plan)/not-image-review.csv" | grep -q "over 5 MB" \
+  && ok "a file over 5 MB is listed for review" || bad "5 MB file not in not-image-review.csv"
+
+# 12. settings errors exit 2; no secret in the logs
 code=0; SOURCE_DSN= MAP plan >/dev/null 2>&1 || code=$?; [ $code -eq 2 ] && ok "missing setting: exit 2" || bad "missing setting: exit $code"
 if grep -rq -- "$MP\|$GS\|$PGP" "$W/logs"; then bad "a secret appears in the logs"; else ok "no secret in the logs"; fi
 
