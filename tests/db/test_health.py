@@ -39,7 +39,7 @@ def test_every_record_is_in_one_group(world):
     assert groups(world, "land") == {"loaded": 12, "failed": 2, "not_added": 1, "out_of_scope": 2, "not_reached": 2}
     assert groups(world, "crop") == {"loaded": 2}  # a crop of a farmer with no land too
     assert groups(world, "livestock") == {"loaded": 1} and groups(world, "farm_inputs") == {"loaded": 1}
-    for kind in ("farmer", "household", "member", "phone", "land", "crop", "livestock", "farm_inputs"):
+    for kind in ("farmer", "household", "member", "phone", "land", "crop", "livestock", "farm_inputs", "membership"):
         assert sum(groups(world, kind).values()) == world.measured("In Gen1", kind)[0]
     assert world.measured("Households that failed to load", "household") == (1, None, "RED")
     from farmer_profile.health import MADE
@@ -344,7 +344,8 @@ def test_it_does_not_depend_on_who_created_or_approved(world):
     before = measures()
     assert world.measured("Edited in Gen2 since (not compared)", "farmer")[0] == 1
     assert world.measured("Fayda IDs (UID or FAN) that arrived", "farmer") == (4, 4, "GREEN")
-    for t in ("farmers", "households", "household_members", "farmer_phones", "lands", "crops", "livestocks", "farm_inputs"):
+    for t in ("farmers", "households", "household_members", "farmer_phones", "lands", "crops", "livestocks", "farm_inputs",
+              "membership_details"):
         world.rows(f"UPDATE g2p_register_{t} SET created_by = 'Gen1 clerk', last_approved_by = 'Gen1 approver'")
     world.rows("UPDATE g2p_register_farmers SET foundational_id = replace(foundational_id, ' ', '')")
     # Gen1's history, brought by the migration and recorded as its own, is not an edit
@@ -433,7 +434,7 @@ def test_the_overview_counts_checks(world):
     ws = workbook(world)["Overview"]
     rows = {r[0].value: [c.value for c in r] for r in ws.iter_rows() if r[0].value in (
         "Reconciliation", "Run health", "Quality", "IDs", "Total")}
-    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 44, "Run health": 10, "Quality": 20, "IDs": 18, "Total": 92}
+    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 49, "Run health": 10, "Quality": 23, "IDs": 19, "Total": 101}
     for v in rows.values():
         assert sum(v[2:6]) == v[6]
 

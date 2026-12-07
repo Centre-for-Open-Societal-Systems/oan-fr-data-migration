@@ -34,7 +34,16 @@ CREATE TABLE res_partner (
   do_you_use_improved_seed varchar, amount_fertilizer_utilized double precision, amount_pesticide_utilized double precision,
   amount_insecticide_utilized double precision, amount_improved_seed_utilized double precision,
   access_to_machinery varchar, irrigation_types varchar, has_finance_access varchar,
+  is_member_of_primary_cooperative varchar, primary_cooperatives integer, is_member_of_cooperative_union varchar,
+  cooperative_unions integer, is_member_in_farmer_cluster varchar, role_in_farmer_cluster varchar,
+  primary_commodity integer,
   create_uid integer, create_date timestamp DEFAULT '2025-01-01', write_date timestamp DEFAULT '2025-01-02');
+CREATE TABLE g2p_primary_cooperative (id integer PRIMARY KEY, code varchar, name varchar);
+INSERT INTO g2p_primary_cooperative VALUES (1, 'Wegahita', 'Wegahita'), (2, 'Hiwet', 'Hiwet');
+CREATE TABLE g2p_cooperative_union (id integer PRIMARY KEY, code varchar, name varchar);
+INSERT INTO g2p_cooperative_union VALUES (1, 'Hadnet raya', 'Hadnet raya');
+CREATE TABLE g2p_primary_commodity (id integer PRIMARY KEY, code varchar, name varchar);
+INSERT INTO g2p_primary_commodity VALUES (1, 'teff', 'Teff'), (2, 'malt', 'Malt Barley');
 CREATE TABLE g2p_group_membership (id integer PRIMARY KEY, "group" integer, individual integer, start_date timestamp,
   ended_date timestamp, status varchar, is_ended boolean);
 CREATE TABLE g2p_group_membership_kind (id integer PRIMARY KEY, name varchar);

@@ -50,10 +50,10 @@ CREATE TABLE IF NOT EXISTS migration.migrated_record (
   household_key  text NOT NULL,           -- the household it belongs to now
   PRIMARY KEY (kind, odoo_id)
 );
--- Livestock and farm inputs (a farmer's answers: odoo_id is the farmer's) are migrated too
+-- Livestock, farm inputs and membership details (a farmer's answers: odoo_id is the farmer's) are migrated too
 ALTER TABLE migration.migrated_record DROP CONSTRAINT IF EXISTS migrated_record_kind_check;
 ALTER TABLE migration.migrated_record ADD CONSTRAINT migrated_record_kind_check CHECK (kind IN (
-  'farmer', 'household', 'member', 'phone', 'land', 'crop', 'livestock', 'farm_inputs', 'solo_household', 'solo_member'));
+  'farmer', 'household', 'member', 'phone', 'land', 'crop', 'livestock', 'farm_inputs', 'membership', 'solo_household', 'solo_member'));
 -- orphaned: its household was updated, and no longer has it. Set inactive at the end of a
 -- complete --all run, unless another household has it by then.
 ALTER TABLE migration.migrated_record ADD COLUMN IF NOT EXISTS orphaned boolean NOT NULL DEFAULT false;

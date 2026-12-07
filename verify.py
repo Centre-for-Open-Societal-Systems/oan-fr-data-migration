@@ -114,7 +114,8 @@ def main(argv=None):
             odoo_of = {}
             data = source.merge(parts)
             for kind, rows in (("farmer", data["farmers"]), ("land", data["lands"]), ("crop", data["crops"]),
-                               ("livestock", data["livestock"]), ("farm_inputs", data["farmers"])):
+                               ("livestock", data["livestock"]), ("farm_inputs", data["farmers"]),
+                               ("membership", data["farmers"])):
                 odoo_of.update({V.record_id(kind, r["id"]): r["id"] for r in rows})
             with Session(engine) as session, session.begin():
                 for result in results:

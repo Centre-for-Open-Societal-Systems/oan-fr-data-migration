@@ -27,7 +27,9 @@ def farmer(id_, **kw):
         "zone_code zone_name woreda_code woreda_name kebele_code kebele_name creator approved_at approved_by "
         "do_you_use_fertilizer do_you_use_pesticide do_you_use_insecticide do_you_use_improved_seed "
         "amount_fertilizer_utilized amount_pesticide_utilized amount_insecticide_utilized amount_improved_seed_utilized "
-        "access_to_machinery irrigation_types has_finance_access".split())
+        "access_to_machinery irrigation_types has_finance_access is_member_of_primary_cooperative primary_cooperative "
+        "is_member_of_cooperative_union cooperative_union is_member_in_farmer_cluster role_in_farmer_cluster "
+        "primary_commodity".split())
     row.update(id=id_, given_name="Abebe", family_name="Kebede", gf_name_eng="Tola", gender="male",
                birthdate=date(1980, 1, 1), state="approved", create_date=datetime(2025, 1, 1),
                write_date=datetime(2025, 2, 1))
@@ -342,6 +344,52 @@ def test_farm_inputs_one_row_per_farmer_who_answered(transformer):
     assert r["livestock_water_sources"] == ["WS_WELL_GROUND"] and r["machinery_types"] == ["MACH_TRACTOR"]
     assert r["finance_access_types"] == ["INSURANCE"]
     assert not [i for i in out.issues if i.entity == "farm_inputs"]
+
+
+def test_memberships_one_row_per_farmer_who_answered(transformer):
+    """Issue #13: the cooperative, union and cluster answers, linked to the farmer; nothing for one who answered none."""
+    from farmer_profile.transform import record_id
+    out = transformer(data([
+        farmer(1, is_member_of_primary_cooperative="yes", primary_cooperative="Hiwet", is_member_of_cooperative_union="no",
+               is_member_in_farmer_cluster="yes", role_in_farmer_cluster="lead", primary_commodity="malt"),
+        farmer(2, is_member_of_primary_cooperative="no"),
+        farmer(3)]))
+    assert [r["internal_record_id"] for r in out.memberships] == \
+        [record_id("membership", 1), record_id("membership", 2)]
+    r = out.memberships[0]
+    assert r["link_internal_record_id"] == out.farmers[0]["internal_record_id"]
+    assert (r["is_primary_cooperative_member"], r["primary_cooperative_name"], r["is_cooperative_union_member"],
+            r["cooperative_union_name"], r["is_farmer_cluster_member"], r["farmer_cluster_role"],
+            r["primary_commodity"]) == (True, "Hiwet", False, None, True, "lead", "malt_barley")
+    # "no" is an answer: the row is made, and holds it
+    assert out.memberships[1]["is_primary_cooperative_member"] is False
+    assert not [i for i in out.issues if i.entity == "membership"]
+
+
+def test_a_commodity_gen1_has_under_one_code_keeps_it(transformer):
+    out = transformer(data([farmer(1, primary_commodity="teff")]))
+    assert out.memberships[0]["primary_commodity"] == "teff"
+
+
+def test_a_person_who_is_not_a_farmer_has_no_membership_record(transformer):
+    out = transformer(data([farmer(1, is_farmer="no", is_member_of_primary_cooperative="yes")]))
+    assert out.memberships == []
+    assert [(i.severity, i.entity, i.odoo_id) for i in out.issues if i.entity == "membership"] == \
+        [("skipped", "membership", 1)]
+
+
+def test_a_cooperative_master_data_does_not_list_is_kept_and_reported(models, pack_root):
+    from farmer_profile.codes import PackCodes
+    from farmer_profile.geo import Geo
+    from farmer_profile.masterdata import MasterData
+    from farmer_profile.transform import Transformer
+    master = MasterData.from_pack(pack_root)
+    master.codes["PRIMARY_COOPERATIVE"] = {"Hiwet"}
+    t = Transformer(PackCodes(pack_root), Geo(pack_root, master.nodes), master)
+    out = t(data([farmer(1, primary_cooperative="Hiwet"), farmer(2, primary_cooperative="Unknown coop")]))
+    assert [r["primary_cooperative_name"] for r in out.memberships] == ["Hiwet", "Unknown coop"]
+    assert [(i.severity, i.odoo_id, i.value) for i in out.issues if i.entity == "membership"] == \
+        [("check", 2, "Unknown coop")]
 
 
 def reg_ids(partner, **values):

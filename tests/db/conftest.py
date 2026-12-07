@@ -18,7 +18,8 @@ import pytest
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 TEST_PG = os.environ.get("TEST_PG")
-TABLES = ["households", "farmers", "household_members", "farmer_phones", "lands", "crops", "livestocks", "farm_inputs"]
+TABLES = ["households", "farmers", "household_members", "farmer_phones", "lands", "crops", "livestocks", "farm_inputs",
+          "membership_details"]
 QUEUES = ["g2p_functional_id_generation_queue", "g2p_completion_score_computation_queue"]
 
 

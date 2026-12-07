@@ -21,7 +21,7 @@ def test_prepare_runs_the_registry_hooks_without_a_database(models, pack_root):
     assert list(prepared.tables) == ["g2p_register_households", "g2p_register_farmers",  # parents first
                                      "g2p_register_household_members", "g2p_register_farmer_phones",
                                      "g2p_register_lands", "g2p_register_crops", "g2p_register_livestocks",
-                                     "g2p_register_farm_inputs"]
+                                     "g2p_register_farm_inputs", "g2p_register_membership_details"]
 
 
 def test_copy_text_format():

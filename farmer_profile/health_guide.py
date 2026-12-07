@@ -187,6 +187,8 @@ GUIDE = {
     "Crops without their farmer": ("These crops are linked to a farmer who is not in Gen2.", _BROKEN),
     "Livestock without their farmer": ("These livestock records are linked to a farmer who is not in Gen2.", _BROKEN),
     "Farm inputs without their farmer": ("These farm input records are linked to a farmer who is not in Gen2.", _BROKEN),
+    "Membership details without their farmer": (
+        "These membership details records are linked to a farmer who is not in Gen2.", _BROKEN),
     "Households without exactly one head": ("A household must have exactly one head. These have none, or more than one.",
                                             "Ask the registry team to correct the head in Gen2."),
     "Farmers with phones, and not exactly one primary": (
@@ -280,11 +282,12 @@ ABOUT = {
 # measured for). The others are numbers to know (INFO).
 _RULES = ("Farmers without their household", "Members without their household", "Phones without their farmer",
           "Lands without their farmer", "Crops without their farmer", "Livestock without their farmer",
-          "Farm inputs without their farmer", "Households without exactly one head",
+          "Farm inputs without their farmer", "Membership details without their farmer",
+          "Households without exactly one head",
           "Farmers with phones, and not exactly one primary")
 CHECKS = {
-    "Out of scope since, still active": ("0", True, 8), "Deleted from Gen1 since, still active": ("0", True, 8),
-    "Not reached yet": ("0", False, 8), "Unexplained": ("0", True, 8), "Loaded, of what should be": ("100%", False, 8),
+    "Out of scope since, still active": ("0", True, 9), "Deleted from Gen1 since, still active": ("0", True, 9),
+    "Not reached yet": ("0", False, 9), "Unexplained": ("0", True, 9), "Loaded, of what should be": ("100%", False, 9),
     "Last run completed": ("Yes", True, 1), "Households that failed to load": ("0", True, 1),
     "Households left out because a farmer's number is taken": ("0", False, 1),
     "Households not compared with Gen1": ("Reviewed", False, 1), "Conflicts not settled": ("0", True, 1),
@@ -293,7 +296,7 @@ CHECKS = {
     "Completion scores failed": ("0", False, 1),
     "Values matching Gen1 (verify)": ("100%", True, 1),
     "Loaded codes and locations still in Master Data (verify)": ("100%", False, 1),
-    "Values lost without a reason": ("0", False, 6),
+    "Values lost without a reason": ("0", False, 8),
     "Written as Other: Gen2 has no code for the value": ("0", False, 1),
     "People: in Gen2 once, as a Farmer or a household member": ("100%", False, 1),
     "Farmers (a farmer: yes or not answered): Farmer records": ("100%", False, 1),
@@ -301,7 +304,7 @@ CHECKS = {
     "Farmer records of people who are not farmers": ("0", True, 1), **{rule: ("0", True, 1) for rule in _RULES},
     "Farmers sharing a Fayda ID with another migrated farmer": ("0", False, 1),
     "Farmers sharing a Fayda ID with a farmer already in Gen2": ("0", False, 1),
-    "Migrated records with both IDs saved": ("100%", True, 8), "Gen1 Farmer IDs that arrived unchanged": ("100%", True, 1),
+    "Migrated records with both IDs saved": ("100%", True, 9), "Gen1 Farmer IDs that arrived unchanged": ("100%", True, 1),
     "Fayda IDs (UID or FAN) that arrived": ("100%", False, 1), "RIDs that arrived": ("100%", False, 1),
     "ODK farmer IDs that arrived": ("100%", False, 1), "Mavuno Farmer IDs that arrived": ("100%", False, 1),
     "Land IDs that arrived": ("100%", False, 1),

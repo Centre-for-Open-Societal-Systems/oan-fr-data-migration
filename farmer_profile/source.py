@@ -12,7 +12,7 @@ import json
 import psycopg2
 
 # Raised when the fingerprint's contents change, so that older ones are not compared
-FINGERPRINT_VERSION = 2
+FINGERPRINT_VERSION = 3
 
 # key: "household-<lowest group id>" or "solo-<partner id>"
 Unit = collections.namedtuple("Unit", "key farmers households")
@@ -28,6 +28,12 @@ approved AS (
          jsonb_each_text(s.name) t
    WHERE s.value = 'approved')"""
 
+# A Gen1 list item's code: the code Master Data has for it (the name when the list has no code column)
+def _code(alias):
+    return (f"coalesce(to_jsonb({alias})->>'code', to_jsonb({alias})->'name'->>'en_US', "
+            f"to_jsonb({alias})->>'name')")
+
+
 FARMERS = "WITH " + APPROVED_LABELS + """
 SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.family_name_amh, p.gf_name_amh,
        p.gender, p.birthdate, p.age_int, p.martial_status, p.education, p.is_disabled, p.farming_type,
@@ -41,6 +47,9 @@ SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.fam
        p.do_you_use_fertilizer, p.do_you_use_pesticide, p.do_you_use_insecticide, p.do_you_use_improved_seed,
        p.amount_fertilizer_utilized, p.amount_pesticide_utilized, p.amount_insecticide_utilized,
        p.amount_improved_seed_utilized, p.access_to_machinery, p.irrigation_types, p.has_finance_access,
+       p.is_member_of_primary_cooperative, p.is_member_of_cooperative_union, p.is_member_in_farmer_cluster,
+       p.role_in_farmer_cluster, """ + _code("pc") + " AS primary_cooperative, " + _code("cu_") + """ AS cooperative_union,
+       """ + _code("pcm") + """ AS primary_commodity,
        e.name AS enumerator_name, e.enumerator_user_id, e.data_collection_date, e.enum_latitude, e.enum_longitude,
        e.enum_altitude, e.enum_accuracy,
        lang.name AS language, src.name AS import_source,
@@ -65,6 +74,9 @@ SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.fam
   LEFT JOIN g2p_zone z ON z.id = p.zone
   LEFT JOIN g2p_woreda w ON w.id = p.woreda
   LEFT JOIN g2p_kebele k ON k.id = p.kebele
+  LEFT JOIN g2p_primary_cooperative pc ON pc.id = p.primary_cooperatives
+  LEFT JOIN g2p_cooperative_union cu_ ON cu_.id = p.cooperative_unions
+  LEFT JOIN g2p_primary_commodity pcm ON pcm.id = p.primary_commodity
  WHERE p.id = ANY(%s) AND p.active AND NOT p.is_group
 """
 
