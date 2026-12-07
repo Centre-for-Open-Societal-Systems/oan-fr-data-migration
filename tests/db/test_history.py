@@ -20,8 +20,10 @@ REGISTERS = {"Farmer": ("r-f", None, "farmer_header", "farmer_tab"),
              "HouseholdMember": ("r-m", "r-h", "household_members", "household_tab"),
              "FarmerPhone": ("r-p", "r-f", "farmer_phones", "farmer_tab"),
              "Land": ("r-l", "r-f", "farmer_lands", "land_tab"),
-             "Crop": ("r-c", "r-l", "farmer_crops", "crop_tab")}
-SUBJECT = {"r-f": "r-f", "r-h": "r-h", "r-m": "r-h", "r-p": "r-f", "r-l": "r-f", "r-c": "r-f"}
+             "Crop": ("r-c", "r-f", "farmer_crops", "crop_tab"),
+             "Livestock": ("r-v", "r-f", "farmer_livestock", "livestock_tab"),
+             "FarmInputs": ("r-i", "r-f", "farmer_farm_inputs", "farm_input_tab")}
+SUBJECT = {"r-f": "r-f", "r-h": "r-h", "r-m": "r-h", "r-p": "r-f", "r-l": "r-f", "r-c": "r-f", "r-v": "r-f", "r-i": "r-f"}
 
 
 def _fill(cur, table, values):

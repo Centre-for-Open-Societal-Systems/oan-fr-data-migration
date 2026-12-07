@@ -48,6 +48,10 @@ RELATIONSHIP = {"head": "SELF", "wife - head": "SPOUSE", "husband - head": "SPOU
 CROP_ALIASES = {"wheat": "CROP_BREAD_WHEAT", "maize (corn)": "CROP_MAIZE", "maize": "CROP_MAIZE",
                 "food barley": "CROP_BARLEY", "malt barley": "CROP_MALT_BARLEY", "nug": "CROP_NOUG",
                 "false banana": "CROP_ENSET", "korerima": "CROP_KORARIMA"}
+# Odoo water source names whose pack name differs
+WATER_SOURCE_ALIASES = {"well water(groundwater)": "WS_WELL_GROUND", "well water (groundwater)": "WS_WELL_GROUND",
+                        "irrigation - surface water": "WS_IRRIGATION_SURFACE",
+                        "irrigation - ground water": "WS_IRRIGATION_GROUND"}
 LANGUAGE_ALIASES = {"afaan oromoo": "AFAAN_OROMO", "afaan oromo": "AFAAN_OROMO", "oromiffa": "AFAAN_OROMO",
                     "other languages": "OTHER"}
 
@@ -86,6 +90,13 @@ class PackCodes:
         self.crops = self._index("ETH/domains/agriculture/crop_commodity.json")
         self.seasons = self._index("ETH/domains/agriculture/crop_season.json")
         self.languages = self._index("ETH-OAN/codelists/language.json")
+        agriculture = "ETH-OAN/domains/agriculture/"
+        self.livestock_types = self._index(agriculture + "livestock_type.json")
+        self.livestock_diseases = self._index(agriculture + "livestock_disease.json")
+        self.water_sources = self._index(agriculture + "water_source.json")
+        self.machinery_types = self._index(agriculture + "farm_machinery.json")
+        self.finance_access_types = self._index(agriculture + "finance_access_type.json")
+        self.irrigation_methods = self._index(agriculture + "irrigation_method.json")
 
     def _index(self, relative: str) -> dict[str, str]:
         index = {}
@@ -111,6 +122,30 @@ class PackCodes:
         if not name:
             return None
         return self.seasons.get(_key(name)) or self.seasons.get(_key("season " + str(name)))
+
+    @staticmethod
+    def _find(index, name, aliases=None):
+        if not name:
+            return None
+        return (aliases or {}).get(str(name).strip().lower()) or index.get(_key(name))
+
+    def livestock_type(self, name):
+        return self._find(self.livestock_types, name)
+
+    def livestock_disease(self, name):
+        return self._find(self.livestock_diseases, name)
+
+    def water_source(self, name):
+        return self._find(self.water_sources, name, WATER_SOURCE_ALIASES)
+
+    def machinery_type(self, name):
+        return self._find(self.machinery_types, name)
+
+    def finance_access_type(self, name):
+        return self._find(self.finance_access_types, name)
+
+    def irrigation_method(self, name):
+        return self._find(self.irrigation_methods, name)
 
     def language(self, name):
         if not name:

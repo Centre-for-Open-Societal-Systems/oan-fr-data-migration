@@ -12,7 +12,7 @@ import json
 import psycopg2
 
 # Raised when the fingerprint's contents change, so that older ones are not compared
-FINGERPRINT_VERSION = 1
+FINGERPRINT_VERSION = 2
 
 # key: "household-<lowest group id>" or "solo-<partner id>"
 Unit = collections.namedtuple("Unit", "key farmers households")
@@ -38,6 +38,9 @@ SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.fam
        p.other_farmer_in_hh, p.father_included, p.mother_included, p.create_date, p.write_date,
        p.is_farmer, p.occupation, p.address, p.first_name_other, p.family_name_other, p.gf_name_other,
        p.disabled, p.disabled_reason, p.additional_g2p_info::text AS additional_g2p_info,
+       p.do_you_use_fertilizer, p.do_you_use_pesticide, p.do_you_use_insecticide, p.do_you_use_improved_seed,
+       p.amount_fertilizer_utilized, p.amount_pesticide_utilized, p.amount_insecticide_utilized,
+       p.amount_improved_seed_utilized, p.access_to_machinery, p.irrigation_types, p.has_finance_access,
        e.name AS enumerator_name, e.enumerator_user_id, e.data_collection_date, e.enum_latitude, e.enum_longitude,
        e.enum_altitude, e.enum_accuracy,
        lang.name AS language, src.name AS import_source,
@@ -146,8 +149,40 @@ def read(conn, farmer_ids: list[int]) -> dict:
               LEFT JOIN g2p_season s ON s.id = c.season
               LEFT JOIN res_users u ON u.id = c.create_uid
              WHERE c.partner_id = ANY(%s) ORDER BY c.partner_id, c.id""", (everyone,))
+        livestock = _rows(cur, """
+            SELECT l.id, l.partner_id, t.name AS livestock_type, l.number_of_livestock, s.name AS season,
+                   l.collected_gc, l.collected_ec, l.is_diseased, l.create_date, l.write_date, u.login AS creator,
+                   (SELECT string_agg(i.name, ',' ORDER BY i.name)
+                      FROM g2p_illness_type_g2p_livestock_information_rel rel
+                      JOIN g2p_illness_type i ON i.id = rel.g2p_illness_type_id
+                     WHERE rel.g2p_livestock_information_id = l.id) AS illnesses
+              FROM g2p_livestock_information l
+              LEFT JOIN g2p_livestock_type t ON t.id = l.livestock_type
+              LEFT JOIN g2p_season s ON s.id = l.season
+              LEFT JOIN res_users u ON u.id = l.create_uid
+             WHERE l.partner_id = ANY(%s) ORDER BY l.partner_id, l.id""", (everyone,))
+        # The farm inputs' many-valued answers: the crops' and the livestock's water sources, the
+        # machinery and the finance used
+        inputs = _rows(cur, """
+            SELECT r.crop_water_source_rel AS partner_id, 'crop_water' AS kind, w.name
+              FROM crop_water r JOIN g2p_water_source w ON w.id = r.g2p_water_source_id
+             WHERE r.crop_water_source_rel = ANY(%(p)s)
+            UNION ALL
+            SELECT r.livestock_water_source_rel, 'livestock_water', w.name
+              FROM livestock_water r JOIN g2p_water_source w ON w.id = r.g2p_water_source_id
+             WHERE r.livestock_water_source_rel = ANY(%(p)s)
+            UNION ALL
+            SELECT r.res_partner_id, 'machinery', m.name
+              FROM g2p_machinery_res_partner_rel r JOIN g2p_machinery m ON m.id = r.g2p_machinery_id
+             WHERE r.res_partner_id = ANY(%(p)s)
+            UNION ALL
+            SELECT r.res_partner_id, 'finance', a.name
+              FROM g2p_finance_access_res_partner_rel r JOIN g2p_finance_access a ON a.id = r.g2p_finance_access_id
+             WHERE r.res_partner_id = ANY(%(p)s)
+             ORDER BY 1, 2, 3""", {"p": everyone})
     return {"farmers": farmers, "households": households, "memberships": memberships, "ids": ids,
-            "incomes": incomes, "phones": phones, "lands": lands, "crops": crops}
+            "incomes": incomes, "phones": phones, "lands": lands, "crops": crops, "livestock": livestock,
+            "inputs": inputs}
 
 
 # -- units --------------------------------------------------------------------------------
@@ -239,7 +274,7 @@ def split(data: dict, some_units: list[Unit]) -> dict:
         for row in data[part]:
             if row[owner] in of_household:
                 out[of_household[row[owner]]][part].append(row)
-    for part in ("ids", "incomes", "phones", "lands", "crops"):
+    for part in ("ids", "incomes", "phones", "lands", "crops", "livestock", "inputs"):
         for row in data[part]:
             if row["partner_id"] in of_farmer:
                 out[of_farmer[row["partner_id"]]][part].append(row)
@@ -248,7 +283,7 @@ def split(data: dict, some_units: list[Unit]) -> dict:
 
 def merge(parts: list[dict]) -> dict:
     """The opposite of split."""
-    keys = ("farmers", "households", "memberships", "ids", "incomes", "phones", "lands", "crops")
+    keys = ("farmers", "households", "memberships", "ids", "incomes", "phones", "lands", "crops", "livestock", "inputs")
     return {k: [row for p in parts for row in p[k]] for k in keys}
 
 

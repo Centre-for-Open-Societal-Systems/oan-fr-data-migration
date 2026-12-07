@@ -2,7 +2,8 @@
 
 
 def fill(world):
-    """A household of three, a farmer in none, crops, a phone that cannot be read and a crop without a land."""
+    """A household of three, a farmer in none, crops, a phone that cannot be read, a crop of a farmer with no land,
+    livestock, and one farmer's farm inputs."""
     world.farmers(4)
     world.household(9001, 1, 2, 3)
     world.source("INSERT INTO g2p_crop_information (id, partner_id) VALUES (64, 1), (65, 4)")
@@ -10,6 +11,10 @@ def fill(world):
     world.farmers(1, 500)
     world.source("DELETE FROM g2p_land_information WHERE partner_id = 500")
     world.source("INSERT INTO g2p_crop_information (id, partner_id) VALUES (66, 500)")
+    world.source("INSERT INTO g2p_livestock_information (id, partner_id, livestock_type, number_of_livestock) "
+                 "VALUES (70, 1, 1, 3), (71, 500, 2, 0)")
+    world.source("UPDATE res_partner SET do_you_use_fertilizer = 'yes' WHERE id = 2")
+    world.source("INSERT INTO crop_water VALUES (4, 1)")
 
 
 def kinds(world):
@@ -21,10 +26,10 @@ def test_every_record_has_both_ids(world):
     code, out = world.migrate()
     assert code == 0, out[-3000:]
     assert world.unlinked() == ([], [])
-    assert kinds(world) == {"household": 1, "farmer": 5, "member": 3, "phone": 5, "land": 8, "crop": 2,
-                            "solo_household": 2, "solo_member": 2}
+    assert kinds(world) == {"household": 1, "farmer": 5, "member": 3, "phone": 5, "land": 8, "crop": 3,
+                            "livestock": 2, "farm_inputs": 2, "solo_household": 2, "solo_member": 2}
     # what is not migrated has no row
-    assert world.rows("SELECT 1 FROM migration.migrated_record WHERE (kind, odoo_id) IN (('phone', 900), ('crop', 66))") == []
+    assert world.rows("SELECT 1 FROM migration.migrated_record WHERE (kind, odoo_id) IN (('phone', 900))") == []
 
 
 def test_one_id_is_found_from_the_other(world):
@@ -43,10 +48,13 @@ def test_one_id_is_found_from_the_other(world):
            "ON r.internal_record_id = m.gen2_id WHERE r.{} = %s"
     assert world.rows(back.format("farmers", "first_name"), "Abebe2") == [("farmer", 2)]
     assert world.rows(back.format("lands", "land_id"), "L2-1") == [("land", 21)]
-    # a crop is on the land it was put on
-    assert world.one("SELECT l.land_id FROM migration.migrated_record m JOIN g2p_register_crops c ON c.internal_record_id "
-                     "= m.gen2_id JOIN g2p_register_lands l ON l.internal_record_id = c.link_internal_record_id "
-                     "WHERE m.kind = 'crop' AND m.odoo_id = 64") == "L1-1"
+    # crops, livestock and farm inputs belong to the farmer, with or without land
+    for kind, odoo_id, table, farmer in (("crop", 64, "crops", 1), ("crop", 66, "crops", 500),
+                                         ("livestock", 71, "livestocks", 500), ("farm_inputs", 4, "farm_inputs", 4)):
+        assert world.one(f"SELECT f.first_name FROM migration.migrated_record m JOIN g2p_register_{table} c "
+                         "ON c.internal_record_id = m.gen2_id JOIN g2p_register_farmers f "
+                         "ON f.internal_record_id = c.link_internal_record_id WHERE m.kind = %s AND m.odoo_id = %s",
+                         kind, odoo_id) == f"Abebe{farmer}", (kind, odoo_id)
 
 
 def test_a_failed_household_has_none_until_it_loads(world):

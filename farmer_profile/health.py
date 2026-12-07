@@ -26,7 +26,7 @@ from sqlalchemy import text
 from . import fieldmap as F
 from . import farmer_ids, source, tracking
 from .load import copy_data
-from .transform import LARGE_PARCEL_HA, NOT_A_FARMER, WRITTEN_AS_OTHER, record_id
+from .transform import FARM_INPUT_FIELDS, ID_TYPES, LARGE_PARCEL_HA, NOT_A_FARMER, WRITTEN_AS_OTHER, record_id
 
 SCHEMA_SQL = Path(__file__).resolve().parents[1] / "deploy" / "migration-report-schema.sql"
 GREEN, AMBER, RED, INFO, NOT_CHECKED = "GREEN", "AMBER", "RED", "INFO", "NOT CHECKED"
@@ -34,10 +34,10 @@ RECONCILIATION, RUNS, QUALITY, IDS, SPLITS, VERIFY = ("Reconciliation", "Run hea
 AREAS = (RECONCILIATION, RUNS, QUALITY, IDS)
 
 KINDS = {"farmer": "Farmer", "household": "Household", "member": "HouseholdMember", "phone": "FarmerPhone",
-         "land": "Land", "crop": "Crop"}
+         "land": "Land", "crop": "Crop", "livestock": "Livestock", "farm_inputs": "FarmInputs"}
 # How the issues name a record of the kind
 _ENTITY = {"farmer": "farmer", "household": "household", "member": "household_member", "phone": "phone",
-           "land": "land", "crop": "crop"}
+           "land": "land", "crop": "crop", "livestock": "livestock", "farm_inputs": "farm_inputs"}
 GROUPS = {"loaded": "Loaded", "failed": "Failed",
           "not_added": "Not added",
           "left_out": "Left out",
@@ -61,16 +61,24 @@ _OUT_OF_SCOPE = {"farmer": ("The farmer is archived in Gen1", ""),
                  "member": ("No active farmer is in the household", "The membership has ended in Gen1"),
                  "phone": ("The farmer is archived in Gen1", "The number is disabled in Gen1"),
                  "land": ("The farmer is archived in Gen1", ""),
-                 "crop": ("The farmer is archived in Gen1", "")}
+                 "crop": ("The farmer is archived in Gen1", ""),
+                 "livestock": ("The farmer is archived in Gen1", ""),
+                 "farm_inputs": ("The farmer is archived in Gen1", "")}
 # What verification.structure_checks asks for, as what is wrong when it is not so
 RULES = {"every Farmer links to a Household": "Farmers without their household",
          "every HouseholdMember links to a Household": "Members without their household",
          "every FarmerPhone links to a Farmer": "Phones without their farmer",
          "every Land links to a Farmer": "Lands without their farmer",
-         "every Crop links to a Land": "Crops without their land",
+         "every Crop links to a Farmer": "Crops without their farmer",
+         "every Livestock links to a Farmer": "Livestock without their farmer",
+         "every FarmInputs links to a Farmer": "Farm inputs without their farmer",
          "every household has exactly one head member": "Households without exactly one head",
          "every farmer with a phone has exactly one primary number": "Farmers with phones, and not exactly one primary"}
 MADE = "Made for lone farmers"
+# The lists of a FarmInputs record's many-valued answers (its own answers: transform.FARM_INPUT_FIELDS)
+FARM_INPUT_LISTS = (("crop_water", "crop_water_source_rel"), ("livestock_water", "livestock_water_source_rel"),
+                    ("g2p_machinery_res_partner_rel", "res_partner_id"),
+                    ("g2p_finance_access_res_partner_rel", "res_partner_id"))
 
 
 @dataclasses.dataclass
@@ -253,7 +261,7 @@ class Health:
               why text, gen2_id text) ON COMMIT DROP;
             CREATE TEMP TABLE h_made (kind text, gen2_id text) ON COMMIT DROP;
             CREATE TEMP TABLE h_person (farmer_id bigint, region text, source text, state text, legacy_number text,
-              uid text, fan text, rid text, odk text) ON COMMIT DROP;
+              uid text, fan text, rid text, odk text, mavuno text, other_ids int) ON COMMIT DROP;
             CREATE TEMP TABLE h_land (odoo_id bigint, land_id text) ON COMMIT DROP;""")
         self.cur.copy_expert("COPY h_farmer_unit FROM STDIN", io.StringIO(copy_data(
             (f, u.key) for u in planned for f in u.farmers)))
@@ -280,17 +288,26 @@ class Health:
                  f"CASE WHEN x.disabled IS NULL AND {NOT_FARMER} THEN 'Not a farmer in Gen1: the number is on the "
                  "household member record' END"),
                 ("land", "g2p_land_information", "false", "NULL"),
-                ("crop", "g2p_crop_information", "false", "NULL")):
+                ("crop", "g2p_crop_information", "false", "NULL"),
+                ("livestock", "g2p_livestock_information", "false", "NULL")):
             self.copy("h_gen1", f"SELECT '{kind}', x.id, x.partner_id, NULL, {ruled_out}, {why} FROM {table} x "
                                 f"JOIN res_partner p ON p.id = x.partner_id WHERE {people}", (extra,), with_id)
+        # farm inputs: the answers of a farmer who gave any, kept on the farmer in Gen1
+        answered = " OR ".join([f"nullif(trim(p.{c}::text), '') IS NOT NULL" for c in FARM_INPUT_FIELDS] + [
+            f"EXISTS (SELECT 1 FROM {t} r WHERE r.{c} = p.id)" for t, c in FARM_INPUT_LISTS])
+        self.copy("h_gen1", f"SELECT 'farm_inputs', p.id, p.id, NULL, false, NULL FROM res_partner p "
+                            f"WHERE ({people}) AND ({answered})", (extra,), with_id)
         first = lambda t: ("(SELECT r.value FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type "  # noqa: E731
                            f"WHERE r.partner_id = p.id AND t.name = '{t}' ORDER BY r.id LIMIT 1)")
         self.copy("h_person", f"""
             SELECT p.id, reg.name, src.name, coalesce(p.state, '(none)'), {farmer_ids.trimmed_sql('p.farmer_id')},
                    nullif(replace({first('UID')}, ' ', ''), ''), nullif(replace({first('FAN')}, ' ', ''), ''),
-                   nullif({first('RID')}, ''), nullif({first('Farmer ODK ACK ID')}, '')
+                   nullif({first('RID')}, ''), nullif({first('Farmer ODK ACK ID')}, ''),
+                   nullif({first('Mavuno Farmer ID')}, ''),
+                   (SELECT count(*) FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type
+                     WHERE r.partner_id = p.id AND t.name NOT IN %s)
               FROM res_partner p LEFT JOIN g2p_region reg ON reg.id = p.region
-              LEFT JOIN g2p_import_source src ON src.id = p.rec_import_source WHERE {people}""", (extra,))
+              LEFT JOIN g2p_import_source src ON src.id = p.rec_import_source WHERE {people}""", (ID_TYPES, extra))
         self.copy("h_land", "SELECT id, land_id FROM g2p_land_information WHERE coalesce(land_id, '') <> ''")
         for t in ("h_farmer_unit", "h_household_unit", "h_gen1", "h_person", "h_land"):
             self.cur.execute(f"ANALYZE {t}")
@@ -533,7 +550,8 @@ class Health:
         gen1 = {"farmer": ("res.partner", "res_partner"), "member": ("res.partner", "res_partner"),
                 "phone": ("g2p.phone.number", "g2p_phone_number"),
                 "land": ("g2p.land.information", "g2p_land_information"),
-                "crop": ("g2p.crop.information", "g2p_crop_information")}
+                "crop": ("g2p.crop.information", "g2p_crop_information"),
+                "livestock": ("g2p.livestock.information", "g2p_livestock_information")}
         # the last two Gen2 fills itself, also where Gen1 has nothing
         skip = {"link_internal_record_id", "created_at", "last_approved_at", "country_code", "functional_record_id",
                 "record_status"}
@@ -628,8 +646,6 @@ class Health:
                 ("Phone numbers left out: not readable", "entity = 'phone' AND reason LIKE %s", ("not a readable%",)),
                 ("Phone numbers left out: the farmer has it already", "entity = 'phone' AND reason LIKE %s", ("the farmer has%",)),
                 ("Map shapes left out", "field = 'polygon_data' AND severity = 'dropped'", ()),
-                ("Crops left out: the farmer has no land", "entity = 'crop' AND severity = 'skipped' AND reason LIKE %s",
-                 ("the farmer has no land%",)),
                 ("Lands and crops left out: not a farmer", "entity IN ('land', 'crop') AND severity = 'skipped' "
                  "AND reason = %s", (NOT_A_FARMER,)),
                 (f"Lands over {LARGE_PARCEL_HA} ha, kept as they are", "field = 'total_land_area' AND severity = 'check'", ())):
@@ -704,12 +720,20 @@ class Health:
                 # written with or without spaces
                 ("Fayda IDs (UID or FAN) that arrived", "coalesce(p.uid, p.fan)", None, False),
                 ("RIDs that arrived", "p.rid", "= r.rid", False),
-                ("ODK farmer IDs that arrived", "p.odk", "= r.odk_farmer_id", False)):
+                ("ODK farmer IDs that arrived", "p.odk", "= r.odk_farmer_id", False),
+                ("Mavuno Farmer IDs that arrived", "p.mavuno", "= r.pula_id", False)):
             same = f"{gen1} {same_as}" if same_as else "replace(r.foundational_id, ' ', '') IN (p.uid, p.fan)"
             same, all_ = self.rows(f"SELECT count(*) FILTER (WHERE {same}), count({gen1}) {base}")[0]
             self.all_of(IDS, metric, same, all_, blocking=blocking, record_type="farmer")
         lost = self.one(f"SELECT count(*) FILTER (WHERE p.uid IS NOT NULL AND p.fan IS NOT NULL) {base}")
         self.add(IDS, "FANs not carried: the farmer has a UID too", lost, record_type="farmer")
+        other = self.one(f"SELECT coalesce(sum(p.other_ids), 0) {base}")
+        self.add(IDS, "Gen1 IDs not carried: their type has no Gen2 column (PSUT, ...)", int(other), record_type="farmer")
+        # a person who is not a farmer has only a household member record: no RID, farmer ODK or Mavuno column
+        lost = self.one("SELECT count(*) FROM migration.issue WHERE status = 'OPEN' AND entity = 'household_member' "
+                        "AND field = 'reg_ids' AND severity = 'dropped'")
+        self.add(IDS, "Gen1 IDs not carried: the person is not a farmer, and their member record has no column for the type",
+                 lost, record_type="member")
         shape = f"^{farmer_ids.PREFIX}[0-9]{{{farmer_ids.DIGITS}}}$"
         odd, all_ = self.rows(f"SELECT count(*) FILTER (WHERE p.legacy_number !~ %s), count(p.legacy_number) {base}",
                               (shape,))[0]

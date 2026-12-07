@@ -788,17 +788,37 @@ Record history (`g2p_register_history_*`) is written after the load by
 
 These are reported per record, so each can be revisited:
 
-- **Crops and lands.** A crop is linked to a farmer in farmer profile but to a
-  land in Gen2. It goes on the farmer's first land, and this is reported as a
-  "check" issue. A crop of a farmer with no land is not migrated: it is
-  reported as "skipped".
+- **Crops, livestock and farm inputs.** They belong to the farmer, in Gen2 as
+  in farmer profile, so a farmer with no land keeps their crops. Each
+  `g2p.livestock.information` record is a Livestock record; its head count is
+  kept as it is, 0 included. Gen2 keeps one disease per animal record: the
+  first with a `LIVESTOCK_DISEASE` code (else `LIVESTOCK_DISEASE_OTHER_DISEASE`),
+  the others are reported. Farm inputs are the farmer's answers on inputs,
+  water, machinery, irrigation and finance: one FarmInputs record for a farmer
+  who answered any of them, with the farmer's Odoo id. The answers farmer
+  profile has on households (groups) are not migrated.
 - **Households.** A farmer in no household gets a household of their own, as
   its head.
 - **Household head.** The head is taken from the `Head` membership. If there
   isn't exactly one, it is the member marked household head, else the first
   member.
-- **Local names.** Gen2 keeps one set of local names. The Amharic names are
-  kept, or else the names in the farmer's own language (`*_other`).
+- **Names and language.** The name in Amharic (`*_amh`) goes to
+  `first_name_amharic`, `father_name_amharic` and `grandfather_name_amharic`;
+  the name in the farmer's own language (`*_other`) to `first_name_local`,
+  `middle_name_local` and `last_name_local`, for farmers and household
+  members alike. `primary_Language` is the farmer's language:
+  `mother_tongue` and `language_spoken` (the language of the `*_local`
+  names). `local_language` is left empty. A farmer whose `*_local` names
+  Gen2's form would refuse for that language (Amharic or Tigrinya names not
+  in Ge'ez script, or names without a language) is reported as "check".
+- **IDs.** Each Gen1 ID type has its Gen2 column: UID or FAN (below), RID
+  `rid`, the ODK ack ids `odk_farmer_id` and `odk_member_id`, Mavuno Farmer ID
+  `pula_id`. An ID of any other type (PSUT) has no column: it is reported as
+  "dropped", naming the type, never the value. A person who is not a farmer has
+  only a household member record, with columns for the Fayda ID and
+  `odk_member_id`: their RID, ODK farmer ID or Mavuno Farmer ID is reported the
+  same way. A person with two different IDs
+  of one type keeps the first, and is reported as "check".
 - **Record status.** Every Odoo state is migrated, kept in `legacy_state`.
   Gen2 has no draft or rejected status, so only an approved farmer (or one
   approved with a change asked for since, `update_requested`) is `ACTIVE`. A
@@ -826,8 +846,6 @@ These are reported per record, so each can be revisited:
 
 These have Gen2 registers or columns:
 
-- Livestock
-- Farm inputs
 - Membership details (cooperatives, clusters)
 - Documents, the farmer's photo, and land certificates (files)
 

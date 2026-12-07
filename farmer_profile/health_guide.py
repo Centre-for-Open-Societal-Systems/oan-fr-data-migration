@@ -178,16 +178,15 @@ GUIDE = {
         "These lands and crops belong to someone who answered no to 'Are you a farmer?' in Gen1. They are in Gen2 as a "
         "household member only, and Gen2 keeps lands on a Farmer record.",
         "Before the production load: correct the answer in Gen1 if the person is a farmer, or accept it."),
-    "Crops left out: the farmer has no land": (
-        "In Gen2 a crop belongs to a land. These crops belong to a farmer who has no land, so they are not in Gen2.",
-        "Add the land in Gen1 before the production load, or accept it."),
     "Lands over 100 ha, kept as they are": ("These lands are very large, perhaps because of a wrong unit in Gen1. They are in Gen2 as Gen1 "
                                             "has them.", ""),
     "Farmers without their household": ("These farmers are linked to a household that is not in Gen2.", _BROKEN),
     "Members without their household": ("These household members are linked to a household that is not in Gen2.", _BROKEN),
     "Phones without their farmer": ("These phone numbers are linked to a farmer who is not in Gen2.", _BROKEN),
     "Lands without their farmer": ("These lands are linked to a farmer who is not in Gen2.", _BROKEN),
-    "Crops without their land": ("These crops are linked to a land that is not in Gen2.", _BROKEN),
+    "Crops without their farmer": ("These crops are linked to a farmer who is not in Gen2.", _BROKEN),
+    "Livestock without their farmer": ("These livestock records are linked to a farmer who is not in Gen2.", _BROKEN),
+    "Farm inputs without their farmer": ("These farm input records are linked to a farmer who is not in Gen2.", _BROKEN),
     "Households without exactly one head": ("A household must have exactly one head. These have none, or more than one.",
                                             "Ask the registry team to correct the head in Gen2."),
     "Farmers with phones, and not exactly one primary": (
@@ -220,8 +219,18 @@ GUIDE = {
         "Open migration-report.xlsx, sheet Issues, to see whether a reason was recorded."),
     "RIDs that arrived": ("Of the farmers who had a Fayda registration number (RID) in Gen1, how many have it in Gen2.", _BROKEN),
     "ODK farmer IDs that arrived": ("Of the farmers who had an ODK form number in Gen1, how many have it in Gen2.", _BROKEN),
+    "Mavuno Farmer IDs that arrived": (
+        "Of the farmers who had a Mavuno Farmer ID in Gen1, how many have it in Gen2, as the Pula ID.", _BROKEN),
     "FANs not carried: the farmer has a UID too": (
         "These farmers have two Fayda IDs in Gen1, a UID and a FAN. Gen2 keeps one, the UID. The FAN is in Gen1 only.", ""),
+    "Gen1 IDs not carried: their type has no Gen2 column (PSUT, ...)": (
+        "IDs of a type Gen2 has no column for, such as PSUT. They stay in Gen1 only. migration-report.xlsx, sheet Issues, "
+        "names the farmers and the types, never the IDs.", ""),
+    "Gen1 IDs not carried: the person is not a farmer, and their member record has no column for the type": (
+        "A person who answered no to 'Are you a farmer?' is in Gen2 as a household member only, and that record has "
+        "columns for the Fayda ID and the ODK member ID, not for the RID, the ODK farmer ID or the Mavuno Farmer ID. "
+        "These IDs stay in Gen1 only. migration-report.xlsx, sheet Issues, names the people and the types, never the IDs.",
+        "Correct the answer in Gen1 if the person is a farmer, or accept it."),
     "Gen1 Farmer IDs not FR- and 10 digits, carried over as they are": (
         "Of the farmers with a Farmer ID in Gen1, how many have one of another shape (fewer or more digits, fr-, no FR-). "
         "Gen2 keeps it as Gen1 has it, spaces around it left out, because it can be on cards and in other systems. Crop "
@@ -270,11 +279,12 @@ ABOUT = {
 # The metrics that have a target: (target, whether missing it blocks sign-off, how many checks it is: one for each kind of record it is
 # measured for). The others are numbers to know (INFO).
 _RULES = ("Farmers without their household", "Members without their household", "Phones without their farmer",
-          "Lands without their farmer", "Crops without their land", "Households without exactly one head",
+          "Lands without their farmer", "Crops without their farmer", "Livestock without their farmer",
+          "Farm inputs without their farmer", "Households without exactly one head",
           "Farmers with phones, and not exactly one primary")
 CHECKS = {
-    "Out of scope since, still active": ("0", True, 6), "Deleted from Gen1 since, still active": ("0", True, 6),
-    "Not reached yet": ("0", False, 6), "Unexplained": ("0", True, 6), "Loaded, of what should be": ("100%", False, 6),
+    "Out of scope since, still active": ("0", True, 8), "Deleted from Gen1 since, still active": ("0", True, 8),
+    "Not reached yet": ("0", False, 8), "Unexplained": ("0", True, 8), "Loaded, of what should be": ("100%", False, 8),
     "Last run completed": ("Yes", True, 1), "Households that failed to load": ("0", True, 1),
     "Households left out because a farmer's number is taken": ("0", False, 1),
     "Households not compared with Gen1": ("Reviewed", False, 1), "Conflicts not settled": ("0", True, 1),
@@ -283,7 +293,7 @@ CHECKS = {
     "Completion scores failed": ("0", False, 1),
     "Values matching Gen1 (verify)": ("100%", True, 1),
     "Loaded codes and locations still in Master Data (verify)": ("100%", False, 1),
-    "Values lost without a reason": ("0", False, 5),
+    "Values lost without a reason": ("0", False, 6),
     "Written as Other: Gen2 has no code for the value": ("0", False, 1),
     "People: in Gen2 once, as a Farmer or a household member": ("100%", False, 1),
     "Farmers (a farmer: yes or not answered): Farmer records": ("100%", False, 1),
@@ -291,9 +301,10 @@ CHECKS = {
     "Farmer records of people who are not farmers": ("0", True, 1), **{rule: ("0", True, 1) for rule in _RULES},
     "Farmers sharing a Fayda ID with another migrated farmer": ("0", False, 1),
     "Farmers sharing a Fayda ID with a farmer already in Gen2": ("0", False, 1),
-    "Migrated records with both IDs saved": ("100%", True, 6), "Gen1 Farmer IDs that arrived unchanged": ("100%", True, 1),
+    "Migrated records with both IDs saved": ("100%", True, 8), "Gen1 Farmer IDs that arrived unchanged": ("100%", True, 1),
     "Fayda IDs (UID or FAN) that arrived": ("100%", False, 1), "RIDs that arrived": ("100%", False, 1),
-    "ODK farmer IDs that arrived": ("100%", False, 1), "Land IDs that arrived": ("100%", False, 1),
+    "ODK farmer IDs that arrived": ("100%", False, 1), "Mavuno Farmer IDs that arrived": ("100%", False, 1),
+    "Land IDs that arrived": ("100%", False, 1),
     "Gen1 numbers not reserved in Gen2's ID generator": ("0", True, 1),
     "Farmers with a number, waiting in Gen2's queue for another": ("0", True, 1),
     "Gen1 numbers that another farmer has in Gen2": ("0", True, 1),
