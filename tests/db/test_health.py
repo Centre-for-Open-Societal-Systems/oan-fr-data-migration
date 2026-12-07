@@ -207,10 +207,10 @@ def test_required_fields(world):
 
 def test_values_written_as_other(world):
     world.farmers(2)
-    world.source("INSERT INTO g2p_hh_income VALUES (1, 'Crop Production'), (2, 'Shop')")
+    world.source("INSERT INTO g2p_hh_income VALUES (1, 'Crop Production'), (2, 'Bee keeping')")
     world.source("INSERT INTO g2p_hh_income_res_partner_rel VALUES (1, 1), (1, 2)")
     world.source("INSERT INTO g2p_crop VALUES (1, 'Teff')")
-    world.source("INSERT INTO g2p_illness_type VALUES (1, 'Smudge')")
+    world.source("INSERT INTO g2p_illness_type VALUES (1, 'Something new')")
     world.source("INSERT INTO g2p_crop_information (id, partner_id, crop, is_diseased) VALUES (1, 2, 1, 'yes')")
     world.source("INSERT INTO g2p_crop_information_g2p_illness_type_rel VALUES (1, 1)")
     world.migrate()
@@ -238,11 +238,11 @@ def test_people_who_are_not_farmers_are_household_members_only(world):
     assert {o for (o,) in world.rows("SELECT odoo_id FROM migration.migrated_record WHERE kind = 'farmer'")} == {1, 3}
     member = world.rows("SELECT foundational_id, marital_status, phone_numbers::text FROM g2p_register_household_members "
                         "WHERE internal_record_id = %s", record_id("member", 900002))[0]
-    assert member[:2] == ("123456789012", "MARRIED") and "0911000002" in member[2].replace("+251", "0")
+    assert member[:2] == ("123456789012", "married") and "0911000002" in member[2].replace("+251", "0")
     # the head's member record has the same details as their Farmer record
     assert world.rows("SELECT m.marital_status, m.phone_numbers::text = f.phone_numbers::text FROM "
                       "g2p_register_household_members m, g2p_register_farmers f WHERE m.internal_record_id = %s "
-                      "AND f.internal_record_id = %s", record_id("member", 900001), record_id("farmer", 1)) == [("MARRIED", True)]
+                      "AND f.internal_record_id = %s", record_id("member", 900001), record_id("farmer", 1)) == [("married", True)]
     assert world.one("SELECT count(*) FROM g2p_register_lands") == 4  # farmers 1 and 3: the others' are left out
     code, out = world.verify()
     assert code == 0, out[-4000:]
