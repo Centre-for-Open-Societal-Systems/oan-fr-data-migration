@@ -65,3 +65,17 @@ def test_a_cooperative_lost_without_a_reason_is_reported(world):
     world.rows("UPDATE g2p_register_membership_details SET primary_cooperative_name = NULL")
     world.health()
     assert world.measured("Values lost without a reason", "membership")[0] == 1
+
+
+def test_membership_answers_taken_back_in_gen1_set_the_record_inactive(world):
+    fill(world)
+    world.migrate()
+    world.source("UPDATE res_partner SET is_member_of_primary_cooperative = NULL, primary_cooperatives = NULL, "
+                 "is_member_of_cooperative_union = NULL, cooperative_unions = NULL, is_member_in_farmer_cluster = NULL, "
+                 "role_in_farmer_cluster = NULL, primary_commodity = NULL WHERE id = 1")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.one("SELECT record_status FROM g2p_register_membership_details WHERE internal_record_id = %s",
+                     record_id("membership", 1)) == "INACTIVE"
+    assert world.one("SELECT record_status FROM g2p_register_membership_details WHERE internal_record_id = %s",
+                     record_id("membership", 2)) == "ACTIVE"

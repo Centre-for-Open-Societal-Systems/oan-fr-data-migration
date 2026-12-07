@@ -12,7 +12,7 @@ import json
 import psycopg2
 
 # Raised when the fingerprint's contents change, so that older ones are not compared
-FINGERPRINT_VERSION = 3
+FINGERPRINT_VERSION = 2
 
 # key: "household-<lowest group id>" or "solo-<partner id>"
 Unit = collections.namedtuple("Unit", "key farmers households")

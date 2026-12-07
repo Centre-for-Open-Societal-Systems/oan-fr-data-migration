@@ -17,6 +17,8 @@ CHANGES = {
     "a land deleted": lambda w: w.source("DELETE FROM g2p_land_information WHERE id = 101"),
     "a certificate file added": lambda w: w.source("UPDATE g2p_land_information SET land_certificate = 7 WHERE id = 101"),
     "a phone disabled": lambda w: w.source("UPDATE g2p_phone_number SET disabled = now() WHERE partner_id = 10"),
+    "membership answers added": lambda w: w.source(
+        "UPDATE res_partner SET is_member_of_primary_cooperative = 'yes', primary_cooperatives = 1 WHERE id = 10"),
     "another name": lambda w: w.source("UPDATE res_partner SET given_name = 'X' WHERE id = 10"),
     "a farmer archived": lambda w: w.source("UPDATE res_partner SET active = false WHERE id = 10"),
     "a member archived": lambda w: w.source("UPDATE res_partner SET active = false WHERE id = 3"),
