@@ -211,6 +211,8 @@ q.execute("""CREATE TABLE g2p_registry_documents (document_id varchar PRIMARY KE
                bucket varchar(12) NOT NULL, source_filename varchar NOT NULL, created_by varchar NOT NULL, created_at timestamp NOT NULL);
              CREATE TABLE g2p_register_farmers (internal_record_id varchar PRIMARY KEY, functional_record_id varchar,
                record_image_document_id varchar);
+             CREATE TABLE g2p_intake_form_farmers (submission_id varchar, internal_record_id varchar, functional_record_id varchar,
+               record_image_document_id varchar, PRIMARY KEY (submission_id, internal_record_id));
              CREATE SCHEMA migration;
              CREATE TABLE migration.migrated_record (kind text, odoo_id bigint, gen2_id text UNIQUE, household_key text,
                PRIMARY KEY (kind, odoo_id));""")
@@ -223,7 +225,7 @@ for pid in (101, 103, 104, 110):
     q.execute("INSERT INTO g2p_register_farmers VALUES (%s, %s, %s)", (F[pid], f"FR-{pid}", "gen2-own" if pid == 103 else None))
     q.execute("INSERT INTO migration.migrated_record VALUES ('farmer', %s, %s, %s)", (pid, F[pid], f"solo-{pid}"))
 STATE = """SELECT md5(string_agg(x, '|' ORDER BY x)) FROM (SELECT d::text AS x FROM g2p_registry_documents d
-           UNION ALL SELECT f::text FROM g2p_register_farmers f) s"""
+           UNION ALL SELECT f::text FROM g2p_register_farmers f UNION ALL SELECT i::text FROM g2p_intake_form_farmers i) s"""
 before = val(STATE)
 
 code, out = script("link", "--run", str(run), "--dry-run")
@@ -255,7 +257,8 @@ ok("102 not migrated, 104-106 not exported: listed in photo_map",
 ok("the photo map keeps the original's key too",
    val("SELECT original_key FROM migration.photo_map WHERE partner_id = 101") == "farmer-profile/photo-original/101.jpg")
 
-q.execute("INSERT INTO g2p_register_farmers VALUES (%s, 'FR-102', NULL)", (F[102],))
+# 102 was a draft in Gen1: its farmer is in the farmer intake form (no Farmer ID), not in the register
+q.execute("INSERT INTO g2p_intake_form_farmers VALUES ('00000000-0000-0000-0000-000000000102', %s, NULL, NULL)", (F[102],))
 q.execute("INSERT INTO migration.migrated_record VALUES ('farmer', 102, %s, 'solo-102')", (F[102],))
 code, out = script("link", "--run", str(run))
 s = json.loads((run / "summary.json").read_text())["link"]
@@ -265,6 +268,9 @@ ok("once 102 is migrated, link is clean (exit 0): 2 linked, 1 kept, 1 without a 
 state = val(STATE)
 code, _ = script("link", "--run", str(run))
 ok("a rerun changes nothing in Gen2", code == 0 and val(STATE) == state)
+ok("farmer 102, a draft in the intake form: the photo is linked there, and the register has no such farmer",
+   val("SELECT record_image_document_id FROM g2p_intake_form_farmers WHERE internal_record_id = %s", F[102]) == D[102]
+   and val("SELECT count(*) FROM g2p_register_farmers WHERE internal_record_id = %s", F[102]) == 0)
 
 code, out = script("verify", "--run", str(run))
 s = json.loads((run / "summary.json").read_text())["verify"]

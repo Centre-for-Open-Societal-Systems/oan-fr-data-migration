@@ -106,8 +106,8 @@ What `apply` writes in Gen2, and nothing else:
 | Gen1 | Gen2 |
 |---|---|
 | `storage_file` (id, `relative_path`, name, creator, date) | `g2p_registry_documents`: `document_id` = UUID5 of the file id, `document_store_id` = the MinIO key, bucket `documents` |
-| `g2p_land_information.land_certificate` | `g2p_register_lands.certificate_storage_id` (and `certificate_provided` = true, as the database migration and Gen2 set it for a land with a file) |
-| `storage_file.registrant_id` (the farmer's documents) | `g2p_register_section_documents`, section `farmer_documents`: tag *Land Certificate* to slots `land_document_1..5`, other files to `other_document_1..5` |
+| `g2p_land_information.land_certificate` | `g2p_register_lands.certificate_storage_id`, or `g2p_intake_form_lands` for a draft farmer (and `certificate_provided` = true, as the database migration and Gen2 set it for a land with a file) |
+| `storage_file.registrant_id` (the farmer's documents) | `g2p_register_section_documents`, or for a draft farmer (in the farmer intake form) `g2p_intake_section_documents` on its submission; section `farmer_documents`: tag *Land Certificate* to slots `land_document_1..5`, other files to `other_document_1..5` |
 | — | `migration.document_map`: one row per Gen1 reference, with the old and new reference |
 
 `migration.document_map` is defined in `deploy/migration-schema.sql`, with the database

@@ -36,7 +36,7 @@ OUT_OF_SCOPE = {
 }
 # Every other status is still to resolve
 TO_RESOLVE = {
-    "not_migrated": "the farmer is not in Gen2 (migration.migrated_record / g2p_register_farmers)",
+    "not_migrated": "the farmer is not in Gen2 (migration.migrated_record / g2p_register_farmers / g2p_intake_form_farmers)",
     "id_mismatch": "migration.migrated_record gives another Gen2 id than the manifest",
     "missing": "the Gen2 photo is not in Garage: run upload",
     "differs": "the object in Garage is not the manifest's (size or MD5)",
@@ -100,6 +100,11 @@ def gen2_state(cur, partner_ids, farmer_ids, doc_ids, keys, lock=False):
     cur.execute("SELECT internal_record_id, functional_record_id, record_image_document_id FROM g2p_register_farmers "
                 "WHERE internal_record_id = ANY(%s)" + (" FOR UPDATE" if lock else ""), (farmer_ids,))
     farmers = {r[0]: (r[1], r[2]) for r in cur.fetchall()}
+    # a draft farmer is in the farmer intake form, with the same internal_record_id, until its submission is approved
+    cur.execute("SELECT internal_record_id, functional_record_id, record_image_document_id FROM g2p_intake_form_farmers "
+                "WHERE internal_record_id = ANY(%s)" + (" FOR UPDATE" if lock else ""), (farmer_ids,))
+    for r in cur.fetchall():
+        farmers.setdefault(r[0], (r[1], r[2]))
     cur.execute("SELECT document_id, document_store_id, bucket FROM g2p_registry_documents "
                 "WHERE document_id = ANY(%s) OR document_store_id = ANY(%s)", (doc_ids, keys))
     docs, by_key = {}, {}
@@ -137,7 +142,7 @@ def decide(row, garage, migrated, farmers, docs, by_key):
     if gen2 != farmer:
         return status("id_mismatch", f"migration.migrated_record gives {gen2}, the manifest {farmer}")
     if farmer not in farmers:
-        return status("not_migrated", "the farmer is in migration.migrated_record, not in g2p_register_farmers")
+        return status("not_migrated", "the farmer is in migration.migrated_record, not in g2p_register_farmers or g2p_intake_form_farmers")
     fr, photo = farmers[farmer]
     row["functional_record_id"] = fr
     # Before the Garage and document checks: a photo set in Gen2 is kept whatever state this one is in
@@ -190,11 +195,14 @@ def write_batch(cur, rows, actions, run_id):
               FROM (VALUES %s) AS d(id, key, bucket, name, by, at)
             ON CONFLICT (document_id) DO NOTHING""", new_docs)
     links = [(r["gen2_internal_record_id"], r["gen2_document_id"]) for r, (_, link) in zip(rows, actions) if link]
-    if links:
-        execute_values(cur, """
-            UPDATE g2p_register_farmers AS f SET record_image_document_id = v.doc
-              FROM (VALUES %s) AS v(id, doc)
-             WHERE f.internal_record_id = v.id AND f.record_image_document_id IS NULL""", links)
+    # the register's farmers, and the draft farmers of the farmer intake form (an id is in one of them, or both when
+    # its submission was approved: the register's farmer is the one that counts)
+    for table in ("g2p_register_farmers", "g2p_intake_form_farmers"):
+        if links:
+            execute_values(cur, f"""
+                UPDATE {table} AS f SET record_image_document_id = v.doc
+                  FROM (VALUES %s) AS v(id, doc)
+                 WHERE f.internal_record_id = v.id AND f.record_image_document_id IS NULL""", links)
     execute_values(cur, f"""
         INSERT INTO migration.photo_map ({", ".join(MAP_COLUMNS)}, run_id) VALUES %s
         ON CONFLICT (partner_id) DO UPDATE SET
