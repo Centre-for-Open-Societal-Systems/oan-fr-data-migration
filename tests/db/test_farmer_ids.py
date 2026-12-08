@@ -60,7 +60,7 @@ def test_a_farmer_id_of_another_shape_is_carried_over_as_it_is(world):
     code, out = world.migrate("--all", pool=True)
     assert code == 0, out[-3000:]
     got = dict(world.rows("SELECT first_name, functional_record_id FROM g2p_register_farmers"))
-    assert got.pop("Abebe4").startswith("TEMP-")  # none in Gen1: queued for one
+    assert got.pop("Abebe4") is None  # none in Gen1: given none (issue 51)
     assert got == {"Abebe1": "FR-12345678", "Abebe2": "fr-1000000002", "Abebe3": "FR-1000000003"}
     world.health(pool=True)
     assert world.measured("Gen1 Farmer IDs not FR- and 10 digits, carried over as they are", "farmer")[:2] == (2, 3)
