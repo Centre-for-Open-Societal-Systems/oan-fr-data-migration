@@ -95,3 +95,51 @@ def test_a_dry_run_says_what_becomes_of_the_farmer_ids(world):
     assert "draft farmers with a Farmer ID: it is NOT carried over" in out
     assert "approved farmers with no Farmer ID: Gen2 generates one after the load" in out
     assert "farmers whose Farmer ID is carried over (FR- and 10 digits)" in out
+
+
+def test_the_health_check_does_not_count_a_draft_as_a_lost_id_or_a_stranger(world):
+    """A draft farmer has no Farmer ID by design; a submission staff made in Gen2 is no farmer the migration missed."""
+    world.farmers(3)
+    world.source("UPDATE res_partner SET state = 'approved', farmer_id = 'FR-0000000002' WHERE id = 2")
+    world.source("UPDATE res_partner SET state = 'approved' WHERE id = 3")
+    world.source("UPDATE res_partner SET state = 'draft', farmer_id = 'FR-0000000001' WHERE id = 1")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    # a submission of the farmer intake form that Gen2's own staff are working on: not one of the migration's
+    world.rows("CREATE TEMP TABLE staff_one AS SELECT * FROM g2p_intake_form_submissions LIMIT 1")
+    world.rows("UPDATE staff_one SET submission_id = gen_random_uuid(), application_reference = 'STAFF-1', "
+               "created_by = 'staff', submission_source = 'PORTAL'")
+    world.rows("INSERT INTO g2p_intake_form_submissions SELECT * FROM staff_one")
+    world.rows("CREATE TEMP TABLE staff_farmer AS SELECT * FROM g2p_intake_form_farmers LIMIT 1")
+    world.rows("UPDATE staff_farmer SET submission_id = (SELECT submission_id FROM staff_one), "
+               "internal_record_id = gen_random_uuid()::text, created_by = 'staff'")
+    world.rows("INSERT INTO g2p_intake_form_farmers SELECT * FROM staff_farmer")
+    world.health()
+    assert world.measured("Gen1 Farmer IDs that arrived unchanged", "farmer")[:2] == (1, 1)
+    assert world.measured("Farmers in Gen2 the migration did not load", "farmer")[0] == 0
+    assert world.measured("Farmer drafts in the farmer intake form (no number until approved)", "farmer")[0] == 1
+
+
+def test_the_summary_sheet_says_where_the_farmers_are(world):
+    import openpyxl
+    world.farmers(5)
+    world.source("UPDATE res_partner SET state = 'approved' WHERE id IN (2, 3)")
+    world.source("UPDATE res_partner SET state = 'draft' WHERE id IN (1, 4)")
+    world.source("UPDATE res_partner SET state = 'rejected' WHERE id = 5")
+    world.source("UPDATE res_partner SET farmer_id = 'FR-0000000001' WHERE id = 1")
+    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 3")
+    world.source("INSERT INTO res_partner (id, name, is_group, active) VALUES (800, 'empty', true, true)")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    world.health()
+    assert world.measured("Farmers migrated into the register", "farmer")[:2] == (2, 4)  # 2 approved, 5 rejected
+    assert world.measured("Farmers migrated as drafts into the farmer intake form", "farmer")[:2] == (2, 4)
+    assert world.measured("Drafts that had a Gen1 Farmer ID, not carried over", "farmer")[:2] == (1, 2)
+    assert world.measured("People who are not farmers: household members only", "farmer")[0] == 1
+    assert world.measured("Households with no one in them", "household")[0] == 1
+    folder = sorted((world.tmp / "out").glob("*-health*"))[-1]
+    cells = [str(c.value) for row in openpyxl.load_workbook(folder / "health-report.xlsx")["Summary"].iter_rows() for c in row if c.value]
+    assert any("2 are in the register and 2 are drafts in the farmer intake form" in c for c in cells)
+    assert "Farmers migrated as drafts into the farmer intake form" in cells
+    assert "People who are not farmers: household members only" in cells
+    assert "Households with no one in them" in cells
