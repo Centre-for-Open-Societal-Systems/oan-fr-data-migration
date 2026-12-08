@@ -20,12 +20,12 @@ FROM ${REGISTRY_IMAGE}
 
 RUN pip install --no-cache-dir openpyxl==3.1.5
 
-# The pack the registry's db-seed pins (OPENG2P_DATA_REF in its docker/db-seed/Dockerfile):
-# the codes must be the ones the registry was seeded with. 6fd66b5 is openg2p-data PR 94's
-# merge, the ETH-OAN lists on Gen1's codes; its packs are those of cda0281, the PR's head,
-# which farmer-registry PR 375 pins.
+# The pack Master Data is seeded from (the farmer registry's chart runs openg2p-data's
+# master-data-db-seed image; the registry's own db-seed pins cda0281). The lists and the
+# geography must be the ones Master Data holds. 22bdfd8 is openg2p-data PR 97's merge:
+# ETH-OAN geography on Gen 1's own codes (unit ID = Gen 1 code), on top of PR 94's lists.
 ARG OPENG2P_DATA_REPO=https://github.com/Centre-for-Open-Societal-Systems/openg2p-data.git
-ARG OPENG2P_DATA_REF=6fd66b59b792980e32121587c33252b9d43275d0
+ARG OPENG2P_DATA_REF=22bdfd892067433f76c84a5ec590676bc333998a
 RUN mkdir -p /pack && cd /pack \
     && git init -q && git remote add origin ${OPENG2P_DATA_REPO} \
     && git fetch -q --depth 1 origin ${OPENG2P_DATA_REF} && git checkout -q FETCH_HEAD \

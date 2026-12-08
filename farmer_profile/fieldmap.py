@@ -92,7 +92,7 @@ res.partner | disabled_by | N | | who disabled the farmer
 res.partner | odk_instance_id | M | Farmer.odk_instance_id |
 res.partner | is_duplicated | M | Farmer.is_duplicated |
 res.partner | rec_import_source | M | Farmer.import_source | the source's name
-res.partner | region | M | Farmer.region_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json, HouseholdMember.geo_code_hierarchy_json | P-code through the pack's id_map.csv
+res.partner | region | M | Farmer.region_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json, HouseholdMember.geo_code_hierarchy_json | the Gen 1 code is the Master Data unit ID (one to one)
 res.partner | zone | M | Farmer.zone_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json, HouseholdMember.geo_code_hierarchy_json |
 res.partner | woreda | M | Farmer.woreda_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json, HouseholdMember.geo_code_hierarchy_json |
 res.partner | kebele | M | Farmer.kebele_name, Farmer.geo_lowest_level_value_id, Household.geo_lowest_level_value_id, HouseholdMember.geo_lowest_level_value_id | an unmapped kebele falls back to its woreda (reported)
