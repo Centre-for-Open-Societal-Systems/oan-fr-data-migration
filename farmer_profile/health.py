@@ -53,14 +53,14 @@ GROUPS = {"loaded": "Loaded", "failed": "Failed",
 # Why a record is out of scope: when it belongs to nobody in scope, and when it is ruled out itself.
 # Draft, rejected and disabled farmers are in scope: they are migrated. Who is in scope is what
 # source.units says, so a change of the migration's rules (e.g. archived farmers) is a change here too.
-# Every farmer once, as a Farmer record, and nobody else (Health.people), on the sheet Reconciliation below the table
-PEOPLE = ("Farmers (a farmer: yes): Farmer records",
-          "Not farmers (a farmer: not yes): not migrated",
-          "Records in Gen2 of people who are not farmers",
+# Every person once, as a Farmer or as a household member (Health.people), on the sheet Reconciliation below the table
+PEOPLE = ("People: in Gen2 once, as a Farmer or a household member",
+          "Farmers (a farmer: yes): Farmer records",
+          "Not farmers (a farmer: no or not answered): household members only",
           "Farmer records of people who are not farmers")
-# Gen1's "Are you a farmer?" not answered yes (source.FARMER, transform.is_farmer), on res_partner p: not migrated
+# Gen1's "Are you a farmer?" not answered yes (transform.is_farmer: only yes is a farmer), on res_partner p
 NOT_FARMER = "lower(btrim(coalesce(p.is_farmer, ''))) <> 'yes'"
-NOT_A_FARMER_WHY = "Not a farmer in Gen1 (a farmer: not yes): not migrated"
+NOT_A_FARMER_WHY = "Not a farmer in Gen1: a household member only"
 _OUT_OF_SCOPE = {"farmer": ("The farmer is archived in Gen1", ""),
                  "household": ("No active farmer is in it", ""),
                  "member": ("No active farmer is in the household", "The membership has ended in Gen1"),
@@ -321,32 +321,31 @@ class Health:
         people = "(p.is_registrant OR p.id = ANY(%s)) AND NOT p.is_group"
         registrants = set(chosen)
         extra = [f for u in planned for f in u.farmers if f not in registrants]
-        # someone who is not a farmer is not migrated (source.FARMER): nor their membership, phones, lands, crops,
-        # livestock, farm inputs or membership details
-        not_theirs = f"CASE WHEN {NOT_FARMER} THEN '{NOT_A_FARMER_WHY}' END"
-        self.copy("h_gen1", f"SELECT 'farmer', p.id, p.id, NULL, {NOT_FARMER}, {not_theirs} "
-                            f"FROM res_partner p WHERE {people}", (extra,), with_id)
+        # someone who is not a farmer is a household member only (transform.is_farmer): no Farmer record, and
+        # their numbers are on their member record
+        self.copy("h_gen1", f"SELECT 'farmer', p.id, p.id, NULL, {NOT_FARMER}, CASE WHEN {NOT_FARMER} THEN "
+                            f"'{NOT_A_FARMER_WHY}' END FROM res_partner p WHERE {people}", (extra,), with_id)
         self.copy("h_gen1", "SELECT 'household', p.id, NULL, p.id, false, NULL FROM res_partner p WHERE p.is_group "
                             "AND (p.is_registrant OR p.id = ANY(%s))", ([h for u in planned for h in u.households],), with_id)
-        self.copy("h_gen1", f"SELECT 'member', m.id, m.individual, m.\"group\", coalesce(m.is_ended, false) "
-                            f"OR coalesce({NOT_FARMER}, false), {not_theirs} FROM g2p_group_membership m "
-                            f"LEFT JOIN res_partner p ON p.id = m.individual WHERE m.\"group\" IS NOT NULL", None, with_id)
+        self.copy("h_gen1", "SELECT 'member', m.id, m.individual, m.\"group\", coalesce(m.is_ended, false), NULL "
+                            "FROM g2p_group_membership m WHERE m.\"group\" IS NOT NULL", None, with_id)
         for kind, table, ruled_out, why in (
                 ("phone", "g2p_phone_number", f"x.disabled IS NOT NULL OR {NOT_FARMER}",
-                 f"CASE WHEN x.disabled IS NULL AND {NOT_FARMER} THEN '{NOT_A_FARMER_WHY}' END"),
-                ("land", "g2p_land_information", NOT_FARMER, not_theirs),
-                ("crop", "g2p_crop_information", NOT_FARMER, not_theirs),
-                ("livestock", "g2p_livestock_information", NOT_FARMER, not_theirs)):
+                 f"CASE WHEN x.disabled IS NULL AND {NOT_FARMER} THEN 'Not a farmer in Gen1: the number is on the "
+                 "household member record' END"),
+                ("land", "g2p_land_information", "false", "NULL"),
+                ("crop", "g2p_crop_information", "false", "NULL"),
+                ("livestock", "g2p_livestock_information", "false", "NULL")):
             self.copy("h_gen1", f"SELECT '{kind}', x.id, x.partner_id, NULL, {ruled_out}, {why} FROM {table} x "
                                 f"JOIN res_partner p ON p.id = x.partner_id WHERE {people}", (extra,), with_id)
         # farm inputs: the answers of a farmer who gave any, kept on the farmer in Gen1
         answered = " OR ".join([f"nullif(trim(p.{c}::text), '') IS NOT NULL" for c in FARM_INPUT_FIELDS] + [
             f"EXISTS (SELECT 1 FROM {t} r WHERE r.{c} = p.id)" for t, c in FARM_INPUT_LISTS])
-        self.copy("h_gen1", f"SELECT 'farm_inputs', p.id, p.id, NULL, {NOT_FARMER}, {not_theirs} FROM res_partner p "
+        self.copy("h_gen1", f"SELECT 'farm_inputs', p.id, p.id, NULL, false, NULL FROM res_partner p "
                             f"WHERE ({people}) AND ({answered})", (extra,), with_id)
         # membership details: the answers of a farmer who gave any of the seven, kept on the farmer in Gen1
         answered = " OR ".join(f"nullif(trim(p.{c}::text), '') IS NOT NULL" for c in MEMBERSHIP_COLUMNS)
-        self.copy("h_gen1", f"SELECT 'membership', p.id, p.id, NULL, {NOT_FARMER}, {not_theirs} FROM res_partner p "
+        self.copy("h_gen1", f"SELECT 'membership', p.id, p.id, NULL, false, NULL FROM res_partner p "
                             f"WHERE ({people}) AND ({answered})", (extra,), with_id)
         first = lambda t: ("(SELECT r.value FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type "  # noqa: E731
                            f"WHERE r.partner_id = p.id AND t.name = '{t}' ORDER BY r.id LIMIT 1)")
@@ -392,8 +391,7 @@ class Health:
                   WHEN EXISTS (SELECT 1 FROM migration.issue i WHERE i.household_key = h.key
                                 AND i.severity IN ('skipped', 'dropped') AND i.entity = %s AND i.odoo_id = {named}::text)
                     THEN 'left_out'
-                  ELSE 'look' END, CASE WHEN g.why IS NOT NULL THEN g.why WHEN h.key IS NULL THEN '{none}'
-                                        ELSE '{ruled}' END
+                  ELSE 'look' END, CASE WHEN h.key IS NULL THEN '{none}' ELSE coalesce(g.why, '{ruled}') END
                   FROM h_gen1 g LEFT JOIN {unit}
                   LEFT JOIN migration.migrated_record m ON m.kind = g.kind AND m.odoo_id = g.odoo_id
                   LEFT JOIN {table} r ON r.internal_record_id = m.gen2_id
@@ -437,24 +435,23 @@ class Health:
                          split_value=value)
 
     def people(self):
-        """Every farmer in Gen1 (a farmer: yes) is in Gen2 once, as a Farmer record; nobody else is
-        migrated, neither as a Farmer nor as a household member."""
+        """Every person in Gen1 is in Gen2 once: a farmer as a Farmer record, someone who is not a
+        farmer as a household member only."""
         gen1 = dict(self.rows("""
-            SELECT g.ruled_out, count(DISTINCT g.odoo_id) FROM h_gen1 g
-             WHERE g.kind = 'farmer' AND (g.ruled_out OR EXISTS (SELECT 1 FROM h_farmer_unit u WHERE u.farmer_id = g.odoo_id))
-             GROUP BY 1"""))
+            SELECT g.ruled_out, count(DISTINCT g.odoo_id) FROM h_gen1 g JOIN h_farmer_unit u ON u.farmer_id = g.odoo_id
+             WHERE g.kind = 'farmer' GROUP BY 1"""))
         farmers = self.one("SELECT count(*) FROM migration.migrated_record WHERE kind = 'farmer' AND removed_run_id IS NULL")
-        # the people who are not farmers with a record in Gen2 anyway: a member record, or one of their own
-        others_in = self.one("""
+        # the people who are not farmers with a member record: in a household, or in one of their own
+        members = self.one("""
             SELECT count(DISTINCT g.odoo_id) FROM h_gen1 g WHERE g.kind = 'farmer' AND g.ruled_out
                AND EXISTS (SELECT 1 FROM migration.migrated_record m LEFT JOIN h_gen1 s ON s.kind = 'member'
                             AND s.odoo_id = m.odoo_id AND m.kind = 'member'
                             WHERE m.removed_run_id IS NULL AND ((m.kind = 'member' AND s.farmer_id = g.odoo_id)
-                               OR (m.kind IN ('solo_member', 'farmer') AND m.odoo_id = g.odoo_id)))""")
+                               OR (m.kind = 'solo_member' AND m.odoo_id = g.odoo_id)))""")
         n_farmers, n_others = gen1.get(False, 0), gen1.get(True, 0)
-        self.all_of(RECONCILIATION, PEOPLE[0], farmers, n_farmers, record_type="person")
-        self.all_of(RECONCILIATION, PEOPLE[1], n_others - others_in, n_others, record_type="person")
-        self.zero(RECONCILIATION, PEOPLE[2], others_in, n_others, blocking=True, record_type="person")
+        self.all_of(RECONCILIATION, PEOPLE[0], farmers + members, n_farmers + n_others, record_type="person")
+        self.all_of(RECONCILIATION, PEOPLE[1], farmers, n_farmers, record_type="person")
+        self.all_of(RECONCILIATION, PEOPLE[2], members, n_others, record_type="person")
         t = self.tables["farmer"]
         self.zero(RECONCILIATION, PEOPLE[3],
                   self.one(f"SELECT count(*) FROM {t} r WHERE {self.mine('r')} AND r.is_farmer IS FALSE"),

@@ -164,12 +164,12 @@ def test_free_text_answers_that_are_not_an_object(transformer):
 
 
 def test_only_farmers_get_a_farmer_record(transformer):
-    """The transform on rows of people who are not farmers (source.FARMER does not read them: they are not migrated)."""
+    """Only a yes is a farmer (decided 8 Dec 2026): no, or no answer, is a household member only."""
     from farmer_profile.transform import NOT_A_FARMER
     head = farmer(1, is_farmer="yes", kebele_code="140101101001", martial_status="Married")
     wife = farmer(2, is_farmer="no", farmer_id="FR-0000000002", martial_status="Married", education="primary",
                   kebele_code="140101101001")
-    child = farmer(3, is_farmer=None)                       # not answered: not a farmer either
+    child = farmer(3, is_farmer=None)                       # not answered: a member only too
     alone = farmer(4, is_farmer="No")                       # in no household
     out = transformer(data(
         [head, wife, child, alone], households=[{"id": 900}],

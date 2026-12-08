@@ -171,8 +171,8 @@ def test_lost_values_and_shared_ids(world):
     assert world.measured("Values lost without a reason", "farmer")[0] == 0
     assert world.measured("Farmers sharing a Fayda ID with another migrated farmer", "farmer") == (2, None, "AMBER")
     assert world.measured("FANs not carried: the farmer has a UID too", "farmer")[0] == 1
-    # a draft farmer is active in Gen1 (not archived): ACTIVE in Gen2, its state in legacy_state (issue #31)
-    assert world.measured("Gen1 status to Gen2 status", "farmer", "draft -> ACTIVE")[0] == 1
+    # a draft farmer is not approved: INACTIVE in Gen2 (issue #10)
+    assert world.measured("Gen1 status to Gen2 status", "farmer", "draft -> INACTIVE")[0] == 1
     assert world.measured("Gen1 status to Gen2 status", "farmer", "approved -> ACTIVE")[0] == 5
     world.rows("UPDATE g2p_register_farmers SET marital_status = NULL WHERE first_name = 'Abebe2'")
     # a farmer registered in Gen2 itself, and one edited there
@@ -233,32 +233,38 @@ def test_values_written_as_other(world):
                       "AND split_value = 'hh_income'") == []
 
 
-def test_people_who_are_not_farmers_are_not_migrated(world):
-    """Only a yes to "Are you a farmer?" makes a farmer. Anyone else is not migrated: no Farmer record, no
-    household member record, nothing of theirs (decided 8 Dec 2026)."""
+def test_people_who_are_not_farmers_are_household_members_only(world):
+    """#28 and #32: someone who answered no to "Are you a farmer?" has a member record with their details,
+    and no Farmer record; every person is counted once."""
     from farmer_profile.transform import record_id
-    world.farmers(5)
+    world.farmers(4)
     world.household(900, 1, 2)
     world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id IN (2, 4)")  # one in a household, one alone
-    world.source("UPDATE res_partner SET is_farmer = NULL WHERE id = 5")        # no answer: not a farmer either
+    world.source("UPDATE res_partner SET is_farmer = 'yes', martial_status = 'married' WHERE id = 1")
+    world.source("UPDATE res_partner SET martial_status = 'married' WHERE id = 2")
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 2, 1, '1234 5678 9012')")
     code, out = world.migrate()
     assert code == 0, out[-3000:]
     assert {o for (o,) in world.rows("SELECT odoo_id FROM migration.migrated_record WHERE kind = 'farmer'")} == {1, 3}
-    assert world.one("SELECT count(*) FROM g2p_register_household_members WHERE internal_record_id = %s",
-                     record_id("member", 900002)) == 0
-    assert world.one("SELECT count(*) FROM g2p_register_household_members") == 2  # 1 in 900, 3 in one of their own
-    assert world.one("SELECT count(*) FROM g2p_register_lands") == 4  # farmers 1 and 3
+    member = world.rows("SELECT foundational_id, marital_status, phone_numbers::text FROM g2p_register_household_members "
+                        "WHERE internal_record_id = %s", record_id("member", 900002))[0]
+    assert member[:2] == ("123456789012", "married") and "0911000002" in member[2].replace("+251", "0")
+    # the head's member record has the same details as their Farmer record
+    assert world.rows("SELECT m.marital_status, m.phone_numbers::text = f.phone_numbers::text FROM "
+                      "g2p_register_household_members m, g2p_register_farmers f WHERE m.internal_record_id = %s "
+                      "AND f.internal_record_id = %s", record_id("member", 900001), record_id("farmer", 1)) == [("married", True)]
+    assert world.one("SELECT count(*) FROM g2p_register_lands") == 4  # farmers 1 and 3: the others' are left out
     code, out = world.verify()
     assert code == 0, out[-4000:]
     world.health()
-    assert world.measured("Farmers (a farmer: yes): Farmer records", "person") == (2, 2, "GREEN")
-    assert world.measured("Not farmers (a farmer: not yes): not migrated", "person") == (3, 3, "GREEN")
-    assert world.measured("Records in Gen2 of people who are not farmers", "person")[::2] == (0, "GREEN")
+    assert world.measured("People: in Gen2 once, as a Farmer or a household member", "person") == (4, 4, "GREEN")
+    assert world.measured("Farmers (a farmer: yes or not answered): Farmer records", "person") == (2, 2, "GREEN")
+    assert world.measured("Not farmers (a farmer: no): household members only", "person") == (2, 2, "GREEN")
     assert world.measured("Farmer records of people who are not farmers", "farmer")[::2] == (0, "GREEN")
-    assert groups(world, "farmer") == {"loaded": 2, "out_of_scope": 3}
-    assert groups(world, "member") == {"loaded": 1, "out_of_scope": 1}
-    assert groups(world, "phone") == {"loaded": 2, "out_of_scope": 3}
-    assert groups(world, "land") == {"loaded": 4, "out_of_scope": 6}
+    assert groups(world, "farmer") == {"loaded": 2, "out_of_scope": 2}
+    assert groups(world, "phone") == {"loaded": 2, "out_of_scope": 2}
+    assert groups(world, "land") == {"loaded": 4, "left_out": 4}
+    assert world.measured("Lands and crops left out: not a farmer")[0] == 4
     assert world.measured("Values lost without a reason", "member")[::2] == (0, "GREEN")
     # a Farmer record of someone who is not a farmer blocks sign-off
     world.rows("UPDATE g2p_register_farmers SET is_farmer = false WHERE internal_record_id = %s", record_id("farmer", 3))
@@ -458,7 +464,7 @@ def test_fayda_ids_are_counted_in_gen1_for_farmers_and_members(world):
     """A valid Fayda ID (12 or 16 digits) must arrive; one that is not is left out, and both block sign-off."""
     world.farmers(5)
     world.household(900, 1, 5)
-    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 5")  # not a farmer: not migrated, nor their ID
+    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 5")  # a member only
     world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 1, '1234 5678 9012'), "
                  "(2, 2, 1, '12345'), (3, 3, 2, '3333333333333333'), (4, 5, 1, '9999 9999 9999')")
     code, out = world.migrate()
@@ -467,15 +473,15 @@ def test_fayda_ids_are_counted_in_gen1_for_farmers_and_members(world):
     code, out = world.health()
     assert code == 3, out[-3000:]  # the ID of farmer 2 is not a Fayda ID: red until it is put right in Gen1
     assert world.measured(arrived, "farmer") == (2, 2, "GREEN")
-    assert world.measured(arrived, "member") == (2, 2, "GREEN")   # farmers 1 and 3 as members; 5's is not counted
+    assert world.measured(arrived, "member") == (3, 3, "GREEN")
     assert world.measured(left_out, "farmer") == (1, 3, "RED")
-    assert world.measured(left_out, "member") == (1, 3, "RED")
+    assert world.measured(left_out, "member") == (1, 4, "RED")
     # a valid ID that did not arrive is red too, for a farmer and for a member
     world.rows("UPDATE g2p_register_farmers SET foundational_id = NULL WHERE first_name = 'Abebe1'")
-    world.rows("UPDATE g2p_register_household_members SET foundational_id = NULL WHERE first_name = 'Abebe1'")
+    world.rows("UPDATE g2p_register_household_members SET foundational_id = NULL WHERE first_name = 'Abebe5'")
     world.health()
     assert world.measured(arrived, "farmer") == (1, 2, "RED")
-    assert world.measured(arrived, "member") == (1, 2, "RED")
+    assert world.measured(arrived, "member") == (2, 3, "RED")
 
 
 def test_yes_no_and_many_valued_answers_are_counted(world):
