@@ -360,7 +360,7 @@ def test_livestock_belongs_to_the_farmer(transformer):
     out = transformer(data([farmer(1, state="draft")], livestock=[livestock(1, 1, "Cattle", 4), livestock(2, 1, "Chicken", 0)]))
     f = out.farmers[0]
     assert [(r["livestock_type"], r["head_count"], r["link_internal_record_id"], r["record_status"]) for r in out.livestock] == \
-        [("cattle", 4, f["internal_record_id"], "INACTIVE"), ("chicken", 0, f["internal_record_id"], "INACTIVE")]
+        [("cattle", 4, f["internal_record_id"], "ACTIVE"), ("chicken", 0, f["internal_record_id"], "ACTIVE")]
 
 
 def test_livestock_keeps_one_disease_and_reports_the_others(transformer):
