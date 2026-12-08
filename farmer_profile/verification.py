@@ -27,6 +27,7 @@ from . import fieldmap as F
 from .finalize import GEN1_NUMBERS_ONLY
 from .tracking import mine
 from .codes import COMMODITY_ALIASES, yes_no
+from .delta import REMOVED_REASON
 from .transform import FARM_INPUT_FIELDS, FAYDA, MASK, MEMBERSHIP_FIELDS, cooperative_name, is_farmer, record_id
 
 PASS, FAIL, WARN = "PASS", "FAIL", "WARN"
@@ -274,9 +275,11 @@ class Direct:
 
         members = collections.Counter(record_id("household", m["household_id"]) for m in data["memberships"]
                                       if m["farmer_id"] in fids)
+        # a member record a later run set inactive (the person left the household) is no membership any more
         found = {r["hh"]: r["n"] for r in q(
             "SELECT link_internal_record_id AS hh, count(*) AS n FROM g2p_register_household_members "
-            "WHERE link_internal_record_id = ANY(:ids) GROUP BY 1", ids=list(members))}
+            "WHERE link_internal_record_id = ANY(:ids) AND record_status_reason IS DISTINCT FROM :removed GROUP BY 1",
+            ids=list(members), removed=REMOVED_REASON)}
         for hh, n in members.items():
             self._count("household members = active memberships", n == found.get(hh, 0), f"{hh}: {n} / {found.get(hh, 0)}")
 
