@@ -212,3 +212,48 @@ def test_the_delta_after_the_history(hist):
     assert w.one("SELECT record_status FROM g2p_register_farmers WHERE internal_record_id = %s", farmer4) == "INACTIVE"
     assert w.one("SELECT count(*) FROM migration.history_version") == versions
     assert w.one("SELECT count(*) FROM migration.migrated_record WHERE kind LIKE 'history%%'") == 0
+
+
+def test_health_counts_the_history_itself(hist):
+    """health.py does not take history.py's word: it counts Gen1's changes and the registry's versions."""
+    from farmer_profile.health import HISTORY_ARCHIVED, HISTORY_REQUESTS, HISTORY_ZERO
+    w = hist
+    two_farmers(w)
+    assert w.migrate()[0] == 0
+    everything = [m for m, _, _ in HISTORY_ARCHIVED] + [HISTORY_REQUESTS, *HISTORY_ZERO]
+    # before history.py has run, nothing is checked: not green, and not red either (the history comes after the load)
+    assert w.health()[0] == 0
+    assert {w.measured(m)[2] for m in everything} == {"NOT CHECKED"}
+    assert history(w, "apply")[0] == 0
+    assert w.health()[0] == 0
+    assert w.measured("Gen1 changes archived") == (8, 8, "GREEN")
+    lines = w.measured("Gen1 change lines archived")
+    assert lines[0] == lines[1] > 0 and lines[2] == "GREEN"
+    assert w.measured(HISTORY_REQUESTS)[2] == "GREEN"
+    assert {w.measured(m)[::2] for m in HISTORY_ZERO} == {(0, "GREEN")}
+    assert w.measured("History versions written", "land")[0] > 0
+    # without the audit database the two counts against it are not made, and the rest still are
+    audit_dsn = w.env.pop("AUDIT_DSN")
+    assert w.health()[0] == 0
+    assert w.measured("Gen1 changes archived")[2] == w.measured("Gen1 change lines archived")[2] == "NOT CHECKED"
+    assert w.measured(HISTORY_REQUESTS)[2] == "GREEN"
+    w.env["AUDIT_DSN"] = audit_dsn
+    # a Gen1 change that is not in the archive
+    w.rows("DELETE FROM migration.gen1_change_log WHERE gen1_log_id = (SELECT min(gen1_log_id) FROM migration.gen1_change_log)")
+    # a line nobody made something of
+    w.rows("UPDATE migration.gen1_change_log_line SET used = NULL WHERE gen1_log_id = 4")
+    # the land's newest version gone from the registry's history; the phone's only one, so it has no history
+    w.rows("DELETE FROM g2p_register_history_lands WHERE history_record_id = (SELECT history_record_id FROM "
+           "migration.history_version WHERE register = 'Land' ORDER BY approved_at DESC LIMIT 1)")
+    phones = w.one("SELECT count(*) FROM g2p_register_history_farmer_phones")
+    w.rows("DELETE FROM g2p_register_history_farmer_phones")
+    code, out = w.health()
+    assert code == 3, out[-3000:]
+    assert w.measured("Gen1 changes archived") == (7, 8, "RED")
+    assert w.measured("Archived change lines nobody used")[::2] == (1, "RED")
+    assert w.measured("History versions missing in Gen2")[::2] == (1 + phones, "RED")
+    assert w.measured("History versions missing in Gen2", "land", "Land")[0] == 1
+    assert w.measured("History versions missing in Gen2", "phone", "FarmerPhone")[0] == phones
+    # a record whose every version is gone has no history: the phones
+    assert w.measured("Records with no history", "phone", "FarmerPhone")[0] == phones
+    assert w.measured("Records with no history")[::2] == (phones, "RED")

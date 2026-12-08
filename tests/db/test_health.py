@@ -298,7 +298,7 @@ def test_the_workbooks(world):
     assert "HEALTH: AMBER" in (world.folder() / "summary.txt").read_text()
     world.health()
     wb = workbook(world)
-    assert wb.sheetnames == ["Overview", "Reconciliation", "Run health", "Quality", "IDs", "By region, source and status", "Trend", "Guide"]
+    assert wb.sheetnames == ["Summary", "Overview", "Reconciliation", "Run health", "Quality", "IDs", "By region, source and status", "Trend", "Guide"]
     assert wb["Trend"].max_column == 3 + 2  # the load's own, and this one
     # a dry run measures nothing
     world.migrate("--all", "--dry-run")
@@ -335,7 +335,7 @@ def test_nothing_migrated_yet(world):
 
 def test_it_does_not_depend_on_who_created_or_approved(world):
     """Issues 4, 6 and 7: created_by and last_approved_by become Gen1's, and the Fayda ID loses its spaces."""
-    from farmer_profile.health import IDS, QUALITY, RECONCILIATION, RUNS
+    from farmer_profile.health import HISTORY_REQUESTS, HISTORY_VERSIONS, HISTORY_ZERO, IDS, QUALITY, RECONCILIATION, RUNS
     world.farmers(6)
     world.household(9001, 1, 2)
     world.source("UPDATE res_partner SET martial_status = 'married', farmer_id = CASE WHEN id = 1 THEN 'FR-0000000001' END")
@@ -350,7 +350,9 @@ def test_it_does_not_depend_on_who_created_or_approved(world):
         return sorted(world.rows(
             "SELECT area, metric, record_type, split_by, split_value, count, total, result FROM migration_report.measure "
             "WHERE area = ANY(%s) AND snapshot_id = (SELECT max(snapshot_id) FROM migration_report.snapshot) "
-            "AND metric NOT LIKE 'Last run: %%'", [RECONCILIATION, RUNS, QUALITY, IDS]))
+            "AND metric NOT LIKE 'Last run: %%' AND metric <> ALL(%s)", [RECONCILIATION, RUNS, QUALITY, IDS],
+            # a history row put in below makes history.py "have run": its own checks are not what this is about
+            ["Gen1 changes archived", "Gen1 change lines archived", HISTORY_REQUESTS, HISTORY_VERSIONS, *HISTORY_ZERO]))
     before = measures()
     assert world.measured("Edited in Gen2 since (not compared)", "farmer")[0] == 1
     assert world.measured("Fayda IDs (UID or FAN) that arrived", "farmer") == (4, 4, "GREEN")
@@ -444,7 +446,7 @@ def test_the_overview_counts_checks(world):
     ws = workbook(world)["Overview"]
     rows = {r[0].value: [c.value for c in r] for r in ws.iter_rows() if r[0].value in (
         "Reconciliation", "Run health", "Quality", "IDs", "Total")}
-    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 49, "Run health": 10, "Quality": 23, "IDs": 19, "Total": 101}
+    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 49, "Run health": 10, "Quality": 35, "IDs": 22, "Total": 116}
     for v in rows.values():
         assert sum(v[2:6]) == v[6]
 
@@ -456,3 +458,162 @@ def test_draft_rejected_and_disabled_farmers_are_in_scope(world):
     world.source("UPDATE res_partner SET disabled = now() WHERE id = 3")
     world.migrate()
     assert groups(world, "farmer") == {"loaded": 4}
+
+
+def test_fayda_ids_are_counted_in_gen1_for_farmers_and_members(world):
+    """A valid Fayda ID (12 or 16 digits) must arrive; one that is not is left out, and both block sign-off."""
+    world.farmers(5)
+    world.household(900, 1, 5)
+    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 5")  # a member only
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 1, '1234 5678 9012'), "
+                 "(2, 2, 1, '12345'), (3, 3, 2, '3333333333333333'), (4, 5, 1, '9999 9999 9999')")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    arrived, left_out = "Fayda IDs (UID or FAN) that arrived", "Gen1 Fayda IDs left out: not 12 or 16 digits"
+    code, out = world.health()
+    assert code == 3, out[-3000:]  # the ID of farmer 2 is not a Fayda ID: red until it is put right in Gen1
+    assert world.measured(arrived, "farmer") == (2, 2, "GREEN")
+    assert world.measured(arrived, "member") == (3, 3, "GREEN")
+    assert world.measured(left_out, "farmer") == (1, 3, "RED")
+    assert world.measured(left_out, "member") == (1, 4, "RED")
+    # a valid ID that did not arrive is red too, for a farmer and for a member
+    world.rows("UPDATE g2p_register_farmers SET foundational_id = NULL WHERE first_name = 'Abebe1'")
+    world.rows("UPDATE g2p_register_household_members SET foundational_id = NULL WHERE first_name = 'Abebe5'")
+    world.health()
+    assert world.measured(arrived, "farmer") == (1, 2, "RED")
+    assert world.measured(arrived, "member") == (2, 3, "RED")
+
+
+def test_yes_no_and_many_valued_answers_are_counted(world):
+    """#55: a yes/no answer (a no is an answer) or a many-valued answer that is missing in Gen2 is reported."""
+    from farmer_profile.transform import record_id
+    world.farmers(3)
+    world.source("UPDATE res_partner SET do_you_use_fertilizer = CASE WHEN id = 3 THEN 'yes' ELSE 'no' END, "
+                 "access_to_machinery = 'no'")
+    world.source("INSERT INTO crop_water VALUES (1, 1), (1, 2), (2, 1), (3, 2)")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    world.health()
+    fertilizer = ("Values that arrived", "farm_inputs", "do_you_use_fertilizer -> fertilizer_use")
+    water = ("Values that arrived", "farm_inputs", "crop_water_sources -> water_sources")
+    assert world.measured(*fertilizer)[:2] == (3, 3) and world.measured(*water)[:2] == (3, 3)
+    assert world.measured("Values lost without a reason", "farm_inputs")[::2] == (0, "GREEN")
+    # farmer 1's "no" and farmer 2's water sources are gone in Gen2: one value each is lost, and nothing says why
+    world.rows("UPDATE g2p_register_farm_inputs SET fertilizer_use = NULL WHERE link_internal_record_id = %s",
+               record_id("farmer", 1))
+    world.rows("UPDATE g2p_register_farm_inputs SET water_sources = NULL WHERE link_internal_record_id = %s",
+               record_id("farmer", 2))
+    world.health()
+    assert world.measured(*fertilizer)[:2] == (2, 3) and world.measured(*water)[:2] == (2, 3)
+    assert world.measured("Values lost without a reason", "farm_inputs")[::2] == (2, "AMBER")
+
+
+def test_a_number_the_farmer_has_twice_loses_nothing(world):
+    """The second row of a number is skipped, not dropped: the number is in Gen2 once, and the row is accounted for."""
+    world.farmers(1)
+    world.source("INSERT INTO g2p_phone_number (id, partner_id, phone_no, phone_type) VALUES (900, 1, '+251911000001', 'other')")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    world.health()
+    assert groups(world, "phone") == {"loaded": 1, "left_out": 1}
+    assert world.rows("SELECT severity FROM migration.issue WHERE entity = 'phone' AND odoo_id = '900'") == [("skipped",)]
+    assert world.measured("Phone numbers merged: the farmer has it already")[0] == 1
+    assert world.measured("Values lost without a reason", "phone")[::2] == (0, "GREEN")
+
+
+def test_photos_and_documents_are_counted_in_gen1_and_gen2(world):
+    """Photos and documents: Gen1's against Gen2's, and nothing is measured until the tools have written their maps."""
+    from farmer_profile.health import DOCUMENTS, DOCUMENTS_NOT_IMAGES, PHOTOS, PHOTOS_BY_DECISION
+    from farmer_profile.transform import record_id
+    world.farmers(3)
+    # three photos kept in Odoo's filestore; a land certificate, a farmer's image and a farmer's PDF
+    world.source("INSERT INTO ir_attachment (res_model, res_field, res_id, store_fname, file_size) "
+                 "SELECT 'res.partner', 'image_1920', i, 'ab/cd' || i, 1000 FROM generate_series(1, 3) i")
+    world.source("INSERT INTO storage_file (id, name, mimetype, registrant_id) VALUES (1, 'cert', 'image/jpeg', NULL), "
+                 "(2, 'id', 'image/png', 1), (3, 'letter', 'application/pdf', 2)")
+    world.source("UPDATE g2p_land_information SET land_certificate = 1 WHERE id = 11")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    world.health()
+    assert world.measured(PHOTOS, "farmer")[2] == "NOT CHECKED"
+    assert {world.measured(DOCUMENTS, k)[2] for k in ("land", "farmer")} == {"NOT CHECKED"}
+    # the tools have run: the maps have rows. Gen2 has two of the three photos, the land's certificate and the farmer's image
+    world.rows("CREATE TABLE IF NOT EXISTS g2p_registry_documents (document_id text PRIMARY KEY, document_store_id text, "
+               "bucket text, source_filename text, created_by text, created_at timestamp)")
+    world.rows("CREATE TABLE IF NOT EXISTS g2p_register_section_documents (internal_record_id text, document_id text, "
+               "section_id text, label text)")
+    farmer, land = record_id("farmer", 1), record_id("land", 11)
+    try:
+        for doc in ("t-p1", "t-p2", "t-cert", "t-id"):
+            world.rows("INSERT INTO g2p_registry_documents (document_id, document_store_id, bucket, source_filename, "
+                       "created_by, created_at) VALUES (%s, %s, 'documents', 'x', 'm', now())", doc, "k-" + doc)
+        world.rows("UPDATE g2p_register_farmers SET record_image_document_id = 't-p1' WHERE internal_record_id = %s",
+                   record_id("farmer", 1))
+        world.rows("UPDATE g2p_register_farmers SET record_image_document_id = 't-p2' WHERE internal_record_id = %s",
+                   record_id("farmer", 2))
+        world.rows("UPDATE g2p_register_lands SET certificate_storage_id = 't-cert' WHERE internal_record_id = %s", land)
+        world.rows("INSERT INTO g2p_register_section_documents VALUES (%s, 't-id', 'farmer_documents', 'other_document_1')",
+                   farmer)
+        world.rows("INSERT INTO migration.photo_map (partner_id, status) VALUES (1, 'linked'), (2, 'linked'), (3, 'not_exported')")
+        world.rows("INSERT INTO migration.document_map (entity, gen1_record_id, gen1_storage_file_id, status) "
+                   "VALUES ('land', 11, 1, 'ok'), ('farmer', 1, 2, 'ok')")
+        code, out = world.health()
+        assert code == 3, out[-3000:]  # farmer 3's photo is not in Gen2, and nothing says it is on purpose
+        assert world.measured(PHOTOS, "farmer") == (2, 3, "RED")
+        assert world.measured(DOCUMENTS, "land") == (1, 1, "GREEN") and world.measured(DOCUMENTS, "farmer") == (1, 1, "GREEN")
+        assert world.measured(DOCUMENTS_NOT_IMAGES, "farmer")[0] == 1  # the PDF stays in Gen1
+        # a photo that cannot be shrunk has only its original archived: counted apart, not a loss
+        world.rows("UPDATE migration.photo_map SET status = 'no_gen2_photo' WHERE partner_id = 3")
+        world.health()
+        assert world.measured(PHOTOS, "farmer") == (2, 2, "GREEN") and world.measured(PHOTOS_BY_DECISION, "farmer")[0] == 1
+        # a link to a document row that is not there does not count
+        world.rows("DELETE FROM g2p_registry_documents WHERE document_id = 't-p1'")
+        world.rows("UPDATE g2p_register_lands SET certificate_storage_id = NULL WHERE internal_record_id = %s", land)
+        code, out = world.health()
+        assert code == 3
+        assert world.measured(PHOTOS, "farmer") == (1, 2, "RED")
+        assert world.measured(DOCUMENTS, "land") == (0, 1, "RED")
+    finally:
+        world.rows("DELETE FROM g2p_register_section_documents WHERE document_id LIKE 't-%'")
+        world.rows("DELETE FROM g2p_registry_documents WHERE document_id LIKE 't-%'")
+
+
+def test_typed_answers_with_no_place_in_gen2_are_counted_by_question(world):
+    """What an enumerator typed beside Other, with no field in Gen2 for it, is left out and reported: counted by question."""
+    world.farmers(4)
+    world.source("UPDATE res_partner SET additional_g2p_info = CASE id "
+                 "WHEN 1 THEN '{\"Land Kebele\": \"Typed K\"}'::jsonb WHEN 2 THEN '{\"Land Kebele\": \"Other K\", \"Zone\": \"Z\"}'::jsonb "
+                 "WHEN 3 THEN to_jsonb('not json'::text) END")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    world.health()
+    metric = "Typed answers left out: Gen2 has no place for them"
+    assert world.measured(metric) == (3, None, "AMBER")
+    assert world.measured(metric, "farmer", "Land Kebele")[0] == 2
+    assert world.measured(metric, "farmer", "(the whole answer: not readable)")[0] == 1
+    assert world.measured("Typed cooperative or union names left out on purpose", "membership")[0] == 0
+
+
+def test_the_summary_says_how_many_farmers_and_households_arrived(world):
+    """Fully: nothing left out for the farmer or their records. Partially: a value left out for a recorded reason.
+    A second row of a number the farmer has loses nothing."""
+    world.farmers(4)
+    world.household(900, 1, 2)
+    world.source("UPDATE g2p_phone_number SET phone_no = 'abc' WHERE id = 1")  # farmer 1: a number that cannot be read
+    world.source("INSERT INTO g2p_phone_number (id, partner_id, phone_no, phone_type) VALUES (900, 3, '+251911000003', 'other')")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    world.health()
+    farmers = lambda metric, split="": world.measured(f"Farmers {metric}", "farmer", split)  # noqa: E731
+    assert world.measured("Farmers in Gen1", "farmer", "")[0] == 4
+    assert (farmers("migrated fully")[0], farmers("migrated partially")[0], farmers("not migrated")[0]) == (3, 1, 0)
+    # the household has farmer 1 in it
+    assert (world.measured("Households in Gen1", "household", "")[0], world.measured("Households migrated partially", "household", "")[0],
+            world.measured("Households migrated fully", "household", "")[0]) == (1, 1, 0)
+    reason = "phone.phone_no: not a readable Ethiopian number"
+    assert world.measured("Why farmers are migrated partially", "farmer", reason)[0] == 1
+    ws = workbook(world)["Summary"]
+    assert ws["A5"].value == "Gen1 has 4 farmers: 3 in Gen2 completely, 1 in Gen2 with something left out, 0 not in Gen2."
+    assert ws["A6"].value == "Gen1 has 1 households: 0 in Gen2 completely, 1 in Gen2 with something left out, 0 not in Gen2."
+    text = [c.value for row in ws.iter_rows() for c in row if c.value is not None]
+    assert reason in text and "Values lost without a reason" in text

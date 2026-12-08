@@ -86,6 +86,11 @@ CREATE TABLE g2p_machinery (id integer PRIMARY KEY, name varchar);
 CREATE TABLE g2p_machinery_res_partner_rel (res_partner_id integer, g2p_machinery_id integer);
 CREATE TABLE g2p_finance_access (id integer PRIMARY KEY, name varchar);
 CREATE TABLE g2p_finance_access_res_partner_rel (res_partner_id integer, g2p_finance_access_id integer);
+CREATE TABLE ir_attachment (id serial PRIMARY KEY, res_model varchar, res_field varchar, res_id integer, store_fname varchar,
+  db_datas bytea, file_size integer);
+CREATE TABLE storage_file (id integer PRIMARY KEY, name varchar, relative_path varchar, file_size integer, checksum varchar,
+  mimetype varchar, active boolean DEFAULT true, to_delete boolean DEFAULT false, registrant_id integer, backend_id integer,
+  create_uid integer, create_date timestamp DEFAULT '2025-01-01');
 CREATE INDEX ON g2p_group_membership (individual);
 CREATE INDEX ON g2p_group_membership ("group");
 CREATE INDEX ON g2p_phone_number (partner_id);

@@ -184,7 +184,7 @@ farmer_profile/           the migration's code
   source.py                 reads farmer profile (Odoo) read-only: which farmers, and all their data
   transform.py              Odoo rows -> registry rows; every value it can't carry over becomes an issue
   codes.py                  Odoo values -> registry codes (gender, crops, income, land, ...)
-  geo.py                    old location codes -> P-codes, and their hierarchy
+  geo.py                    Gen 1 location codes -> Master Data units (one to one), and their hierarchy
   masterdata.py             loads Master Data's code lists and locations; only values it has are kept
   load.py                   runs the registry's hooks in memory, then COPY + INSERT, or writes migration.sql
   finalize.py               queues the functional ids and completion scores the registry generates
@@ -285,7 +285,7 @@ the Master Data Service, through the registry's own client
   is left empty, and reported as `dropped: not in Master Data (<LIST>)`. A list
   column, such as income sources, keeps the values Master Data has and drops
   the rest.
-- **Locations.** A location is migrated only if its P-code is in Master Data,
+- **Locations.** A location is migrated only if its Gen 1 code is a unit ID in Master Data (one to one),
   and its hierarchy is built from Master Data. If the kebele isn't there, the
   record is placed at its woreda, then zone, then region. A land's kebele that
   Master Data doesn't have is left empty.
@@ -757,9 +757,11 @@ Record history (`g2p_register_history_*`) is written after the load by
    - **Codes.** Odoo values go through the registry's code lists from the
      country pack (`openg2p-data`, at the commit the registry's db-seed pins:
      `OPENG2P_DATA_REF` in the Dockerfile).
-   - **Locations.** Old location codes become P-codes through the pack's
-     `id_map.csv`, after restoring the leading zeros Odoo dropped. A location
-     that doesn't map falls back to the next level up, and this is reported.
+   - **Locations.** Master Data's geography uses Gen 1's own codes as
+     unit IDs, so a Gen 1 location code maps one to one: it is the unit ID, exactly as
+     Gen 1 stores it (no padding, no `ET` prefix handling). It is used only when
+     Master Data has that unit at that level. A location that has none falls back to
+     the next level up, and this is reported.
    - **Issues.** A value that can't be carried over is left empty and recorded
      as an issue. Nothing is guessed.
 4. **Finish the rows.** `load.prepare` makes each row the registry's own
@@ -936,7 +938,7 @@ fill it in:
 | `TARGET_DSN` | The registry's database, in SQLAlchemy form (`postgresql+psycopg2://user:password@host:5432/db`) |
 | `MDS_API_URL`, `MDS_TOKEN_URL`, `MDS_CLIENT_ID`, `MDS_CLIENT_SECRET` | The Master Data Service the registry uses. See "Master Data decides what is migrated" above. |
 | `IDGEN_DSN` | The ID generator's database, in libpq form. Its user needs `SELECT`, `INSERT` and `UPDATE` on `id_pool_farmer`. See "Farmer IDs" above. |
-| `AUDIT_DSN` | Farmer profile's audit database, in libpq form, read-only. Only `history.py` uses it. See [Record history](#record-history). |
+| `AUDIT_DSN` | Farmer profile's audit database, in libpq form, read-only. `history.py` uses it, and `health.py` to count Gen1's changes against the archive (without it those two checks are NOT CHECKED). See [Record history](#record-history). |
 | `/out` | A volume for the run folders |
 
 ### Two ways to load

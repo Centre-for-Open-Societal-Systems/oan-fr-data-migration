@@ -623,7 +623,9 @@ class Transformer:
                 self.issue("dropped", "phone", p["id"], "phone_no", p["phone_no"], "not a readable Ethiopian number")
                 continue
             if any(o["phone_number"] == national for o in out):
-                self.issue("dropped", "phone", p["id"], "phone_no", p["phone_no"], "the farmer has this number already")
+                # a second row for a number the farmer has: no value is lost, the number is in Gen2 once
+                self.issue("skipped", "phone", p["id"], "phone_no", p["phone_no"],
+                           "the farmer has this number already: kept once")
                 continue
             first = not out
             kind = str(p["phone_type"] or "").lower()

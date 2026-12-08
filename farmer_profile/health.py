@@ -18,6 +18,7 @@ import collections
 import contextlib
 import dataclasses
 import io
+import os
 from pathlib import Path
 
 import psycopg2
@@ -25,12 +26,14 @@ from sqlalchemy import text
 
 from . import fieldmap as F
 from . import farmer_ids, source, tracking
+from . import history as H
 from .load import copy_data
 from .transform import FARM_INPUT_FIELDS, ID_TYPES, LARGE_PARCEL_HA, NOT_A_FARMER, WRITTEN_AS_OTHER, record_id
 
 SCHEMA_SQL = Path(__file__).resolve().parents[1] / "deploy" / "migration-report-schema.sql"
 GREEN, AMBER, RED, INFO, NOT_CHECKED = "GREEN", "AMBER", "RED", "INFO", "NOT CHECKED"
 RECONCILIATION, RUNS, QUALITY, IDS, SPLITS, VERIFY = ("Reconciliation", "Run health", "Quality", "IDs", "Splits", "Verify")
+SUMMARY = "Summary"  # numbers to know, for the first sheet: they have no target
 AREAS = (RECONCILIATION, RUNS, QUALITY, IDS)
 
 KINDS = {"farmer": "Farmer", "household": "Household", "member": "HouseholdMember", "phone": "FarmerPhone",
@@ -79,6 +82,32 @@ RULES = {"every Farmer links to a Household": "Farmers without their household",
          "every household has exactly one head member": "Households without exactly one head",
          "every farmer with a phone has exactly one primary number": "Farmers with phones, and not exactly one primary"}
 MADE = "Made for lone farmers"
+# Gen1's record history in Gen2 (history.py): (metric, its target). A blocking check each; all of them are
+# NOT CHECKED until history.py has run, since the history comes after the load.
+HISTORY_ARCHIVED = (("Gen1 changes archived", "g2p_change_log", "gen1_change_log"),
+                    ("Gen1 change lines archived", "g2p_change_log_line", "gen1_change_log_line"))
+HISTORY_REQUESTS = "Gen1 update requests archived"
+HISTORY_ZERO = ("Archived change lines nobody used", "Archived changes linked to a record that is not migrated",
+                "Records with no history", "History versions missing in Gen2", "Newest history version is not the record")
+HISTORY_VERSIONS = "History versions written"
+FAYDA_SHAPE = "^([0-9]{12}|[0-9]{16})$"  # Gen2 accepts only these (FIN 12, FAN 16)
+# Photos and documents (gen1-photos-to-garage, minio-to-garage): counted here, in Gen1 and in Gen2
+PHOTOS = "Gen1 photos that are in Gen2"
+PHOTOS_BY_DECISION = "Gen1 photos not carried: only the original is archived"
+DOCUMENTS = "Gen1 documents that are in Gen2"
+DOCUMENTS_NOT_IMAGES = "Gen1 documents left in Gen1: not an image"
+IMAGE = "lower(coalesce(f.mimetype, '')) LIKE 'image/%'"
+# The many-valued answers Gen1 keeps in a link table, as (model, field) -> (table, the column holding the record's id):
+# the way transform.py's source reads them. A record counts once, whatever the number of values.
+LINKED = {("res.partner", "hh_income_type"): ("g2p_hh_income_res_partner_rel", "res_partner_id"),
+          ("res.partner", "crop_water_sources"): ("crop_water", "crop_water_source_rel"),
+          ("res.partner", "livestock_water_sources"): ("livestock_water", "livestock_water_source_rel"),
+          ("res.partner", "type_of_machinery"): ("g2p_machinery_res_partner_rel", "res_partner_id"),
+          ("res.partner", "finance_accesses"): ("g2p_finance_access_res_partner_rel", "res_partner_id"),
+          ("g2p.crop.information", "illness_type"): ("g2p_crop_information_g2p_illness_type_rel",
+                                                     "g2p_crop_information_id"),
+          ("g2p.livestock.information", "illness_type"): ("g2p_illness_type_g2p_livestock_information_rel",
+                                                          "g2p_livestock_information_id")}
 # The farmer's columns that make a MembershipDetails record (the three lists are columns holding a list item's id)
 MEMBERSHIP_COLUMNS = ("is_member_of_primary_cooperative", "primary_cooperatives", "is_member_of_cooperative_union",
                       "cooperative_unions", "is_member_in_farmer_cluster", "role_in_farmer_cluster", "primary_commodity")
@@ -86,6 +115,15 @@ MEMBERSHIP_COLUMNS = ("is_member_of_primary_cooperative", "primary_cooperatives"
 FARM_INPUT_LISTS = (("crop_water", "crop_water_source_rel"), ("livestock_water", "livestock_water_source_rel"),
                     ("g2p_machinery_res_partner_rel", "res_partner_id"),
                     ("g2p_finance_access_res_partner_rel", "res_partner_id"))
+
+
+def _filled(name, data_type):
+    """Gen1's records with an answer in this column. A yes/no stored as a real boolean counts when it is false too:
+    an answer of "no" is an answer."""
+    from .inventory import _count_expr
+    if data_type == "boolean":
+        return f'count(x."{name}")'
+    return _count_expr(name, data_type)
 
 
 @dataclasses.dataclass
@@ -244,6 +282,7 @@ class Health:
         self.quality()
         self.ids()
         self.numbers_reserved()
+        self.summary()
         return self.measures
 
     # -- Gen1's records, in temporary tables beside the registry's -----------------------
@@ -312,7 +351,8 @@ class Health:
                            f"WHERE r.partner_id = p.id AND t.name = '{t}' ORDER BY r.id LIMIT 1)")
         self.copy("h_person", f"""
             SELECT p.id, reg.name, src.name, coalesce(p.state, '(none)'), {farmer_ids.trimmed_sql('p.farmer_id')},
-                   nullif(replace({first('UID')}, ' ', ''), ''), nullif(replace({first('FAN')}, ' ', ''), ''),
+                   nullif(regexp_replace({first('UID')}, '\\s+', '', 'g'), ''),
+                   nullif(regexp_replace({first('FAN')}, '\\s+', '', 'g'), ''),
                    nullif({first('RID')}, ''), nullif({first('Farmer ODK ACK ID')}, ''),
                    nullif({first('Mavuno Farmer ID')}, ''),
                    (SELECT count(*) FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type
@@ -525,6 +565,8 @@ class Health:
         self.structure()
         self.required()
         self.shared()
+        self.record_history()
+        self.record_files()
         for value, n in self.rows(f"""
                 SELECT coalesce(p.state, '(none)') || ' -> ' || coalesce(r.record_status, '(none)'), count(*)
                   FROM migration.migrated_record m JOIN {self.tables['farmer']} r ON r.internal_record_id = m.gen2_id
@@ -571,23 +613,24 @@ class Health:
                 "farm_inputs": ("res.partner", "res_partner"), "membership": ("res.partner", "res_partner")}
         # the last two Gen2 fills itself, also where Gen1 has nothing
         skip = {"link_internal_record_id", "created_at", "last_approved_at", "country_code", "functional_record_id",
-                "record_status"}
+                "record_status",
+                # the migration works these out when Gen1 has no answer (mapping sheet, Farmer tab)
+                "has_national_id", "is_farmer", "is_household_head"}
         with self.conn.cursor() as cur:
             cur.execute("SELECT table_name, column_name, data_type FROM information_schema.columns "
                         "WHERE table_schema = 'public' AND table_name = ANY(%s)", ([t for _, t in gen1.values()],))
             have = {(t, c): d for t, c, d in cur.fetchall()}
-        from .inventory import _count_expr
         for kind, (model, table) in gen1.items():
             register = KINDS[kind]
             columns = getattr(self.models, f"G2PRegister{register}").__table__.columns
             pairs = []
             for (m, name), entry in F.SOURCE.items():
                 mine = [t.split(".")[1] for t in entry["targets"] if t.startswith(register + ".")]
-                if m != model or entry["status"] != F.MIGRATED or not mine or (table, name) not in have:
+                if m != model or entry["status"] != F.MIGRATED or not mine \
+                        or ((table, name) not in have and (m, name) not in LINKED):
                     continue
                 column = mine[0]
-                if column in skip or column not in columns or len(F.sources_of(register, column)) > 1 \
-                        or str(columns[column].type).upper() == "BOOLEAN":
+                if column in skip or column not in columns or len(F.sources_of(register, column)) > 1:
                     continue
                 pairs.append((name, column))
             if not pairs:
@@ -602,14 +645,34 @@ class Health:
                   JOIN migration.household_progress p ON p.household_key = m.household_key AND p.status = 'LOADED'
                  WHERE m.kind = ANY(%s) AND m.removed_run_id IS NULL""",
                              ([kind, "solo_member"] if kind == "member" else [kind],))
-            left = [_count_expr(name, have[(table, name)]) for name, _ in pairs]
+            plain = [name for name, _ in pairs if (table, name) in have]
+            linked = [(name, *LINKED[(model, name)]) for name, _ in pairs if (table, name) not in have]
+            with self.conn.cursor() as cur:  # Gen1's database, not the registry's
+                present = []
+                for name, link, owner in linked:
+                    cur.execute("SELECT to_regclass(%s) IS NOT NULL", (f'public."{link}"',))
+                    if cur.fetchone()[0]:
+                        present.append((name, link, owner))
+                    else:
+                        self.log.warning("Gen1 has no table %s: %s is not counted", link, name)
+            linked = present
+            counted = {name for name in plain} | {name for name, _, _ in linked}
+            pairs = [(name, column) for name, column in pairs if name in counted]
+            if not pairs:
+                continue
+            left = [_filled(name, have[(table, name)]) for name in plain]
             right = [f"count(nullif(nullif(nullif(nullif(btrim(x.\"{c}\"::text), ''), 'null'), '[]'), '{{}}'))" for _, c in pairs]
             for i in range(0, len(rows), 20000):
                 some = rows[i:i + 20000]
                 with self.conn.cursor() as cur:
-                    cur.execute(f"SELECT {', '.join(left)} FROM {table} x WHERE x.id = ANY(%s)", ([r[0] for r in some],))
-                    for (name, _), n in zip(pairs, cur.fetchone()):
-                        totals[(name, 1)] += n
+                    if plain:
+                        cur.execute(f"SELECT {', '.join(left)} FROM {table} x WHERE x.id = ANY(%s)", ([r[0] for r in some],))
+                        for name, n in zip(plain, cur.fetchone()):
+                            totals[(name, 1)] += n
+                    for name, link, owner in linked:  # the records that have at least one value
+                        cur.execute(f'SELECT count(DISTINCT r."{owner}") FROM "{link}" r WHERE r."{owner}" = ANY(%s)',
+                                    ([r[0] for r in some],))
+                        totals[(name, 1)] += cur.fetchone()[0]
                 got = self.rows(f"SELECT {', '.join(right)} FROM {self.tables[kind]} x WHERE x.internal_record_id = ANY(%s)",
                                 ([r[1] for r in some],))[0]
                 for (name, _), n in zip(pairs, got):
@@ -634,6 +697,89 @@ class Health:
                              split_by="Field", split_value=f"{name} -> {column}")
             self.zero(QUALITY, "Values lost without a reason", unexplained, record_type=kind)
 
+    def record_history(self):
+        """Gen1's record history, in Gen2, counted here from farmer profile's audit database and from the
+        registry: not from what history.py said. Nothing is measured until history.py has run (it comes after
+        the load): every check is NOT CHECKED then. Once it has, a check that fails is RED."""
+        have = self.one("SELECT to_regclass('migration.history_version') IS NOT NULL "
+                        "AND to_regclass('migration.gen1_change_log') IS NOT NULL")
+        ran = have and self.one("SELECT EXISTS (SELECT 1 FROM migration.history_version) "
+                                "OR EXISTS (SELECT 1 FROM migration.gen1_change_log)")
+        audit = self.audit() if ran else None
+        archived = [(metric, gen1) for metric, gen1, _ in HISTORY_ARCHIVED]
+        if not ran or audit is None:
+            for metric, _ in archived:
+                self.add(QUALITY, metric, result=NOT_CHECKED, target="100%", blocking=True)
+        if not ran:
+            self.add(QUALITY, HISTORY_REQUESTS, result=NOT_CHECKED, target="100%", blocking=True)
+            for metric in HISTORY_ZERO:
+                self.add(QUALITY, metric, result=NOT_CHECKED, target="0", blocking=True)
+            for kind in KINDS:
+                self.add(QUALITY, HISTORY_VERSIONS, 0, record_type=kind)
+            self.log.warning("history.py has not run: the record history is not checked")
+            return
+        try:
+            if audit is not None:
+                for (metric, gen1), (_, _, mine) in zip(archived, HISTORY_ARCHIVED):
+                    self.all_of(QUALITY, metric, self.one(f"SELECT count(*) FROM migration.{mine}"),
+                                H.one(audit, f"SELECT count(*) FROM {gen1}"), blocking=True)
+        finally:
+            if audit is not None:
+                audit.close()
+        in_gen1 = H.one(self.conn, "SELECT count(*) FROM res_partner_change_request") \
+            if H.table_exists(self.conn, "public", "res_partner_change_request") else 0
+        self.all_of(QUALITY, HISTORY_REQUESTS, self.one("SELECT count(*) FROM migration.gen1_change_request"), in_gen1,
+                    blocking=True)
+        try:
+            problems, counts = H.check(self.raw, H.registers(self.raw))
+        except H.SetupError as exc:
+            self.log.warning("%s: the record history is not checked", exc)
+            for metric in HISTORY_ZERO[2:]:
+                self.add(QUALITY, metric, result=NOT_CHECKED, target="0", blocking=True)
+            problems, counts = None, {}
+        # every line of a loaded household's archived changes was made something of (history.check's own list is cut
+        # at 1000, which is not a count)
+        self.zero(QUALITY, HISTORY_ZERO[0], self.one("""
+            SELECT count(DISTINCT ln.gen1_line_id) FROM migration.gen1_change_log_line ln
+              JOIN migration.gen1_change_log lg ON lg.gen1_log_id = ln.gen1_log_id
+              JOIN migration.migrated_record m ON m.gen2_id = lg.gen2_id
+              JOIN migration.household_progress p ON p.household_key = m.household_key AND p.status = 'LOADED'
+             WHERE lg.status = 'linked' AND ln.used IS NULL"""), blocking=True)
+        self.zero(QUALITY, HISTORY_ZERO[1], self.one("""
+            SELECT count(*) FROM migration.gen1_change_log c WHERE c.status = 'linked' AND NOT EXISTS
+              (SELECT 1 FROM migration.migrated_record m WHERE m.gen2_id = c.gen2_id)"""), blocking=True)
+        kind_of = {r: k for k, r in KINDS.items()}
+        by = collections.Counter()
+        for part, what, _, detail in problems or ():
+            if part != "version":
+                continue
+            metric = HISTORY_ZERO[2] if detail.startswith("no history") else HISTORY_ZERO[3] \
+                if detail == "history_row_missing" else HISTORY_ZERO[4]
+            by[(metric, what)] += 1
+        for metric in HISTORY_ZERO[2:] if problems is not None else ():
+            self.zero(QUALITY, metric, sum(n for (m, _), n in by.items() if m == metric), blocking=True)
+            for (m, register), n in sorted(by.items()):
+                if m == metric:
+                    self.add(QUALITY, metric, n, record_type=kind_of[register], split_by="Register", split_value=register)
+        for register, kind in ((r, k) for k, r in KINDS.items()):
+            # not counted when the registry's history tables could not be read
+            self.add(QUALITY, HISTORY_VERSIONS, counts.get(f"versions {register}", None if problems is None else 0),
+                     record_type=kind)
+
+    def audit(self):
+        """A connection to farmer profile's audit database, or None (and why, in the log)."""
+        if not os.environ.get("AUDIT_DSN"):
+            self.log.warning("AUDIT_DSN is not set: Gen1's change log is not counted")
+            return None
+        try:
+            conn = psycopg2.connect(os.environ["AUDIT_DSN"])
+            conn.set_session(readonly=True)
+            H.require_audit(conn)
+            return conn
+        except (psycopg2.Error, H.SetupError) as exc:
+            self.log.warning("the audit database cannot be read (%s): Gen1's change log is not counted", type(exc).__name__)
+            return None
+
     def issues(self):
         """What the migration left out or moved, by its reason: the reasons are its own words, and
         those that hold a value are cut before it."""
@@ -652,6 +798,20 @@ class Health:
         self.zero(QUALITY, metric, sum(n for _, _, n in other))
         for entity, field, n in other:
             self.add(QUALITY, metric, n, record_type=entity, split_by="Field", split_value=field)
+        # the free-text answers of additional_g2p_info (what an enumerator typed beside "Other") that have no
+        # place in Gen2, by question: left out, and reported
+        typed = self.rows("SELECT field, count(*) FROM migration.issue WHERE status = 'OPEN' AND severity = 'dropped' "
+                          "AND entity = 'farmer' AND (field = 'additional_g2p_info' OR field LIKE %s) "
+                          "GROUP BY 1 ORDER BY 2 DESC, 1", ("additional_g2p_info.%",))
+        metric = "Typed answers left out: Gen2 has no place for them"
+        self.zero(QUALITY, metric, sum(n for _, n in typed))
+        for field, n in typed:
+            self.add(QUALITY, metric, n, record_type="farmer", split_by="Question",
+                     split_value=field.split(".", 1)[1] if "." in field else "(the whole answer: not readable)")
+        # a cooperative or union name typed beside a list answer that is not "Other": the pick is the name, on purpose
+        self.add(QUALITY, "Typed cooperative or union names left out on purpose", self.one(
+            "SELECT count(*) FROM migration.issue WHERE status = 'OPEN' AND severity = 'dropped' "
+            "AND entity = 'membership' AND field LIKE %s", ("additional_g2p_info.%",)), record_type="membership")
         count = lambda where, *p: self.one(  # noqa: E731
             "SELECT count(*) FROM migration.issue WHERE status = 'OPEN' AND " + where, p or None)
         for metric, where in (
@@ -661,7 +821,7 @@ class Health:
                 self.add(QUALITY, metric, count(where + " AND entity = %s", entity), record_type=entity)
         for metric, where, params in (
                 ("Phone numbers left out: not readable", "entity = 'phone' AND reason LIKE %s", ("not a readable%",)),
-                ("Phone numbers left out: the farmer has it already", "entity = 'phone' AND reason LIKE %s", ("the farmer has%",)),
+                ("Phone numbers merged: the farmer has it already", "entity = 'phone' AND reason LIKE %s", ("the farmer has%",)),
                 ("Map shapes left out", "field = 'polygon_data' AND severity = 'dropped'", ()),
                 ("Lands and crops left out: not a farmer", "entity IN ('land', 'crop') AND severity = 'skipped' "
                  "AND reason = %s", (NOT_A_FARMER,)),
@@ -734,14 +894,13 @@ class Health:
                 f"WHERE m.kind = 'farmer' AND h.status = 'LOADED' AND NOT {self.edited('farmer', 'r')}")
         for metric, gen1, same_as, blocking in (
                 ("Gen1 Farmer IDs that arrived unchanged", "p.legacy_number", "= r.functional_record_id", True),
-                # written with or without spaces
-                ("Fayda IDs (UID or FAN) that arrived", "coalesce(p.uid, p.fan)", None, False),
                 ("RIDs that arrived", "p.rid", "= r.rid", False),
                 ("ODK farmer IDs that arrived", "p.odk", "= r.odk_farmer_id", False),
                 ("Mavuno Farmer IDs that arrived", "p.mavuno", "= r.pula_id", False)):
-            same = f"{gen1} {same_as}" if same_as else "replace(r.foundational_id, ' ', '') IN (p.uid, p.fan)"
+            same = f"{gen1} {same_as}"
             same, all_ = self.rows(f"SELECT count(*) FILTER (WHERE {same}), count({gen1}) {base}")[0]
             self.all_of(IDS, metric, same, all_, blocking=blocking, record_type="farmer")
+        self.fayda_ids(base)
         lost = self.one(f"SELECT count(*) FILTER (WHERE p.uid IS NOT NULL AND p.fan IS NOT NULL) {base}")
         self.add(IDS, "FANs not carried: the farmer has a UID too", lost, record_type="farmer")
         other = self.one(f"SELECT coalesce(sum(p.other_ids), 0) {base}")
@@ -761,6 +920,161 @@ class Health:
               JOIN migration.household_progress h ON h.household_key = m.household_key
              WHERE m.kind = 'land' AND h.status = 'LOADED' AND NOT {self.edited('land', 'r')}""")[0]
         self.all_of(IDS, "Land IDs that arrived", same, all_, record_type="land")
+
+    def fayda_ids(self, farmers):
+        """Gen1's Fayda IDs (UID, else FAN), for the farmers and for the household members. Gen2 takes only
+        12 or 16 digits (the migration's rule, written again here so that this is a check): one that is
+        valid must have arrived, and one that is not is left out, which stays red until it is put right in
+        Gen1 or signed off. farmers: the FROM and WHERE of the migrated farmers."""
+        expected = (f"coalesce(CASE WHEN p.uid ~ '{FAYDA_SHAPE}' THEN p.uid END, "
+                    f"CASE WHEN p.fan ~ '{FAYDA_SHAPE}' THEN p.fan END)")
+        # a household member carries their person's IDs; a person with no farmer record is a member only
+        members = ("FROM migration.migrated_record m LEFT JOIN h_gen1 g ON m.kind = 'member' AND g.kind = 'member' "
+                   "AND g.odoo_id = m.odoo_id JOIN h_person p ON p.farmer_id = coalesce(g.farmer_id, m.odoo_id) "
+                   f"JOIN {self.tables['member']} r ON r.internal_record_id = m.gen2_id "
+                   "JOIN migration.household_progress h ON h.household_key = m.household_key "
+                   "WHERE m.kind IN ('member', 'solo_member') AND m.removed_run_id IS NULL AND h.status = 'LOADED' "
+                   f"AND NOT {self.edited('member', 'r')}")
+        for kind, base in (("farmer", farmers), ("member", members)):
+            same, all_ = self.rows(f"SELECT count(*) FILTER (WHERE replace(r.foundational_id, ' ', '') = {expected}), "
+                                   f"count({expected}) {base}")[0]
+            self.all_of(IDS, "Fayda IDs (UID or FAN) that arrived", same, all_, blocking=True, record_type=kind)
+            bad, held = self.rows(
+                f"SELECT count(*) FILTER (WHERE p.uid !~ '{FAYDA_SHAPE}') + count(*) FILTER (WHERE p.fan !~ '{FAYDA_SHAPE}'), "
+                f"count(p.uid) + count(p.fan) {base}")[0]
+            self.zero(IDS, "Gen1 Fayda IDs left out: not 12 or 16 digits", int(bad), int(held), blocking=True,
+                      record_type=kind)
+
+    def migrated(self, kind, ids):
+        """Of Gen1's records (Odoo ids), those the migration has in Gen2."""
+        found = set()
+        for i in range(0, len(ids), 20000):
+            found.update(r[0] for r in self.rows(
+                "SELECT odoo_id FROM migration.migrated_record WHERE kind = %s AND removed_run_id IS NULL "
+                "AND odoo_id = ANY(%s)", (kind, ids[i:i + 20000])))
+        return found
+
+    def record_files(self):
+        """Gen1's photos and documents against Gen2's, counted here: of the farmers (lands) the migration has,
+        how many have a photo (a certificate, a document) in Gen1, and how many have it in Gen2. Not from the
+        tools' maps, which only say which are left out on purpose. Gen2 counts only a link to a document row
+        that is there. Nothing is measured until the tool has run (it comes after the load): NOT CHECKED then."""
+        def ran(table):
+            return self.one("SELECT to_regclass('public.g2p_registry_documents') IS NOT NULL "
+                            f"AND to_regclass('migration.{table}') IS NOT NULL") \
+                and self.one(f"SELECT EXISTS (SELECT 1 FROM migration.{table})")
+        if ran("photo_map") and H.table_exists(self.conn, "public", "ir_attachment"):
+            self.photos()
+        else:
+            self.add(QUALITY, PHOTOS, result=NOT_CHECKED, target="100%", blocking=True, record_type="farmer")
+            self.add(QUALITY, PHOTOS_BY_DECISION, 0, record_type="farmer")
+            self.log.warning("gen1-photos-to-garage has not run (or Gen1 has no ir_attachment): the photos are not checked")
+        if ran("document_map") and H.table_exists(self.conn, "public", "storage_file"):
+            self.documents()
+        else:
+            for kind in ("land", "farmer"):
+                self.add(QUALITY, DOCUMENTS, result=NOT_CHECKED, target="100%", blocking=True, record_type=kind)
+                self.add(QUALITY, DOCUMENTS_NOT_IMAGES, 0, record_type=kind)
+            self.log.warning("minio-to-garage has not run (or Gen1 has no storage_file): the documents are not checked")
+
+    def photos(self):
+        with self.conn.cursor() as cur:  # a farmer's image_1920 attachment that holds data: no bytes are read
+            cur.execute("SELECT DISTINCT a.res_id FROM ir_attachment a WHERE a.res_model = 'res.partner' "
+                        "AND a.res_field = 'image_1920' AND (a.store_fname IS NOT NULL OR a.db_datas IS NOT NULL)")
+            ids = [r[0] for r in cur.fetchall()]
+        expected = got = decided = 0
+        for i in range(0, len(ids), 20000):
+            e, g, d = self.rows(f"""
+                SELECT count(*), count(d.document_id),
+                       count(*) FILTER (WHERE d.document_id IS NULL AND pm.status = 'no_gen2_photo')
+                  FROM migration.migrated_record m JOIN {self.tables['farmer']} f ON f.internal_record_id = m.gen2_id
+                  LEFT JOIN public.g2p_registry_documents d ON d.document_id = f.record_image_document_id
+                  LEFT JOIN migration.photo_map pm ON pm.partner_id = m.odoo_id
+                 WHERE m.kind = 'farmer' AND m.removed_run_id IS NULL AND m.odoo_id = ANY(%s)""", (ids[i:i + 20000],))[0]
+            expected, got, decided = expected + e, got + g, decided + d
+        self.all_of(QUALITY, PHOTOS, got, expected - decided, blocking=True, record_type="farmer")
+        self.add(QUALITY, PHOTOS_BY_DECISION, decided, record_type="farmer")
+
+    def documents(self):
+        """Land certificates (the land's certificate_storage_id) and farmers' documents (their section documents):
+        files that are active, not to be deleted, and an image. A file that is not an image stays in Gen1."""
+        keep = f"f.active AND NOT coalesce(f.to_delete, false) AND {IMAGE}"
+        left = f"f.active AND NOT coalesce(f.to_delete, false) AND NOT ({IMAGE})"
+        with self.conn.cursor() as cur:
+            cur.execute(f"SELECT l.id, {keep} FROM g2p_land_information l JOIN storage_file f ON f.id = l.land_certificate "
+                        f"WHERE f.active AND NOT coalesce(f.to_delete, false)")
+            lands = cur.fetchall()
+            cur.execute(f"SELECT f.registrant_id, {keep} FROM storage_file f WHERE f.registrant_id IS NOT NULL "
+                        "AND f.active AND NOT coalesce(f.to_delete, false)")
+            files = cur.fetchall()
+        mine = self.migrated("land", [i for i, _ in lands])
+        wanted = [i for i, image in lands if image and i in mine]
+        got = 0
+        for i in range(0, len(wanted), 20000):
+            got += self.one(f"""
+                SELECT count(*) FROM migration.migrated_record m JOIN {self.tables['land']} l ON l.internal_record_id = m.gen2_id
+                  JOIN public.g2p_registry_documents d ON d.document_id = l.certificate_storage_id
+                 WHERE m.kind = 'land' AND m.removed_run_id IS NULL AND m.odoo_id = ANY(%s)""", (wanted[i:i + 20000],))
+        self.all_of(QUALITY, DOCUMENTS, got, len(wanted), blocking=True, record_type="land")
+        self.add(QUALITY, DOCUMENTS_NOT_IMAGES, sum(1 for i, image in lands if not image and i in mine), record_type="land")
+        owners = self.migrated("farmer", sorted({i for i, _ in files}))
+        wanted = sorted({i for i, image in files if image and i in owners})
+        total = sum(1 for i, image in files if image and i in owners)
+        got = 0
+        for i in range(0, len(wanted), 20000):
+            got += self.one(f"""
+                SELECT count(*) FROM migration.migrated_record m
+                  JOIN public.g2p_register_section_documents sd ON sd.internal_record_id = m.gen2_id
+                  JOIN public.g2p_registry_documents d ON d.document_id = sd.document_id
+                 WHERE m.kind = 'farmer' AND m.removed_run_id IS NULL AND m.odoo_id = ANY(%s)""", (wanted[i:i + 20000],))
+        self.all_of(QUALITY, DOCUMENTS, got, total, blocking=True, record_type="farmer")
+        self.add(QUALITY, DOCUMENTS_NOT_IMAGES, sum(1 for i, image in files if not image and i in owners), record_type="farmer")
+
+    def summary(self):
+        """The migration in a few numbers for someone who reads nothing else: of Gen1's farmers (and households), how
+        many are in Gen2 completely, with something left out for a recorded reason, or not at all. Completely: no
+        value of the farmer or of their records (phones, lands, crops, livestock, member, farm inputs, membership)
+        was left out. A value lost without a reason is not in this count: it is the check 'Values lost without a
+        reason' (Quality), which should be 0."""
+        self.cur.execute("""
+            CREATE TEMP TABLE h_partial ON COMMIT DROP AS
+            SELECT DISTINCT g.farmer_id FROM migration.issue i
+              JOIN h_gen1 g ON g.kind = CASE i.entity WHEN 'household_member' THEN 'farmer' ELSE i.entity END
+                           AND g.odoo_id::text = i.odoo_id
+             WHERE i.status = 'OPEN' AND i.severity = 'dropped' AND g.farmer_id IS NOT NULL;
+            CREATE TEMP TABLE h_partial_key ON COMMIT DROP AS
+            SELECT u.key FROM h_farmer_unit u JOIN h_partial p ON p.farmer_id = u.farmer_id
+            UNION SELECT u.key FROM h_household_unit u JOIN migration.issue i ON i.entity = 'household'
+                       AND i.odoo_id = u.household_id::text AND i.status = 'OPEN' AND i.severity = 'dropped'""")
+        for kind, name, partial in (("farmer", "Farmers", "c.odoo_id IN (SELECT farmer_id FROM h_partial)"),
+                                    ("household", "Households", "c.key IN (SELECT key FROM h_partial_key)")):
+            groups = {grp: (n, p) for grp, n, p in self.rows(
+                f"SELECT c.grp, count(*), count(*) FILTER (WHERE {partial}) FROM h_class c WHERE c.kind = %s GROUP BY 1", (kind,))}
+            # what Gen1 has now: not the records out of scope, nor those set inactive since
+            universe = sum(n for grp, (n, _) in groups.items() if grp not in ("out_of_scope", "removed", "still_active"))
+            loaded, with_reason = groups.get("loaded", (0, 0))
+            self.add(SUMMARY, f"{name} in Gen1", universe, record_type=kind)
+            self.add(SUMMARY, f"{name} migrated fully", loaded - with_reason, universe, record_type=kind)
+            self.add(SUMMARY, f"{name} migrated partially", with_reason, universe, record_type=kind)
+            self.add(SUMMARY, f"{name} not migrated", universe - loaded, universe, record_type=kind)
+            for grp in ("failed", "not_added", "left_out", "not_reached", "unexplained"):
+                if groups.get(grp, (0, 0))[0]:
+                    self.add(SUMMARY, f"{name} not migrated", groups[grp][0], universe, record_type=kind,
+                             split_by="Why", split_value=GROUPS[grp])
+            if kind == "farmer":
+                # why: the reasons, by the farmers that have one (a farmer with two values left out for one reason counts once)
+                reasons = self.rows("""
+                    SELECT i.entity || '.' || i.field || ': ' || split_part(i.reason, ':', 1), count(DISTINCT g.farmer_id)
+                      FROM migration.issue i
+                      JOIN h_gen1 g ON g.kind = CASE i.entity WHEN 'household_member' THEN 'farmer' ELSE i.entity END
+                                   AND g.odoo_id::text = i.odoo_id
+                      JOIN h_class c ON c.kind = 'farmer' AND c.odoo_id = g.farmer_id AND c.grp = 'loaded'
+                     WHERE i.status = 'OPEN' AND i.severity = 'dropped' AND g.farmer_id IS NOT NULL
+                     GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 12""")
+                self.add(SUMMARY, "Why farmers are migrated partially", with_reason, record_type=kind)
+                for reason, n in reasons:
+                    self.add(SUMMARY, "Why farmers are migrated partially", n, with_reason, record_type=kind,
+                             split_by="Reason", split_value=reason)
 
     def numbers_reserved(self):
         """Gen1's numbers and Gen2's ID generator (farmer_ids.py): none can be given to someone else."""
