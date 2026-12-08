@@ -793,9 +793,9 @@ These are reported per record, so each can be revisited:
 - **Crops, livestock and farm inputs.** They belong to the farmer, in Gen2 as
   in farmer profile, so a farmer with no land keeps their crops. Each
   `g2p.livestock.information` record is a Livestock record; its head count is
-  kept as it is, 0 included. Gen2 keeps one disease per animal record: the
-  first with a `LIVESTOCK_DISEASE` code (else `LIVESTOCK_DISEASE_OTHER_DISEASE`),
-  the others are reported. Farm inputs are the farmer's answers on inputs,
+  kept as it is, 0 included. Each record keeps all distinct
+  `LIVESTOCK_DISEASE` codes. Unknown diseases use `LIVESTOCK_DISEASE_OTHER_DISEASE`
+  and are reported. Farm inputs are the farmer's answers on inputs,
   water, machinery, irrigation and finance: one FarmInputs record for a farmer
   who answered any of them, with the farmer's Odoo id. The answers farmer
   profile has on households (groups) are not migrated.
@@ -830,10 +830,10 @@ These are reported per record, so each can be revisited:
   in Ge'ez script, or names without a language) is reported as "check".
 - **IDs.** Each Gen1 ID type has its Gen2 column: UID or FAN (below), RID
   `rid`, the ODK ack ids `odk_farmer_id` and `odk_member_id`, Mavuno Farmer ID
-  `pula_id`. An ID of any other type (PSUT) has no column: it is reported as
+  `pula_id`, and PSUT `psut` (free text up to 100 characters). Other types are reported as
   "dropped", naming the type, never the value. A person who is not a farmer has
   only a household member record, with columns for the Fayda ID and
-  `odk_member_id`: their RID, ODK farmer ID or Mavuno Farmer ID is reported the
+  `odk_member_id`: their RID, ODK farmer ID, Mavuno Farmer ID or PSUT is reported the
   same way. A person with two different IDs
   of one type keeps the first, and is reported as "check".
 - **Record status.** Every Odoo state is migrated, kept in `legacy_state`.
@@ -855,9 +855,8 @@ These are reported per record, so each can be revisited:
   a value that is not is left out and reported, and the FAN is used when the
   UID is not valid. `national_id_masked` is twelve `*` and its last four
   digits.
-- **Crop disease.** The registry's `INFESTATION_AGENT` list is coarser than
-  farmer profile's diseases. A disease without an agent of its own becomes
-  `AGENT_OTHER`, and its name is reported.
+- **Crop disease.** Each crop keeps all distinct `INFESTATION_AGENT` codes.
+  A disease without its own code becomes `AGENT_OTHER` and its name is reported.
 
 ### Not migrated yet
 

@@ -218,8 +218,8 @@ g2p.group.membership | create_date | M | HouseholdMember.created_at | the farmer
 g2p.group.membership | write_date | M | HouseholdMember.last_approved_at | the farmer's dates
 
 g2p.reg.id | partner_id | M | Farmer.foundational_id, HouseholdMember.foundational_id |
-g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, HouseholdMember.foundational_id, HouseholdMember.odk_member_id | UID (FIN) else FAN: foundational_id, without spaces, 12 or 16 digits (else reported, left out); RID: rid; ODK ack ids; Mavuno Farmer ID: pula_id. Any other type (PSUT) has no column: reported, dropped. A second, different ID of one type: the first kept, reported
-g2p.reg.id | value | M | Farmer.foundational_id, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, HouseholdMember.foundational_id, HouseholdMember.odk_member_id |
+g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.odk_member_id | UID (FIN) else FAN: foundational_id, without spaces, 12 or 16 digits (else reported, left out); RID: rid; ODK ack ids; Mavuno Farmer ID: pula_id. PSUT: psut, up to 100 characters. Other types without a column are reported. A second, different ID of one type: the first kept, reported
+g2p.reg.id | value | M | Farmer.foundational_id, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.odk_member_id |
 g2p.reg.id | status | N | | an id's status has no column (README)
 g2p.reg.id | expiry_date | N | | an id's expiry has no column (README)
 g2p.reg.id | description | N | |
@@ -267,7 +267,7 @@ g2p.crop.information | season | M | Crop.season | CROP_SEASON
 g2p.crop.information | collected_gc | M | Crop.planted_date |
 g2p.crop.information | collected_ec | M | Crop.planted_date_ec | computed from collected_gc when empty
 g2p.crop.information | is_diseased | M | Crop.is_diseased | yes/no
-g2p.crop.information | illness_type | M | Crop.disease_type |
+g2p.crop.information | illness_type | M | Crop.disease_type | distinct INFESTATION_AGENT codes, unknown diseases reported as AGENT_OTHER
 g2p.crop.information | create_date | M | Crop.created_at |
 g2p.crop.information | create_uid | M | Crop.created_by | the user's login
 g2p.crop.information | write_date | M | Crop.last_approved_at |
@@ -279,7 +279,7 @@ g2p.livestock.information | season | M | Livestock.season | CROP_SEASON
 g2p.livestock.information | collected_gc | M | Livestock.collected_date |
 g2p.livestock.information | collected_ec | M | Livestock.collected_date_ec | computed from collected_gc when empty
 g2p.livestock.information | is_diseased | M | Livestock.is_diseased | yes/no
-g2p.livestock.information | illness_type | M | Livestock.disease_type | LIVESTOCK_DISEASE; Gen2 keeps one: the first with a code, the others reported
+g2p.livestock.information | illness_type | M | Livestock.disease_type | distinct LIVESTOCK_DISEASE codes, unknown diseases reported as LIVESTOCK_DISEASE_OTHER_DISEASE
 g2p.livestock.information | create_date | M | Livestock.created_at |
 g2p.livestock.information | create_uid | M | Livestock.created_by | the user's login
 g2p.livestock.information | write_date | M | Livestock.last_approved_at |

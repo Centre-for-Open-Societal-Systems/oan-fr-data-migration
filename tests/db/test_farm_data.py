@@ -68,4 +68,24 @@ def test_the_ids_a_household_member_has_no_column_for_are_counted(world):
     assert issues == [("household_member", "3", "Mavuno Farmer ID"), ("household_member", "3", "RID")]
     world.health()
     assert world.measured(ID_MEMBER_METRIC, "member")[0] == 2
-    assert world.measured("Gen1 IDs not carried: their type has no Gen2 column (PSUT, ...)", "farmer")[0] == 0
+    assert world.measured("Gen1 IDs not carried: their type has no Gen2 column", "farmer")[0] == 0
+
+
+def test_migration_loads_psut_and_every_disease_code(world):
+    world.farmers(1)
+    world.source("INSERT INTO g2p_id_type VALUES (4, 'PSUT')")
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 4, '00-AB 123')")
+    world.source("INSERT INTO g2p_crop VALUES (1, 'Maize')")
+    world.source("INSERT INTO g2p_crop_information (id, partner_id, crop, is_diseased) VALUES (1, 1, 1, 'yes')")
+    world.source("INSERT INTO g2p_livestock_information (id, partner_id, livestock_type, is_diseased) "
+                 "VALUES (1, 1, 1, 'yes')")
+    world.source("INSERT INTO g2p_illness_type VALUES (1, 'Grey Leaf spot'), (2, 'MLND'), (3, 'Anthrax'), (4, 'Blackleg')")
+    world.source("INSERT INTO g2p_crop_information_g2p_illness_type_rel VALUES (1, 1), (1, 2)")
+    world.source("INSERT INTO g2p_illness_type_g2p_livestock_information_rel VALUES (1, 3), (1, 4)")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.one("SELECT psut FROM g2p_register_farmers") == "00-AB 123"
+    assert set(world.one("SELECT disease_type FROM g2p_register_crops")) == {"grey_leaf_spot", "mlnd"}
+    assert set(world.one("SELECT disease_type FROM g2p_register_livestocks")) == {"anthrax", "blackleg"}
+    world.health()
+    assert world.measured("PSUT IDs that arrived", "farmer")[0] == 1
