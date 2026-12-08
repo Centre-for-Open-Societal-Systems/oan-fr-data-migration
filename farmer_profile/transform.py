@@ -7,6 +7,7 @@ and left empty; nothing is guessed.
 Record ids are uuid5 of the Odoo record, so the same Odoo record always gets
 the same registry id and a rerun finds what is already migrated.
 """
+import collections
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -32,6 +33,26 @@ FAYDA = re.compile(r"^([0-9]{12}|[0-9]{16})$")
 MASK = "*" * 12
 # Farmer profile's states whose farmer is ACTIVE in Gen2: approved, or approved with a change asked for since
 ACTIVE_STATES = {"approved", "update_requested"}
+# A farmer in this state (not disabled) is a draft: Gen2's register has no draft status, so a draft farmer is
+# loaded as a submission of Gen2's farmer intake form, to be approved there
+DRAFT_STATE = "draft"
+# What becomes of a farmer's Farmer ID, in the order the summary lists them
+ID_KINDS = {
+    "carried": "farmers whose Farmer ID is carried over (FR- and 10 digits)",
+    "carried_odd": "farmers whose Farmer ID is carried over as it is (not FR- and 10 digits)",
+    "new_live": "approved farmers with no Farmer ID: Gen2 generates one after the load",
+    "draft_loses": "draft farmers with a Farmer ID: it is NOT carried over (the register has none; Gen2 issues a new one "
+                   "when the submission is approved)",
+    "draft_none": "draft farmers with no Farmer ID: Gen2 issues one when the submission is approved",
+    "other_carried": "rejected or disabled farmers whose Farmer ID is carried over (INACTIVE in the register)",
+    "other_new": "rejected or disabled farmers with no Farmer ID: Gen2 generates one after the load",
+}
+# Gen2's Farmer ingestion intake form and the Farmer register it feeds (farmer-extension, register-metadata
+# g2p_intake_form_definitions.sql). load.check_intake_form confirms the target has them.
+INTAKE_FORM_ID = "a1a4d25a-1cd4-4356-abac-8782382649"
+INTAKE_REGISTER_ID = "a1a4d25a-1cd4-4356-abac-985a0b3c6bcd"
+# Where the submission came from: another system's data, as Gen2 calls it
+SUBMISSION_SOURCE = "PARTNER"
 # A person's name in Amharic, and in their own language (farmer profile's *_amh and *_other)
 AMHARIC_NAMES = ("first_name_amharic", "father_name_amharic", "grandfather_name_amharic")
 LOCAL_NAMES = ("first_name_local", "middle_name_local", "last_name_local")
@@ -56,6 +77,15 @@ def record_id(kind: str, odoo_id) -> str:
     return str(uuid.uuid5(NAMESPACE, f"farmer-profile/{kind}/{odoo_id}"))
 
 
+def submission_id(farmer_odoo_id) -> str:
+    """The id of a draft farmer's intake submission: from the farmer, so a rerun finds it."""
+    return str(uuid.uuid5(NAMESPACE, f"farmer-profile/submission/{farmer_odoo_id}"))
+
+
+def application_reference(farmer_odoo_id) -> str:
+    return f"GEN1-{farmer_odoo_id}"
+
+
 @dataclass
 class Issue:
     severity: str  # "skipped": not migrated; "dropped": a value left out; "check": migrated, worth a look
@@ -78,14 +108,22 @@ class Result:
     farm_inputs: list = field(default_factory=list)
     memberships: list = field(default_factory=list)
     issues: list = field(default_factory=list)
+    # Draft farmers' submissions of the intake form, and the rows of their intake tables (mnemonic -> rows)
+    submissions: list = field(default_factory=list)
+    intake: dict = field(default_factory=dict)
+    # What becomes of the Farmer IDs: kind (ID_KINDS) -> farmers
+    id_counts: collections.Counter = field(default_factory=collections.Counter)
 
     @classmethod
     def joined(cls, results):
         out = cls()
         for r in results:
             for name in ("households", "farmers", "members", "phones", "lands", "crops", "livestock", "farm_inputs",
-                         "memberships", "issues"):
+                         "memberships", "issues", "submissions"):
                 getattr(out, name).extend(getattr(r, name))
+            for mnemonic, rows in r.intake.items():
+                out.intake.setdefault(mnemonic, []).extend(rows)
+            out.id_counts.update(r.id_counts)
         return out
 
     def tables(self):
@@ -93,6 +131,10 @@ class Result:
         return [("Household", self.households), ("Farmer", self.farmers), ("HouseholdMember", self.members),
                 ("FarmerPhone", self.phones), ("Land", self.lands), ("Crop", self.crops), ("Livestock", self.livestock),
                 ("FarmInputs", self.farm_inputs), ("MembershipDetails", self.memberships)]
+
+    def intake_tables(self):
+        """The intake form's tables: the submissions first, then the rows in the register's order."""
+        return [("Submission", self.submissions)] + [(m, self.intake.get(m, [])) for m, _ in self.tables()]
 
 
 def _base(kind, odoo_id, created, written, link=None, creator=None, approval=None, status=("ACTIVE", None)):
@@ -135,6 +177,13 @@ def is_farmer(person) -> bool:
     """Gen1's "Are you a farmer?": yes, or not answered. Anyone else is a household member only
     (the mapping sheet, Farmer tab row 7)."""
     return C.yes_no(person["is_farmer"]) is not False
+
+
+def is_draft(person) -> bool:
+    """A farmer whose farmer profile state is draft (or empty), not disabled: Gen2's register has no
+    draft status, so such a farmer is loaded into Gen2's farmer intake form, not its register."""
+    return (is_farmer(person) and person["disabled"] is None
+            and str(person["state"] or DRAFT_STATE).strip().lower() == DRAFT_STATE)
 
 
 def fayda(value):
@@ -337,7 +386,98 @@ class Transformer:
                 self.issue("skipped", "farm_inputs", pid, "partner_id", None, NOT_A_FARMER)
             if _member_answered(people[pid]):
                 self.issue("skipped", "membership", pid, "partner_id", None, NOT_A_FARMER_MEMBERSHIP)
+        self.route(out, farmers, members_of, household_of)
+        out.id_counts.update(self.id_kinds(farmers))
         return out
+
+    # The attribute of Result that holds each register's rows, and the column that links a row to the one
+    # that owns it (a farmer's children link to the farmer, the members to their household)
+    _ROWS = (("Household", "households"), ("Farmer", "farmers"), ("HouseholdMember", "members"),
+             ("FarmerPhone", "phones"), ("Land", "lands"), ("Crop", "crops"), ("Livestock", "livestock"),
+             ("FarmInputs", "farm_inputs"), ("MembershipDetails", "memberships"))
+
+    @staticmethod
+    def id_kinds(farmers) -> collections.Counter:
+        """What becomes of each farmer's Farmer ID (ID_KINDS): counted, not an issue per farmer."""
+        from .farmer_ids import number_of
+        out = collections.Counter()
+        for f in farmers.values():
+            if not is_farmer(f):
+                continue
+            number = clean_farmer_id(f["farmer_id"])
+            if is_draft(f):
+                out["draft_loses" if number else "draft_none"] += 1
+            elif f["disabled"] is None and str(f["state"] or "").strip().lower() in ("approved", "update_requested"):
+                out["carried" if number_of(number) else "carried_odd" if number else "new_live"] += 1
+            else:
+                out["other_carried" if number else "other_new"] += 1
+        return out
+
+    def route(self, out, farmers, members_of, household_of):
+        """Draft farmers go to Gen2's farmer intake form, as a submission each, not to its register.
+        A draft farmer loses the Farmer ID: Gen2 gives one when the submission is approved (the number stays
+        reserved in its ID generator, and the submission's remarks carry it). The farmer's phones, lands, crops,
+        livestock, farm inputs and memberships go into the same submission. The household goes into it too when
+        that farmer is its only farmer; otherwise it stays in the register and the draft farmers link to it."""
+        drafts = {fid: f for fid, f in farmers.items() if is_draft(f)}
+        if not drafts:
+            return
+        farmer_of = {record_id("farmer", fid): fid for fid in drafts}
+        inside = {}  # the id of a household that goes into a submission -> its farmer
+        for gid, memberships in members_of.items():
+            hid = record_id("household", gid)
+            members = [m["farmer_id"] for m in memberships if m["farmer_id"] in farmers]
+            if len(members) == 1 and members[0] in drafts and household_of.get(members[0]) == hid:
+                inside[hid] = members[0]
+                continue
+            waiting = [fid for fid in members if fid in drafts]
+            if not waiting:
+                continue
+            others = [fid for fid in members if fid not in drafts]
+            if not others and len(waiting) > 1:
+                self.issue("check", "household", gid, "farmers", len(waiting),
+                           "all its farmers are drafts in farmer profile: it is in the registry as ACTIVE, and their "
+                           "submissions link to it")
+            elif others and not any(status(farmers[fid])[0] == "ACTIVE" for fid in others):
+                self.issue("check", "household", gid, "farmers", len(members),
+                           "none of its other farmers is approved in farmer profile: it is ACTIVE in the registry "
+                           "for its draft farmers")
+
+        def owner(mnemonic, row):
+            if mnemonic == "Farmer":
+                return farmer_of.get(row["internal_record_id"])
+            if mnemonic == "Household":
+                return inside.get(row["internal_record_id"])
+            if mnemonic == "HouseholdMember":
+                return inside.get(row["link_internal_record_id"])
+            return farmer_of.get(row["link_internal_record_id"])
+
+        for mnemonic, name in self._ROWS:
+            kept = []
+            for row in getattr(out, name):
+                fid = owner(mnemonic, row)
+                if fid is None:
+                    kept.append(row)
+                    continue
+                row.update(submission_id=submission_id(fid), application_reference=application_reference(fid),
+                           record_status="ACTIVE", record_status_reason=None)
+                if mnemonic == "Farmer":
+                    row["functional_record_id"] = None
+                out.intake.setdefault(mnemonic, []).append(row)
+            setattr(out, name, kept)
+        for fid, f in drafts.items():
+            number = clean_farmer_id(f["farmer_id"])
+            created = f["create_date"] or datetime.utcnow()
+            out.submissions.append({
+                "submission_id": submission_id(fid), "application_reference": application_reference(fid),
+                "form_id": INTAKE_FORM_ID, "register_id": INTAKE_REGISTER_ID, "draft_status": "DRAFT",
+                "approval_status": "PENDING", "submission_source": SUBMISSION_SOURCE,
+                "register_ingest_process_status": "NOT_APPLICABLE", "number_of_verifications_required": 1,
+                "number_of_verifications_done": 0,
+                "remarks": "Migrated from Gen 1 draft farmer, " + (f"Gen 1 Farmer ID {number}" if number
+                                                                  else "no Gen 1 Farmer ID"),
+                "first_created_at": created, "last_updated_at": created,
+                "created_by": f["creator"] or MIGRATED_BY})
 
     def details(self, pid, person, farmer: bool, reg_ids, phone_rows) -> dict:
         """What a person's Farmer and member records share: their Fayda ID, phone numbers,
@@ -545,9 +685,13 @@ class Transformer:
         created = (group or {}).get("create_date") or head["create_date"]
         written = (group or {}).get("write_date") or head["write_date"]
         creator = (group or {}).get("creator") or head["creator"]
-        # ACTIVE when one of its farmers is; its members take its status, so it keeps its head
-        statuses = [status(f) for _, f in members]
-        if any(s == "ACTIVE" for s, _ in statuses):
+        # ACTIVE when one of its farmers is; its members take its status, so it keeps its head. Only its
+        # farmers count (a household member who is not a farmer is never approved in farmer profile), and a
+        # draft farmer counts too: the household stays in the register for the draft farmers that link to it
+        # (a household of one draft farmer goes into that farmer's submission instead: route())
+        farmer_people = [f for _, f in members if is_farmer(f)] or [f for _, f in members]
+        statuses = [status(f) for f in farmer_people]
+        if any(s == "ACTIVE" for s, _ in statuses) or any(is_draft(f) for f in farmer_people):
             own = ("ACTIVE", None)
         elif len(statuses) == 1:
             own = statuses[0]
