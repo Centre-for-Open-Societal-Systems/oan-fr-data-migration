@@ -73,8 +73,8 @@ def test_the_ids_a_household_member_has_no_column_for_are_counted(world):
 
 def test_migration_loads_psut_and_every_disease_code(world):
     world.farmers(1)
-    world.source("INSERT INTO g2p_id_type VALUES (4, 'PSUT')")
-    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 4, '00-AB 123')")
+    world.source("INSERT INTO g2p_id_type VALUES (621, 'PSUT')")
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 621, '00-AB 123')")
     world.source("INSERT INTO g2p_crop VALUES (621, 'Maize')")
     world.source("INSERT INTO g2p_crop_information (id, partner_id, crop, is_diseased) VALUES (621, 1, 621, 'yes')")
     world.source("INSERT INTO g2p_livestock_information (id, partner_id, livestock_type, is_diseased) "
