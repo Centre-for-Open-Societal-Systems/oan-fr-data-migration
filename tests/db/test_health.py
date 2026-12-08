@@ -232,12 +232,13 @@ def test_values_written_as_other(world):
 
 
 def test_people_who_are_not_farmers_are_household_members_only(world):
-    """#28 and #32: someone who answered no to "Are you a farmer?" has a member record with their details,
-    and no Farmer record; every person is counted once."""
+    """#28 and #32: someone who answered no to "Are you a farmer?", or did not answer (only a yes is a farmer), has a
+    member record with their details, and no Farmer record; every person is counted once."""
     from farmer_profile.transform import record_id
     world.farmers(4)
     world.household(900, 1, 2)
-    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id IN (2, 4)")  # one in a household, one alone
+    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 2")  # in a household
+    world.source("UPDATE res_partner SET is_farmer = NULL WHERE id = 4")  # alone, not answered
     world.source("UPDATE res_partner SET is_farmer = 'yes', martial_status = 'married' WHERE id = 1")
     world.source("UPDATE res_partner SET martial_status = 'married' WHERE id = 2")
     world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 2, 1, '1234 5678 9012')")
@@ -256,8 +257,8 @@ def test_people_who_are_not_farmers_are_household_members_only(world):
     assert code == 0, out[-4000:]
     world.health()
     assert world.measured("People: in Gen2 once, as a Farmer or a household member", "person") == (4, 4, "GREEN")
-    assert world.measured("Farmers (a farmer: yes or not answered): Farmer records", "person") == (2, 2, "GREEN")
-    assert world.measured("Not farmers (a farmer: no): household members only", "person") == (2, 2, "GREEN")
+    assert world.measured("Farmers (a farmer: yes): Farmer records", "person") == (2, 2, "GREEN")
+    assert world.measured("Not farmers (a farmer: no or not answered): household members only", "person") == (2, 2, "GREEN")
     assert world.measured("Farmer records of people who are not farmers", "farmer")[::2] == (0, "GREEN")
     assert groups(world, "farmer") == {"loaded": 2, "out_of_scope": 2}
     assert groups(world, "phone") == {"loaded": 2, "out_of_scope": 2}
@@ -377,7 +378,7 @@ def test_the_overview_says_what_to_do_and_where(world):
     """Every problem on the Overview has its meaning and leads to the cell that holds its number."""
     from farmer_profile.health_guide import GUIDE
     world.farmers(7)
-    world.source("UPDATE res_partner SET active = false WHERE id = 7")
+    world.source("UPDATE g2p_phone_number SET disabled = now() WHERE partner_id = 7")  # out of scope: a disabled number
     world.source("UPDATE res_partner SET birthdate = '20023-01-01' WHERE id = 3")
     world.source("INSERT INTO g2p_phone_number (id, partner_id, phone_no) VALUES (900, 1, '12')")
     world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 1, '1234 5678 9012'), (2, 2, 1, '1234 5678 9012')")
@@ -444,7 +445,7 @@ def test_the_overview_counts_checks(world):
     ws = workbook(world)["Overview"]
     rows = {r[0].value: [c.value for c in r] for r in ws.iter_rows() if r[0].value in (
         "Reconciliation", "Run health", "Quality", "IDs", "Total")}
-    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 49, "Run health": 10, "Quality": 35, "IDs": 22, "Total": 116}
+    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 49, "Run health": 10, "Quality": 35, "IDs": 23, "Total": 117}
     for v in rows.values():
         assert sum(v[2:6]) == v[6]
 

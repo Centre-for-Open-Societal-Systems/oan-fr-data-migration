@@ -552,7 +552,7 @@ class Transformer:
         members = [(m, people.get(m["farmer_id"])) for m in memberships]
         missing = [m["farmer_id"] for m, f in members if f is None]
         for fid in missing:
-            self.issue("skipped", "household_member", fid, "individual", None, "member is not an active person")
+            self.issue("skipped", "household_member", fid, "individual", None, "member is not a registrant in farmer profile")
         members = [(m, f) for m, f in members if f is not None]
         heads = [(m, f) for m, f in members if "head" in (m.get("kinds") or "").lower().split(",")]
         if len(heads) != 1:

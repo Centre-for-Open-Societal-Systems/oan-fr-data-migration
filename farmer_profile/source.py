@@ -80,7 +80,7 @@ SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.fam
   LEFT JOIN g2p_primary_cooperative pc ON pc.id = p.primary_cooperatives
   LEFT JOIN g2p_cooperative_union cu_ ON cu_.id = p.cooperative_unions
   LEFT JOIN g2p_primary_commodity pcm ON pcm.id = p.primary_commodity
- WHERE p.id = ANY(%s) AND NOT p.is_group
+ WHERE p.id = ANY(%s) AND p.is_registrant AND NOT p.is_group
 """
 
 
@@ -222,14 +222,14 @@ def database_uuid(conn) -> str | None:
 
 def units(conn, farmer_ids: list[int]) -> tuple[list[Unit], list[int]]:
     """The units these farmers belong to, each whole, and the ids that are no
-    person. Households that share a member are one unit: the member's
+    person in scope (IN_SCOPE). Households that share a member are one unit: the member's
     records depend on both. Archived people are in their units: they are loaded ARCHIVED."""
     with conn.cursor() as cur:
-        cur.execute("SELECT id FROM res_partner WHERE id = ANY(%s) AND NOT is_group", (farmer_ids,))
+        cur.execute("SELECT id FROM res_partner p WHERE id = ANY(%s) AND " + IN_SCOPE, (farmer_ids,))
         people = {r[0] for r in cur.fetchall()}
         cur.execute("""
             SELECT m."group", m.individual FROM g2p_group_membership m JOIN res_partner p ON p.id = m.individual
-             WHERE NOT coalesce(m.is_ended, false) AND NOT p.is_group AND m."group" IS NOT NULL
+             WHERE NOT coalesce(m.is_ended, false) AND """ + IN_SCOPE + """ AND m."group" IS NOT NULL
              ORDER BY 1, 2""")
         parent, members, groups_of = {}, collections.defaultdict(list), collections.defaultdict(list)
 
