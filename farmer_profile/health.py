@@ -307,7 +307,7 @@ class Health:
               why text, gen2_id text) ON COMMIT DROP;
             CREATE TEMP TABLE h_made (kind text, gen2_id text) ON COMMIT DROP;
             CREATE TEMP TABLE h_person (farmer_id bigint, region text, source text, state text, legacy_number text,
-              uid text, fan text, rid text, odk text, mavuno text, other_ids int) ON COMMIT DROP;
+              uid text, fan text, rid text, odk text, mavuno text, psut text, other_ids int) ON COMMIT DROP;
             CREATE TEMP TABLE h_land (odoo_id bigint, land_id text) ON COMMIT DROP;""")
         self.cur.copy_expert("COPY h_farmer_unit FROM STDIN", io.StringIO(copy_data(
             (f, u.key) for u in planned for f in u.farmers)))
@@ -355,6 +355,9 @@ class Health:
                    nullif(regexp_replace({first('FAN')}, '\\s+', '', 'g'), ''),
                    nullif({first('RID')}, ''), nullif({first('Farmer ODK ACK ID')}, ''),
                    nullif({first('Mavuno Farmer ID')}, ''),
+                   (SELECT r.value FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type
+                     WHERE r.partner_id = p.id AND t.name = 'PSUT' AND length(r.value) BETWEEN 1 AND 100
+                     ORDER BY r.id LIMIT 1),
                    (SELECT count(*) FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type
                      WHERE r.partner_id = p.id AND t.name NOT IN %s)
               FROM res_partner p LEFT JOIN g2p_region reg ON reg.id = p.region
@@ -896,7 +899,8 @@ class Health:
                 ("Gen1 Farmer IDs that arrived unchanged", "p.legacy_number", "= r.functional_record_id", True),
                 ("RIDs that arrived", "p.rid", "= r.rid", False),
                 ("ODK farmer IDs that arrived", "p.odk", "= r.odk_farmer_id", False),
-                ("Mavuno Farmer IDs that arrived", "p.mavuno", "= r.pula_id", False)):
+                ("Mavuno Farmer IDs that arrived", "p.mavuno", "= r.pula_id", False),
+                ("PSUT IDs that arrived", "p.psut", "= r.psut", True)):
             same = f"{gen1} {same_as}"
             same, all_ = self.rows(f"SELECT count(*) FILTER (WHERE {same}), count({gen1}) {base}")[0]
             self.all_of(IDS, metric, same, all_, blocking=blocking, record_type="farmer")
@@ -904,7 +908,7 @@ class Health:
         lost = self.one(f"SELECT count(*) FILTER (WHERE p.uid IS NOT NULL AND p.fan IS NOT NULL) {base}")
         self.add(IDS, "FANs not carried: the farmer has a UID too", lost, record_type="farmer")
         other = self.one(f"SELECT coalesce(sum(p.other_ids), 0) {base}")
-        self.add(IDS, "Gen1 IDs not carried: their type has no Gen2 column (PSUT, ...)", int(other), record_type="farmer")
+        self.add(IDS, "Gen1 IDs not carried: their type has no Gen2 column", int(other), record_type="farmer")
         # a person who is not a farmer has only a household member record: no RID, farmer ODK or Mavuno column
         lost = self.one("SELECT count(*) FROM migration.issue WHERE status = 'OPEN' AND entity = 'household_member' "
                         "AND field = 'reg_ids' AND severity = 'dropped'")

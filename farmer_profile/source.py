@@ -12,8 +12,8 @@ import json
 import psycopg2
 
 # Raised when the fingerprint's contents change, so that older ones are not compared
-# (3: the household's address, disabled, archived and kind are read, issue 41)
-FINGERPRINT_VERSION = 3
+# 3 reads Gen1 household fields. 4 reprocesses existing records for PSUT and disease lists.
+FINGERPRINT_VERSION = 4
 
 # key: "household-<lowest group id>" or "solo-<partner id>"
 Unit = collections.namedtuple("Unit", "key farmers households")

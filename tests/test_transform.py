@@ -89,10 +89,11 @@ def test_names_gen2_would_refuse_for_their_language_are_kept_and_reported(transf
 
 def test_ids_of_a_type_without_a_gen2_column_are_reported_not_their_value(transformer):
     """Issue #42."""
-    out = transformer(data([farmer(1)], ids=reg_ids(1, **{"PSUT": "998877", "Mavuno Farmer ID": "MV-1"})))
+    out = transformer(data([farmer(1)], ids=reg_ids(1, **{"Unknown type": "998877", "Mavuno Farmer ID": "MV-1", "PSUT": " 00-P 7 "})))
     assert out.farmers[0]["pula_id"] == "MV-1"
+    assert out.farmers[0]["psut"] == " 00-P 7 "
     assert [(i.severity, i.entity, i.odoo_id, i.field, i.value, i.reason) for i in out.issues if i.field == "reg_ids"] == \
-        [("dropped", "farmer", 1, "reg_ids", "PSUT", "no Gen2 column for this ID type")]
+        [("dropped", "farmer", 1, "reg_ids", "Unknown type", "no Gen2 column for this ID type")]
 
 
 def test_ids_a_household_member_has_no_column_for_are_reported(transformer):
@@ -279,14 +280,13 @@ def crop(id_, partner, name, illnesses=None):
 
 def test_crop_disease_codes(transformer):
     """Master Data has every Gen1 crop disease under Gen1's code (openg2p-data PR 94): each maps exactly.
-    Gen2 keeps one disease per crop: the first is kept, the others are reported."""
+    Every distinct disease code is retained."""
     out = transformer(data([farmer(1)], lands=[land(1, 1)], crops=[
-        crop(1, 1, "Wheat", "Stem Rust"), crop(2, 1, "Maize", "Grey Leaf spot,MLND"), crop(3, 1, "Teff", "Smudge"),
+        crop(1, 1, "Wheat", "Stem Rust"), crop(2, 1, "Maize", "Grey Leaf spot, MLND,Grey Leaf spot"), crop(3, 1, "Teff", "Smudge"),
         crop(4, 1, "Barley", "Leaf Rust"), crop(5, 1, "Teff", "Something new")]))
     assert [c["disease_type"] for c in out.crops] == \
-        ["stem_rust", "grey_leaf_spot", "smudge", "leaf_rust", "AGENT_OTHER"]
+        [["stem_rust"], ["grey_leaf_spot", "mlnd"], ["smudge"], ["leaf_rust"], ["AGENT_OTHER"]]
     assert [(i.severity, i.value, i.reason) for i in out.issues if i.field == "illness_type"] == [
-        ("dropped", "MLND", "Gen2 keeps one disease per crop: disease_type = grey_leaf_spot"),
         ("check", "Something new", "no Gen2 code for the value: written as Other (AGENT_OTHER)")]
 
 
@@ -361,12 +361,12 @@ def test_livestock_belongs_to_the_farmer(transformer):
         [("cattle", 4, f["internal_record_id"], "INACTIVE"), ("chicken", 0, f["internal_record_id"], "INACTIVE")]
 
 
-def test_livestock_keeps_one_disease_and_reports_the_others(transformer):
-    out = transformer(data([farmer(1)], livestock=[livestock(1, 1, "Cattle", 2, "Anthrax,Blackleg"),
+def test_livestock_keeps_multiple_diseases_and_reports_unknown_values(transformer):
+    out = transformer(data([farmer(1)], livestock=[livestock(1, 1, "Cattle", 2, "Anthrax,Blackleg,Unknown Code"),
                                                   livestock(2, 1, "Goat", 1, "Something new")]))
-    assert [r["disease_type"] for r in out.livestock] == ["anthrax", "LIVESTOCK_DISEASE_OTHER_DISEASE"]
+    assert [r["disease_type"] for r in out.livestock] == [["anthrax", "blackleg", "LIVESTOCK_DISEASE_OTHER_DISEASE"], ["LIVESTOCK_DISEASE_OTHER_DISEASE"]]
     assert [(i.severity, i.value) for i in out.issues if i.entity == "livestock"] == \
-        [("dropped", "Blackleg"), ("check", "Something new")]
+        [("check", "Unknown Code"), ("check", "Something new")]
 
 
 def test_farm_inputs_one_row_per_farmer_who_answered(transformer):
