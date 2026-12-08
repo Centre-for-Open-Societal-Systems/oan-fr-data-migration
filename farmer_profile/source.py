@@ -12,9 +12,10 @@ import json
 import psycopg2
 
 # Raised when the fingerprint's contents change, so that older ones are not compared
-# (3: the household's address, disabled, archived and kind are read, issue 41; 6: archived people are read and
-# loaded ARCHIVED, only a yes is a farmer, the status follows the approval state, issue 31: every household again)
-FINGERPRINT_VERSION = 6
+# (3: the household's address, disabled, archived and kind are read, issue 41; 4: PSUT and the disease lists, #62;
+# 5: archived people are read and loaded ARCHIVED, only a yes is a farmer, the status follows the approval state,
+# issue 31: every household again)
+FINGERPRINT_VERSION = 5
 
 # key: "household-<lowest group id>" or "solo-<partner id>"
 Unit = collections.namedtuple("Unit", "key farmers households")

@@ -132,6 +132,9 @@ def write(cur, prepared: load.Prepared) -> list[tuple]:
         for gen2_id, field, old, new in diffs:
             if field == "record_status":
                 out.append(("ACTIVE_AGAIN" if new == "ACTIVE" else "SET_INACTIVE", gen2_id, field, old, new))
+            elif field == "psut":
+                out.append(("UPDATED", gen2_id, field, None if old is None else "[redacted]",
+                            None if new is None else "[redacted]"))
             elif field not in QUIET:
                 out.append(("UPDATED", gen2_id, field, old, new))
     return out

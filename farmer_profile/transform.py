@@ -38,7 +38,7 @@ ARCHIVED = ("ARCHIVED", "Archived in farmer profile")
 AMHARIC_NAMES = ("first_name_amharic", "father_name_amharic", "grandfather_name_amharic")
 LOCAL_NAMES = ("first_name_local", "middle_name_local", "last_name_local")
 # Farmer profile's ID types that have a Gen2 column. An ID of any other type has none, and is reported
-ID_TYPES = ("UID", "FAN", "RID", "Farmer ODK ACK ID", "Member ODK ACK ID", "Mavuno Farmer ID")
+ID_TYPES = ("UID", "FAN", "RID", "Farmer ODK ACK ID", "Member ODK ACK ID", "Mavuno Farmer ID", "PSUT")
 # The ones a person who is not a farmer has a column for: only their household member record carries IDs
 MEMBER_ID_TYPES = ("UID", "FAN", "Member ODK ACK ID")
 # A parcel above this many hectares is kept as is but reported
@@ -384,9 +384,16 @@ class Transformer:
                 self.issue("dropped", "household_member", pid, "reg_ids", kind,
                            "no Gen2 column for this ID type on a household member (only a Farmer record has one)")
                 continue
+            if kind == "PSUT":
+                if value in (None, ""):
+                    continue
+                if len(value) > 100:
+                    if pid in people:
+                        self.issue("dropped", people[pid], pid, "reg_ids", kind, "PSUT exceeds 100 characters")
+                    continue
             if kind not in mine:
                 mine[kind] = value
-            elif fayda(mine[kind]) != fayda(value) and pid in people:
+            elif pid in people and ((mine[kind] != value) if kind == "PSUT" else (fayda(mine[kind]) != fayda(value))):
                 self.issue("check", people[pid], pid, "reg_ids", kind, f"more than one {kind}: the first is kept")
         return out
 
@@ -481,6 +488,7 @@ class Transformer:
             "source_of_income_other": ", ".join(others) or None,
             "national_id_masked": masked(foundational), "rid": reg_ids.get("RID"),
             "odk_farmer_id": reg_ids.get("Farmer ODK ACK ID"), "pula_id": reg_ids.get("Mavuno Farmer ID"),
+            "psut": reg_ids.get("PSUT"),
             "odk_instance_id": f["odk_instance_id"],
             "legacy_state": f["state"],
             "import_source": f["import_source"], "is_duplicated": f["is_duplicated"],
@@ -713,55 +721,41 @@ class Transformer:
             points.append(points[0])
         return {"shape_type": "POLYGON", "shape_coordinates_json": {"type": "Polygon", "coordinates": [points]}}
 
-    def infestation(self, crop, illnesses):
-        """One INFESTATION_AGENT code: the first disease Master Data has (it has every Gen1 crop
-        disease under Gen1's code), else AGENT_OTHER. The names that do not survive are reported."""
-        if not illnesses:
-            return None
-        codes = [(self.codes.infestation_agent(name), name) for name in illnesses]
-        specific = [(c, n) for c, n in codes if c]
-        chosen = specific[0][0] if specific else "AGENT_OTHER"
-        uncoded = [n for c, n in codes if c is None]
-        others = [n for c, n in specific[1:] if c != chosen]
-        if others:
-            self.issue("dropped", "crop", crop["id"], "illness_type", ", ".join(others),
-                       f"Gen2 keeps one disease per crop: disease_type = {chosen}")
-        if uncoded and specific:
-            self.issue("dropped", "crop", crop["id"], "illness_type", ", ".join(uncoded),
-                       f"INFESTATION_AGENT has no code for it: disease_type = {chosen}")
-        elif uncoded:
-            self.issue("check", "crop", crop["id"], "illness_type", ", ".join(uncoded), f"{WRITTEN_AS_OTHER} ({chosen})")
-        return chosen
+    def disease_codes(self, entity, odoo_id, illnesses, lookup, other):
+        codes = []
+        unknown = []
+        for name in (illnesses or "").split(","):
+            if not (name := name.strip()):
+                continue
+            code = lookup(name)
+            if code is None:
+                unknown.append(name)
+            codes.append(code or other)
+        if unknown:
+            self.issue("check", entity, odoo_id, "illness_type", ", ".join(unknown),
+                       f"{WRITTEN_AS_OTHER} ({other})")
+        return list(dict.fromkeys(codes)) or None
 
     def crops(self, fid, farmer_row, rows, follows):
         """A crop belongs to the farmer, in Gen2 as in farmer profile."""
         for c in rows:
             row = _base("crop", c["id"], c["create_date"], c["write_date"], link=farmer_row["internal_record_id"],
                         creator=c["creator"], approval=follows[0], status=follows[1])
-            illnesses = [i for i in (c["illnesses"] or "").split(",") if i]
             row.update({
                 "commodity": self.code("crop", c["id"], "crop", c["crop"], self.codes.crop),
                 "season": self.code("crop", c["id"], "season", c["season"], self.codes.season),
                 "planted_date": c["collected_gc"], "planted_date_ec": c["collected_ec"] or _ec(c["collected_gc"]),
                 "is_diseased": C.yes_no(c["is_diseased"]),
-                "disease_type": self.infestation(c, illnesses),
+                "disease_type": self.disease_codes("crop", c["id"], c["illnesses"],
+                                                   self.codes.infestation_agent, "AGENT_OTHER"),
             })
             self.out.crops.append(self.checked("Crop", "crop", c["id"], row))
 
     def livestock(self, fid, farmer_row, rows, follows):
-        """The farmer's livestock, one row per farmer profile record. Gen2 keeps one disease: the first with a
-        code of its own (else LIVESTOCK_DISEASE_OTHER_DISEASE); the others are reported."""
+        """The farmer's livestock, one row per farmer profile record."""
         for r in rows:
             row = _base("livestock", r["id"], r["create_date"], r["write_date"], link=farmer_row["internal_record_id"],
                         creator=r["creator"], approval=follows[0], status=follows[1])
-            illnesses = [i for i in (r["illnesses"] or "").split(",") if i]
-            codes = [(self.codes.livestock_disease(n), n) for n in illnesses]
-            known = [c for c, _ in codes if c]
-            disease = known[0] if known else ("LIVESTOCK_DISEASE_OTHER_DISEASE" if illnesses else None)
-            lost = [n for c, n in codes if c != disease]
-            if lost:
-                self.issue("dropped" if known else "check", "livestock", r["id"], "illness_type", ", ".join(lost),
-                           f"Gen2 keeps one disease: disease_type = {disease}")
             row.update({
                 "livestock_type": self.code("livestock", r["id"], "livestock_type", r["livestock_type"],
                                             self.codes.livestock_type),
@@ -770,7 +764,8 @@ class Transformer:
                 "collected_date": r["collected_gc"],
                 "collected_date_ec": r["collected_ec"] or _ec(r["collected_gc"]),
                 "is_diseased": C.yes_no(r["is_diseased"]),
-                "disease_type": disease,
+                "disease_type": self.disease_codes("livestock", r["id"], r["illnesses"],
+                                                   self.codes.livestock_disease, "LIVESTOCK_DISEASE_OTHER_DISEASE"),
             })
             self.out.livestock.append(self.checked("Livestock", "livestock", r["id"], row))
 
