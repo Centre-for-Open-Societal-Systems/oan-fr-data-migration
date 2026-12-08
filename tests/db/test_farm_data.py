@@ -75,13 +75,13 @@ def test_migration_loads_psut_and_every_disease_code(world):
     world.farmers(1)
     world.source("INSERT INTO g2p_id_type VALUES (4, 'PSUT')")
     world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 4, '00-AB 123')")
-    world.source("INSERT INTO g2p_crop VALUES (1, 'Maize')")
-    world.source("INSERT INTO g2p_crop_information (id, partner_id, crop, is_diseased) VALUES (1, 1, 1, 'yes')")
+    world.source("INSERT INTO g2p_crop VALUES (621, 'Maize')")
+    world.source("INSERT INTO g2p_crop_information (id, partner_id, crop, is_diseased) VALUES (621, 1, 621, 'yes')")
     world.source("INSERT INTO g2p_livestock_information (id, partner_id, livestock_type, is_diseased) "
-                 "VALUES (1, 1, 1, 'yes')")
-    world.source("INSERT INTO g2p_illness_type VALUES (1, 'Grey Leaf spot'), (2, 'MLND'), (3, 'Anthrax'), (4, 'Blackleg')")
-    world.source("INSERT INTO g2p_crop_information_g2p_illness_type_rel VALUES (1, 1), (1, 2)")
-    world.source("INSERT INTO g2p_illness_type_g2p_livestock_information_rel VALUES (1, 3), (1, 4)")
+                 "VALUES (622, 1, 1, 'yes')")
+    world.source("INSERT INTO g2p_illness_type VALUES (621, 'Grey Leaf spot'), (622, 'MLND'), (623, 'Anthrax'), (624, 'Blackleg')")
+    world.source("INSERT INTO g2p_crop_information_g2p_illness_type_rel VALUES (621, 621), (621, 622)")
+    world.source("INSERT INTO g2p_illness_type_g2p_livestock_information_rel VALUES (622, 623), (622, 624)")
     code, out = world.migrate()
     assert code == 0, out[-3000:]
     assert world.one("SELECT psut FROM g2p_register_farmers") == "00-AB 123"
