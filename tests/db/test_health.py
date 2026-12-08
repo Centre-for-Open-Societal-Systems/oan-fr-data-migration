@@ -458,7 +458,7 @@ def test_fayda_ids_are_counted_in_gen1_for_farmers_and_members(world):
     """A valid Fayda ID (12 or 16 digits) must arrive; one that is not is left out, and both block sign-off."""
     world.farmers(5)
     world.household(900, 1, 5)
-    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 5")  # a member only
+    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 5")  # not a farmer: not migrated, nor their ID
     world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 1, '1234 5678 9012'), "
                  "(2, 2, 1, '12345'), (3, 3, 2, '3333333333333333'), (4, 5, 1, '9999 9999 9999')")
     code, out = world.migrate()
@@ -467,15 +467,15 @@ def test_fayda_ids_are_counted_in_gen1_for_farmers_and_members(world):
     code, out = world.health()
     assert code == 3, out[-3000:]  # the ID of farmer 2 is not a Fayda ID: red until it is put right in Gen1
     assert world.measured(arrived, "farmer") == (2, 2, "GREEN")
-    assert world.measured(arrived, "member") == (3, 3, "GREEN")
+    assert world.measured(arrived, "member") == (2, 2, "GREEN")   # farmers 1 and 3 as members; 5's is not counted
     assert world.measured(left_out, "farmer") == (1, 3, "RED")
-    assert world.measured(left_out, "member") == (1, 4, "RED")
+    assert world.measured(left_out, "member") == (1, 3, "RED")
     # a valid ID that did not arrive is red too, for a farmer and for a member
     world.rows("UPDATE g2p_register_farmers SET foundational_id = NULL WHERE first_name = 'Abebe1'")
-    world.rows("UPDATE g2p_register_household_members SET foundational_id = NULL WHERE first_name = 'Abebe5'")
+    world.rows("UPDATE g2p_register_household_members SET foundational_id = NULL WHERE first_name = 'Abebe1'")
     world.health()
     assert world.measured(arrived, "farmer") == (1, 2, "RED")
-    assert world.measured(arrived, "member") == (2, 3, "RED")
+    assert world.measured(arrived, "member") == (1, 2, "RED")
 
 
 def test_yes_no_and_many_valued_answers_are_counted(world):
