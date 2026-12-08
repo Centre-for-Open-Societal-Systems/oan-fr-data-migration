@@ -165,9 +165,9 @@ def test_free_text_answers_that_are_not_an_object(transformer):
 
 def test_only_farmers_get_a_farmer_record(transformer):
     from farmer_profile.transform import NOT_A_FARMER
-    head = farmer(1, is_farmer="yes", kebele_code="ET010101101001", martial_status="Married")
+    head = farmer(1, is_farmer="yes", kebele_code="140101101001", martial_status="Married")
     wife = farmer(2, is_farmer="no", farmer_id="FR-0000000002", martial_status="Married", education="primary",
-                  kebele_code="ET010101101001")
+                  kebele_code="140101101001")
     child = farmer(3, is_farmer=None)                       # not answered: a farmer
     alone = farmer(4, is_farmer="No")                       # in no household
     out = transformer(data(
@@ -185,7 +185,7 @@ def test_only_farmers_get_a_farmer_record(transformer):
     wife_row = next(m for m in out.members if m["internal_record_id"] == record_id("member", 12))
     assert wife_row["foundational_id"] == "123456789012" and wife_row["marital_status"] == "married"
     assert wife_row["education_level"] == "PRIMARY" and wife_row["geo_lowest_level_value_id"] == \
-        transformer.geo.pcode("kebele", "ET010101101001") and wife_row["geo_code_hierarchy_json"]
+        transformer.geo.pcode("kebele", "140101101001") and wife_row["geo_code_hierarchy_json"]
     assert [n["number"][-4:] for n in wife_row["phone_numbers"]] == ["0002"] and wife_row["phone_numbers"][0]["is_primary"]
     # a non-farmer's phone is on the member record only; the land and crop have nowhere to go
     assert not out.phones and not out.lands and not out.crops
@@ -198,7 +198,7 @@ def test_only_farmers_get_a_farmer_record(transformer):
 
 
 def test_a_farmers_details_are_reported_once(transformer):
-    out = transformer(data([farmer(1, martial_status="Unknown status", kebele_code="ET999999999999")],
+    out = transformer(data([farmer(1, martial_status="Unknown status", kebele_code="999999999999")],
                            ids=[{"partner_id": 1, "id_type": "UID", "value": "12"}]))
     member = out.members[0]
     f = out.farmers[0]
@@ -248,11 +248,11 @@ def test_certificate_provided_is_whether_the_land_has_a_file(transformer):
 
 
 def test_land_location_is_its_own_kebele_else_its_farmers(transformer):
-    home, other = "ET010101101001", "ET010101888001"
+    home, other = "140101101001", "140102101002"
     pcode = lambda code: transformer.geo.pcode("kebele", code)  # noqa: E731
     assert pcode(home) and pcode(other) and pcode(home) != pcode(other)
     out = transformer(data([farmer(1, kebele_code=home)], lands=[
-        land(1, 1, kebele_code=home), land(2, 1, kebele_code=other), land(3, 1), land(4, 1, kebele_code="ET999999999999")]))
+        land(1, 1, kebele_code=home), land(2, 1, kebele_code=other), land(3, 1), land(4, 1, kebele_code="999999999999")]))
     f = out.farmers[0]
     assert [l["geo_lowest_level_value_id"] for l in out.lands] == [pcode(home), pcode(other), pcode(home), pcode(home)]
     assert [l["land_kebele"] for l in out.lands] == [pcode(home), pcode(other), None, None]
@@ -569,13 +569,34 @@ def test_location_master_data_does_not_have_falls_back_a_level(models, pack_root
     from farmer_profile.geo import Geo
     from farmer_profile.masterdata import MasterData
     master = MasterData.from_pack(pack_root)
-    full = Geo(pack_root, master.nodes)
-    kebele = next(k for k in full.id_map if k.startswith("kebele-") and full.pcode("kebele", k.split("-ET")[1]))
-    code = kebele.split("-ET")[1]
-    pcode = full.pcode("kebele", code)
-    parent = master.nodes[pcode]["parent"]
-    nodes = {k: v for k, v in master.nodes.items() if k != pcode}
-    geo = Geo(pack_root, nodes)
+    code = "140101101001"
+    parent = master.nodes[code]["parent"]
+    geo = Geo(pack_root, {k: v for k, v in master.nodes.items() if k != code})
     assert geo.pcode("kebele", code) is None
-    woreda_code = next(k.split("-ET")[1] for k, v in full.id_map.items() if k.startswith("woreda-") and v == parent)
-    assert geo.lowest({"kebele": code, "woreda": woreda_code}) == (parent, "woreda")
+    assert geo.lowest({"kebele": code, "woreda": parent}) == (parent, "woreda")
+
+
+def test_gen1_code_is_the_unit_id_one_to_one(models, pack_root):
+    from farmer_profile.geo import Geo
+    from farmer_profile.masterdata import MasterData
+    master = MasterData.from_pack(pack_root)
+    geo = Geo(pack_root, master.nodes)
+    kebele = "140101101001"
+    assert geo.pcode("kebele", kebele) == kebele
+    assert geo.pcode("kebele", f" {kebele} ") == kebele           # only whitespace is tolerated
+    assert geo.pcode("kebele", "ET" + kebele) is None             # no prefix stripping
+    assert geo.pcode("kebele", "0" + kebele) is None              # no zero padding
+    assert geo.pcode("woreda", kebele) is None                    # the unit exists, at another level
+    assert geo.pcode("kebele", None) is None and geo.pcode("kebele", "") is None
+    assert geo.lowest({"region": "ET14", "kebele": "nope"}) == ("ET14", "region")
+    chain = [n["level_value_id"] for n in geo.hierarchy(kebele)["hierarchy"]]
+    assert chain[0] == "ET" and chain[-1] == kebele and len(chain) == 5
+
+
+def test_every_pack_unit_maps_to_itself(models, pack_root):
+    from farmer_profile.geo import Geo
+    from farmer_profile.masterdata import MasterData
+    geo = Geo(pack_root, MasterData.from_pack(pack_root).nodes)
+    for code, node in geo.nodes.items():
+        if node["level_mnemonic"] in ("region", "zone", "woreda", "kebele"):
+            assert geo.pcode(node["level_mnemonic"], code) == code
