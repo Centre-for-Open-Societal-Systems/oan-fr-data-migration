@@ -51,8 +51,8 @@ GROUPS = {"loaded": "Loaded", "failed": "Failed",
           "still_active": "Out of scope since, still active",
           "not_reached": "Not reached yet", "unexplained": "Unexplained"}
 # Why a record is out of scope: when it belongs to nobody in scope, and when it is ruled out itself.
-# Draft, rejected and disabled farmers are in scope: they are migrated. Who is in scope is what
-# source.units says, so a change of the migration's rules (e.g. archived farmers) is a change here too.
+# Draft, rejected, disabled and archived farmers are in scope: they are migrated. Who is in scope is what
+# source.units says, so a change of the migration's rules is a change here too.
 # Every person once, as a Farmer or as a household member (Health.people), on the sheet Reconciliation below the table
 PEOPLE = ("People: in Gen2 once, as a Farmer or a household member",
           "Farmers (a farmer: yes): Farmer records",
@@ -61,15 +61,17 @@ PEOPLE = ("People: in Gen2 once, as a Farmer or a household member",
 # Gen1's "Are you a farmer?" not answered yes (transform.is_farmer: only yes is a farmer), on res_partner p
 NOT_FARMER = "lower(btrim(coalesce(p.is_farmer, ''))) <> 'yes'"
 NOT_A_FARMER_WHY = "Not a farmer in Gen1: a household member only"
-_OUT_OF_SCOPE = {"farmer": ("The farmer is archived in Gen1", ""),
+# A record whose person the migration does not read (not a registrant): archived people are read (loaded ARCHIVED)
+NOT_IN_SCOPE = "Its person is not a registrant in Gen1"
+_OUT_OF_SCOPE = {"farmer": (NOT_IN_SCOPE, ""),
                  "household": ("No active farmer is in it", ""),
                  "member": ("No active farmer is in the household", "The membership has ended in Gen1"),
-                 "phone": ("The farmer is archived in Gen1", "The number is disabled in Gen1"),
-                 "land": ("The farmer is archived in Gen1", ""),
-                 "crop": ("The farmer is archived in Gen1", ""),
-                 "livestock": ("The farmer is archived in Gen1", ""),
-                 "farm_inputs": ("The farmer is archived in Gen1", ""),
-                 "membership": ("The farmer is archived in Gen1", "")}
+                 "phone": (NOT_IN_SCOPE, "The number is disabled in Gen1"),
+                 "land": (NOT_IN_SCOPE, ""),
+                 "crop": (NOT_IN_SCOPE, ""),
+                 "livestock": (NOT_IN_SCOPE, ""),
+                 "farm_inputs": (NOT_IN_SCOPE, ""),
+                 "membership": (NOT_IN_SCOPE, "")}
 # What verification.structure_checks asks for, as what is wrong when it is not so
 RULES = {"every Farmer links to a Household": "Farmers without their household",
          "every HouseholdMember links to a Household": "Members without their household",

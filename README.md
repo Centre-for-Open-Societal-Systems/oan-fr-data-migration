@@ -378,11 +378,11 @@ production over the network:
 | a value changed (name, phone type, land size, ...) | **written over** with farmer profile's |
 | a new phone, land, crop or member | added to the household |
 | a member left, moved or became head | memberships rebuilt: the old ones INACTIVE, the new ones added |
-| archived or deleted, a phone disabled, a land or crop removed | **set INACTIVE**, never deleted |
-| archived, then restored | active again |
-| approved (a draft or rejected farmer) | stays active, with the time and user of the approval |
-| rejected or set back to draft | stays active; `legacy_state` and, for a rejection, the reason follow |
-| disabled, then enabled again | **set INACTIVE** with the reason, then active again |
+| deleted, a phone disabled, a land or crop removed | **set INACTIVE**, never deleted |
+| archived | **set ARCHIVED** (its records too); restored: its status again |
+| approved (a draft or rejected farmer) | active, with the time and user of the approval |
+| rejected or set back to draft | **set INACTIVE**, with the reason |
+| disabled, then enabled again | **set INACTIVE** with the reason, then its status again |
 
 > **Farmer profile wins, unless the registry has edited the household.** A
 > household that staff have changed in the registry since it was migrated is not
@@ -458,7 +458,7 @@ What happens to each household:
 | new, or failed before | migrated |
 | already in, the same in farmer profile | skipped, without preparing it again |
 | already in, **changed** in farmer profile since | **updated in the registry**, unless the registry has edited it since: then a **conflict**, not touched |
-| no longer in farmer profile (archived, deleted, no longer in its household) | **set INACTIVE** at the end of an `--all` run, unless the registry has edited the household: a conflict |
+| no longer in farmer profile (deleted, no longer in its household) | **set INACTIVE** at the end of an `--all` run, unless the registry has edited the household: a conflict |
 | in the registry from before these tables existed | adopted, if all its records are there; reported if only some are |
 
 Kinds of issue: `failed` (household left out), `conflict` (changed in both: not
@@ -747,10 +747,10 @@ Record history (`g2p_register_history_*`) is written after the load by
 
 ## How it works
 
-1. **Select.** `source.py` picks the farmers in scope: `res_partner` rows that
-   are registrants, are not groups, and are active. They are ordered by
-   household. `units()` groups them into whole households, which are never split
-   between batches. Archived partners are not migrated.
+1. **Select.** `source.py` picks the people in scope: `res_partner` rows that
+   are registrants and are not groups, archived ones included (they are loaded
+   `ARCHIVED`). They are ordered by household. `units()` groups them into whole
+   households, which are never split between batches.
 2. **Read.** For each batch, it reads those farmers with every member of
    their households, their ids, income sources, phone numbers, lands, crops
    and enumerators.
@@ -841,16 +841,18 @@ These are reported per record, so each can be revisited:
   `odk_member_id`: their RID, ODK farmer ID or Mavuno Farmer ID is reported the
   same way. A person with two different IDs
   of one type keeps the first, and is reported as "check".
-- **Record status (issue 31).** Gen2's `record_status` says whether a record
-  is live, as farmer profile's `active` field does; it does not follow the
-  approval step. Every farmer migrated is active in farmer profile (archived
-  ones are not migrated), so a farmer is `ACTIVE` whatever its Odoo `state`
-  (draft, approved, update_requested, rejected), which is kept in
-  `legacy_state`. A rejected farmer's reason is kept in `record_status_reason`
-  ("Rejected in farmer profile: ..."). Only a disabled farmer is `INACTIVE`,
-  with the disabling reason. A farmer's phones, lands and crops follow the
-  farmer. A household is `ACTIVE` when one of its farmers is, and its members
-  take the household's status, so an active household keeps its head.
+- **Record status (decided 8 Dec 2026, issue 31).** Every Odoo state is
+  migrated, kept in `legacy_state`, and the status follows it: an approved
+  farmer (or one approved with a change asked for since, `update_requested`)
+  is `ACTIVE`; a draft or rejected farmer is `INACTIVE`, with the reason in
+  `record_status_reason` (the rejection reason, or "Not approved in farmer
+  profile (draft)"). A disabled farmer (the record, not a disability) is
+  `INACTIVE` with the disabling reason, as Gen2 disables a record. An archived
+  farmer is migrated too, `ARCHIVED`, Gen2's own status for it. A farmer's
+  phones, lands and crops follow the farmer. A household is `ACTIVE` when one
+  of its farmers is, `ARCHIVED` when it is archived, and its members take the
+  household's status, so an active household keeps its head; a member
+  archived in farmer profile is `ARCHIVED`.
 - **Approval.** `last_approved_at` and `last_approved_by` are the latest
   change of the farmer's `state` to Approved in Odoo's tracking
   (`mail_tracking_value`, matched on the label in every language). The

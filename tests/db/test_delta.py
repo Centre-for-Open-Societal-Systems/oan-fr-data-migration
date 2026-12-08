@@ -20,7 +20,8 @@ CHANGES = {
     "membership answers added": lambda w: w.source(
         "UPDATE res_partner SET is_member_of_primary_cooperative = 'yes', primary_cooperatives = 1 WHERE id = 10"),
     "another name": lambda w: w.source("UPDATE res_partner SET given_name = 'X' WHERE id = 10"),
-    "a farmer archived": lambda w: w.source("UPDATE res_partner SET active = false WHERE id = 10"),
+    "a farmer archived": lambda w: w.source("UPDATE res_partner SET active = false WHERE id = 10"),  # ARCHIVED
+    "a farmer gone": lambda w: w.source("UPDATE res_partner SET is_registrant = false WHERE id = 10"),  # INACTIVE
     "a member archived": lambda w: w.source("UPDATE res_partner SET active = false WHERE id = 3"),
     "a farmer disabled": lambda w: w.source("UPDATE res_partner SET disabled = now() WHERE id = 10"),
 }
@@ -66,6 +67,20 @@ def test_a_rerun_brings_what_changed(world, change):
     assert again[0] == 0 and active(world) == after  # nothing more to do
     assert world.one("SELECT count(*) FROM migration.change WHERE run_id = (SELECT max(run_id) FROM migration.run)") == 0
     assert after == fresh(world)
+
+
+def test_a_farmer_archived_later_is_set_archived_with_their_records(world):
+    """Decided 8 Dec 2026: archived in farmer profile is ARCHIVED in Gen2; restored, the farmer's status again."""
+    start(world)
+    world.source("UPDATE res_partner SET active = false WHERE id = 10")
+    assert world.migrate()[0] == 0
+    assert world.rows("SELECT DISTINCT record_status FROM g2p_register_farmer_phones p JOIN migration.migrated_record m "
+                      "ON m.gen2_id = p.internal_record_id WHERE m.kind = 'phone' AND m.odoo_id = 10") == [("ARCHIVED",)]
+    assert world.progress()["solo-10"] == "LOADED"
+    world.source("UPDATE res_partner SET active = true WHERE id = 10")
+    assert world.migrate()[0] == 0
+    assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE record_status = 'ARCHIVED'") == 0
+    assert world.one("SELECT count(*) FROM migration.change WHERE action = 'ACTIVE_AGAIN'") > 0
 
 
 def test_what_changed_is_recorded_value_by_value(world):
@@ -133,7 +148,7 @@ def test_a_household_the_registry_edited_is_a_conflict(world):
 def test_a_removal_in_a_household_the_registry_edited_is_a_conflict(world):
     start(world)
     world.edited("farmers", "first_name = 'Abebe10'")
-    world.source("UPDATE res_partner SET active = false WHERE id = 10")
+    world.source("UPDATE res_partner SET is_registrant = false WHERE id = 10")
     code, out = world.migrate()
     assert code == 3, out[-3000:]
     assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE record_status = 'INACTIVE'") == 0
@@ -147,13 +162,13 @@ def test_a_removal_in_a_household_the_registry_edited_is_a_conflict(world):
 def test_a_removed_farmer_is_inactive_not_deleted(world):
     start(world)
     n = world.counts()
-    world.source("UPDATE res_partner SET active = false WHERE id = 10")
+    world.source("UPDATE res_partner SET is_registrant = false WHERE id = 10")
     assert world.migrate()[0] == 0
     assert world.counts() == n
     assert world.rows("SELECT DISTINCT record_status FROM g2p_register_farmer_phones p JOIN migration.migrated_record m "
                       "ON m.gen2_id = p.internal_record_id WHERE m.kind = 'phone' AND m.odoo_id = 10") == [("INACTIVE",)]
     assert world.progress()["solo-10"] == "REMOVED"
-    world.source("UPDATE res_partner SET active = true WHERE id = 10")  # back
+    world.source("UPDATE res_partner SET is_registrant = true WHERE id = 10")  # back
     assert world.migrate()[0] == 0
     assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE record_status = 'INACTIVE'") == 0
     assert world.progress()["solo-10"] == "LOADED"
@@ -162,7 +177,7 @@ def test_a_removed_farmer_is_inactive_not_deleted(world):
 
 def test_only_all_sets_inactive(world):
     start(world)
-    world.source("UPDATE res_partner SET active = false WHERE id = 10")
+    world.source("UPDATE res_partner SET is_registrant = false WHERE id = 10")
     world.source("DELETE FROM g2p_land_information WHERE id = 111")
     assert world.migrate("--ids", "11")[0] == 0
     assert world.one("SELECT count(*) FROM migration.migrated_record WHERE removed_run_id IS NOT NULL") == 0
@@ -218,7 +233,7 @@ def test_scores_are_computed_again(world):
 def test_verify_and_health_after_a_rerun(world):
     start(world)
     CHANGES["joins a household"](world)
-    CHANGES["a farmer archived"](world)
+    CHANGES["a farmer gone"](world)
     world.migrate()
     code, out = world.verify()
     assert code == 0, out[-4000:]
@@ -227,7 +242,7 @@ def test_verify_and_health_after_a_rerun(world):
     assert world.measured("Out of scope since, still active", "farmer")[2] == "GREEN"
     assert world.measured("Conflicts not settled", "household")[2] == "GREEN"
     # a removal not brought yet is red
-    world.source("UPDATE res_partner SET active = false WHERE id = 12")
+    world.source("UPDATE res_partner SET is_registrant = false WHERE id = 12")
     world.health()
     assert world.measured("Out of scope since, still active", "farmer")[2] == "RED"
     # an edit in the registry is not a difference for verify
@@ -302,7 +317,7 @@ def test_overwrite_writes_gen1_over_the_edits(world):
 def test_overwrite_sets_inactive_what_gen1_no_longer_has(world):
     start(world)
     world.edited("farmers", "first_name = 'Abebe10'")
-    world.source("UPDATE res_partner SET active = false WHERE id = 10")
+    world.source("UPDATE res_partner SET is_registrant = false WHERE id = 10")
     assert world.migrate()[0] == 3
     code, out = world.run("--overwrite", "solo-10")
     assert code == 0, out[-3000:]

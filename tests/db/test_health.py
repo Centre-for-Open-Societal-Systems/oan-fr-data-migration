@@ -17,7 +17,7 @@ def test_every_record_is_in_one_group(world):
     world.farmers(8)
     world.household(9001, 1, 2, 3)
     world.source("INSERT INTO g2p_group_membership (id, \"group\", individual, is_ended) VALUES (77, 9001, 4, true)")
-    world.source("UPDATE res_partner SET active = false WHERE id = 6")
+    world.source("UPDATE res_partner SET active = false WHERE id = 6")  # archived: loaded ARCHIVED, with its records
     world.source("UPDATE res_partner SET birthdate = '20023-01-01' WHERE id = 7")
     world.source("UPDATE g2p_phone_number SET disabled = now() WHERE id = 8")
     world.source("INSERT INTO g2p_phone_number (id, partner_id, phone_no) VALUES (900, 1, '12')")
@@ -32,27 +32,25 @@ def test_every_record_is_in_one_group(world):
     world.farmers(1, 600)
     code, out = world.health()
     assert code == 3, out[-3000:]  # a household failed
-    assert groups(world, "farmer") == {"loaded": 7, "failed": 1, "out_of_scope": 1, "not_reached": 1}
+    assert groups(world, "farmer") == {"loaded": 8, "failed": 1, "not_reached": 1}
     assert groups(world, "household") == {"loaded": 1}
     assert groups(world, "member") == {"loaded": 3, "out_of_scope": 1}
-    assert groups(world, "phone") == {"loaded": 6, "failed": 1, "left_out": 1, "out_of_scope": 2, "not_reached": 1}
-    assert groups(world, "land") == {"loaded": 12, "failed": 2, "not_added": 1, "out_of_scope": 2, "not_reached": 2}
+    assert groups(world, "phone") == {"loaded": 7, "failed": 1, "left_out": 1, "out_of_scope": 1, "not_reached": 1}
+    assert groups(world, "land") == {"loaded": 14, "failed": 2, "not_added": 1, "not_reached": 2}
     assert groups(world, "crop") == {"loaded": 2}  # a crop of a farmer with no land too
     assert groups(world, "livestock") == {"loaded": 1} and groups(world, "farm_inputs") == {"loaded": 1}
     for kind in ("farmer", "household", "member", "phone", "land", "crop", "livestock", "farm_inputs", "membership"):
         assert sum(groups(world, kind).values()) == world.measured("In Gen1", kind)[0]
     assert world.measured("Households that failed to load", "household") == (1, None, "RED")
     from farmer_profile.health import MADE
-    assert world.measured(MADE, "household")[0] == 4 and world.measured(MADE, "land")[0] == 0
+    assert world.measured(MADE, "household")[0] == 5 and world.measured(MADE, "land")[0] == 0
     sheet = workbook(world)["Reconciliation"]
     adds_up = [c.value for c in sheet[1]].index("Adds up")
     assert [r[adds_up].value for r in sheet.iter_rows(min_row=2, max_row=7)] == ["yes"] * 6
     assert sorted(world.rows("SELECT record_type, split_value, count FROM migration_report.measure WHERE metric = "
                              "'Out of scope, by reason' AND snapshot_id = (SELECT max(snapshot_id) FROM "
                              "migration_report.snapshot)")) == [
-        ("farmer", "The farmer is archived in Gen1", 1), ("land", "The farmer is archived in Gen1", 2),
-        ("member", "The membership has ended in Gen1", 1), ("phone", "The farmer is archived in Gen1", 1),
-        ("phone", "The number is disabled in Gen1", 1)]
+        ("member", "The membership has ended in Gen1", 1), ("phone", "The number is disabled in Gen1", 1)]
 
 
 def test_a_record_that_disappeared_is_unexplained(world):

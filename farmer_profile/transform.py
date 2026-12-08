@@ -30,6 +30,10 @@ MIGRATED_BY = "farmer-profile-migration"
 FAYDA = re.compile(r"^([0-9]{12}|[0-9]{16})$")
 # The masked Fayda ID: twelve * and the last four digits (the registry's own form)
 MASK = "*" * 12
+# Farmer profile's states whose farmer is ACTIVE in Gen2: approved, or approved with a change asked for since
+ACTIVE_STATES = {"approved", "update_requested"}
+# Archived in farmer profile: Gen2's own status for it (decided 8 Dec 2026)
+ARCHIVED = ("ARCHIVED", "Archived in farmer profile")
 # A person's name in Amharic, and in their own language (farmer profile's *_amh and *_other)
 AMHARIC_NAMES = ("first_name_amharic", "father_name_amharic", "grandfather_name_amharic")
 LOCAL_NAMES = ("first_name_local", "middle_name_local", "last_name_local")
@@ -115,16 +119,21 @@ def approval(farmer):
 
 
 def status(farmer) -> tuple:
-    """(record_status, record_status_reason) of a farmer (issue 31). Gen2's status says whether the record
-    is live, as farmer profile's active field does, not where it is in the approval: every farmer migrated
-    is active in farmer profile (not archived, source.IN_SCOPE), so a farmer is ACTIVE unless disabled.
-    The approval step (draft, approved, update_requested, rejected) is kept in legacy_state; a rejected
-    farmer's reason in record_status_reason, Gen2's only place for it."""
+    """(record_status, record_status_reason) of a farmer (decided 8 Dec 2026, issue 31). It follows farmer
+    profile's approval state: approved, or approved with a change asked for since, is ACTIVE; draft or rejected
+    is INACTIVE with farmer profile's reason (Gen2 has no draft or rejected status; legacy_state keeps the state).
+    Disabled (the record, not a disability) is INACTIVE with its reason, as Gen2 disables a record; archived is
+    ARCHIVED, Gen2's own status for it. Archived first, then disabled, then the state."""
+    if farmer.get("active") is False:
+        return ARCHIVED
     if farmer["disabled"] is not None:
         return "INACTIVE", farmer["disabled_reason"] or "Disabled in farmer profile"
-    if str(farmer["state"] or "").lower() == "rejected":
-        return "ACTIVE", "Rejected in farmer profile" + (f": {farmer['rejection_reason']}" if farmer["rejection_reason"] else "")
-    return "ACTIVE", None
+    state = str(farmer["state"] or "draft").lower()
+    if state in ACTIVE_STATES:
+        return "ACTIVE", None
+    if state == "rejected":
+        return "INACTIVE", farmer["rejection_reason"] or "Rejected in farmer profile"
+    return "INACTIVE", f"Not approved in farmer profile ({state})"
 
 
 def _entity(pid, farmers) -> str:
@@ -556,8 +565,10 @@ class Transformer:
                 own = ("ACTIVE", None)
             elif len(statuses) == 1:
                 own = statuses[0]
+            elif all(s == "ARCHIVED" for s, _ in statuses):
+                own = ("ARCHIVED", "Everyone in it is archived in farmer profile")
             else:
-                own = ("INACTIVE", "All its farmers are disabled in farmer profile")
+                own = ("INACTIVE", "None of its farmers is approved in farmer profile")
         row = _base("household", gid, created, written, creator=creator, approval=approval(head), status=own)
         row.update({
             "address_line_1": _answer((group or {}).get("address")),
@@ -577,8 +588,11 @@ class Transformer:
             kinds = [k for k in (m.get("kinds") or "").split(",") if k and k.lower() != "head"]
             relationship = C.HEAD if is_head else self.code("household_member", m["id"], "kind",
                                                             kinds[0] if kinds else None, C.RELATIONSHIP)
+            # a member takes the household's status, so it keeps its head; one archived in farmer profile is
+            # ARCHIVED (the head stays as the household is)
+            member_status = ARCHIVED if f.get("active") is False and not is_head else own
             member = _base("member", m["id"], f["create_date"], f["write_date"], link=row["internal_record_id"],
-                           creator=f["creator"], approval=approval(f), status=own)
+                           creator=f["creator"], approval=approval(f), status=member_status)
             member.update({
                 "first_name": f["given_name"], "middle_name": f["family_name"], "last_name": f["gf_name_eng"],
                 **self.names(f),
@@ -592,16 +606,16 @@ class Transformer:
 
     def household_status(self, gid, group):
         """(record_status, reason) the household (group) itself calls for, None when it calls for none (its
-        farmers decide). Disabled: INACTIVE with its reason (the mapping sheet's Household tab). Archived, or of
-        a kind that is not Household, while a farmer in it is active: loaded INACTIVE, and reported."""
+        farmers decide). Disabled: INACTIVE with its reason (the mapping sheet's Household tab). Archived:
+        ARCHIVED, reported when someone in it is not. Of a kind that is not Household: INACTIVE, reported."""
         if not group:
             return None
         if group.get("disabled") is not None:
             return "INACTIVE", group.get("disabled_reason") or "Disabled in farmer profile"
         if group.get("active") is False:
             self.issue("check", "household", gid, "active", False,
-                       "archived in farmer profile, but has an active member: loaded INACTIVE")
-            return "INACTIVE", "Archived in farmer profile"
+                       "archived in farmer profile, but has a member who is not: loaded ARCHIVED")
+            return ARCHIVED
         kind = _answer(group.get("kind"))
         if kind and kind.lower() not in HOUSEHOLD_KINDS:
             self.issue("check", "household", gid, "kind", kind,

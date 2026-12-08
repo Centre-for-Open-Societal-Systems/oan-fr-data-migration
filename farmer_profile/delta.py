@@ -99,7 +99,8 @@ def _new(column, how):
 def write(cur, prepared: load.Prepared) -> list[tuple]:
     """In the caller's transaction: add the rows the registry does not have, and write the
     others over the registry's where they differ. Returns (action, gen2_id, field, old, new):
-    ADDED, UPDATED, or ACTIVE_AGAIN / SET_INACTIVE for record_status."""
+    ADDED, UPDATED, or ACTIVE_AGAIN / SET_INACTIVE for record_status (SET_INACTIVE also when it becomes
+    ARCHIVED: the new value says which)."""
     out = []
     for table, (names, rows) in prepared.items():
         if not rows:

@@ -289,7 +289,7 @@ def test_a_household_that_failed_and_is_gone_is_retired(world):
     world.farmers(60)
     world.source("UPDATE res_partner SET birthdate = '20023-01-01' WHERE id = 10")
     world.migrate()
-    world.source("UPDATE res_partner SET active = false WHERE id = 10")
+    world.source("UPDATE res_partner SET is_registrant = false WHERE id = 10")  # gone (archived ones stay: ARCHIVED)
     assert world.migrate()[0] == 0
     assert "solo-10" not in world.progress() and not world.issues("failed")
 

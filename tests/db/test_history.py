@@ -205,7 +205,7 @@ def test_the_delta_after_the_history(hist):
     versions = w.one("SELECT count(*) FROM migration.history_version")
     assert versions
     w.source("UPDATE g2p_group_membership SET is_ended = true WHERE individual = 2")  # household-900 changes
-    w.source("UPDATE res_partner SET active = false WHERE id = 4")                     # solo-4 is gone
+    w.source("UPDATE res_partner SET is_registrant = false WHERE id = 4")              # solo-4 is gone
     code, out = w.migrate()
     assert code == 0, out[-4000:]
     farmer4 = w.one("SELECT gen2_id FROM migration.migrated_record WHERE kind = 'farmer' AND odoo_id = 4")

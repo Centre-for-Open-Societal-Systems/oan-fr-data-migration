@@ -22,7 +22,7 @@ def test_the_household_carries_its_address_and_its_disabled_archived_and_kind(wo
     status = "record_status, record_status_reason"
     assert household(world, 900, "address_line_1, " + status) == ("Kebele 03, house 12", "ACTIVE", None)
     assert household(world, 901, status) == ("INACTIVE", "moved away")
-    assert household(world, 902, status) == ("INACTIVE", "Archived in farmer profile")
+    assert household(world, 902, status) == ("ARCHIVED", "Archived in farmer profile")
     assert household(world, 903, status) == ("INACTIVE", "Not a household in farmer profile (group kind Family)")
     # its members take its status; its farmers keep their own
     assert world.one("SELECT count(*) FROM g2p_register_household_members WHERE link_internal_record_id = %s "

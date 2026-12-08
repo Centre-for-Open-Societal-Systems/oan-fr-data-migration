@@ -113,8 +113,8 @@ def migration(info: dict, data: dict, source_fields: list, target_cols: list, is
         for action, label in (("UPDATED", "values written over"),
                               ("OVERWRITTEN", "values written over the registry's edits (--overwrite)"),
                               ("ADDED", "records added to households that were in"),
-                              ("ACTIVE_AGAIN", "made active again"), ("SET_INACTIVE", "set inactive: no longer in "
-                                                                                       "farmer profile")):
+                              ("ACTIVE_AGAIN", "made active again"),
+                              ("SET_INACTIVE", "set inactive or archived: gone from or archived in farmer profile")):
             if changes.get(action):
                 add(f"  {label:58}{changes[action]:>8}")
         add("  Every one is in migration-report.xlsx, sheets Updated and Set inactive")

@@ -10,7 +10,7 @@ from .image import shrink, to_image
 from .manifest import HEADER, Photo, gen2_ids, object_key, prefixes, row_of, save_summary, write_csv
 
 # Same farmers as farmer_profile/source.py
-IN_SCOPE = "p.is_registrant AND NOT p.is_group AND p.active"
+IN_SCOPE = "p.is_registrant AND NOT p.is_group"  # archived ones too: loaded ARCHIVED
 # image_1920 is the original; image_1024..image_128 are Odoo's resized copies
 PHOTOS = """
 SELECT DISTINCT ON (p.id) p.id, p.farmer_id, a.id, a.mimetype, a.checksum, a.store_fname, a.db_datas, a.write_date

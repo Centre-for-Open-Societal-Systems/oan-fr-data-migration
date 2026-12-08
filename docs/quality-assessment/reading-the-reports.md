@@ -53,7 +53,7 @@ Amber is not a failure. Many loads end amber: somebody looks at each item and ac
 | Recorded reason | When the migration leaves something out it writes down why. The reasons are in migration-report.xlsx, sheet Issues. |
 | Update | A later load writes Gen1's changes over the Gen2 records it loaded before, unless staff have edited the household in Gen2 since. Each value it changed is in migration-report.xlsx, sheet Updated. |
 | Conflict | A household that changed in Gen1 and was also edited by staff in Gen2. The migration does not touch it: a person decides. They are in migration-report.xlsx, sheet Conflicts. |
-| Set inactive | A record that is no longer in Gen1 (archived, deleted, or no longer part of its household) gets the status INACTIVE in Gen2. Nothing is deleted from Gen2. |
+| Set inactive | A record that is no longer in Gen1 (deleted, or no longer part of its household) gets the status INACTIVE in Gen2, one archived in Gen1 the status ARCHIVED. Nothing is deleted from Gen2. |
 
 ## The health report, sheet by sheet
 
@@ -118,8 +118,8 @@ lands in the example workbook (row 6):
 |---|---|---|---|---|---|---|---|---|---|---|
 | 361 | 356 | 2 | 0 | 0 | 0 | 2 | 0 | 0 | **1** | yes |
 
-Gen1 has 361 lands. 356 are in Gen2. 2 belong to a household that failed to load. 2 were loaded, and their
-farmer was archived in Gen1 afterwards: a later run set them inactive. 1 should be in Gen2 and is not, and
+Gen1 has 361 lands. 356 are in Gen2. 2 belong to a household that failed to load. 2 were loaded, and were
+removed in Gen1 afterwards: a later run set them inactive. 1 should be in Gen2 and is not, and
 nothing says why: this makes the row red.
 
 **Where do the reasons come from?** The migration script writes them, by itself, at the moment it leaves
@@ -136,25 +136,25 @@ accounted for. What has to be 0 is "Unexplained".
 | | Left out | Out of scope |
 |---|---|---|
 | Should it be in Gen2? | Yes, but the migration could not bring it | No, the migration is not meant to |
-| Why | A problem with that record, e.g. a phone number that can't be read | A rule for all records like it, e.g. the farmer is archived |
+| Why | A problem with that record, e.g. a phone number that can't be read | A rule for all records like it, e.g. the number is disabled |
 | Where to see it | `migration-report.xlsx`, sheet Issues: one row for each, with its reason | Below the table on this sheet: how many, for each rule |
 
 The rules for out of scope are:
 
 | Kind of record | Not migrated when |
 |---|---|
-| Farmer | The farmer is archived in Gen1, or answered no to "Are you a farmer?" (a household member only) |
+| Farmer | The answer to "Are you a farmer?" is not yes (a household member only) |
 | Household | No active farmer is in it |
 | Member | The membership has ended, or no active farmer is in the household |
-| Phone | The number is disabled, or the farmer is archived; a person who is not a farmer has their numbers on their household member record |
-| Land, crop, livestock, farm inputs, membership details | The farmer is archived |
+| Phone | The number is disabled; a person who is not a farmer has their numbers on their household member record |
+| Land, crop, livestock, farm inputs, membership details | Not out of scope: a farmer's records follow the farmer (a person who is not a farmer has none in Gen2: reported) |
 
-**Draft, rejected, update-requested and disabled farmers are in scope and are migrated.** Whether archived
-farmers are migrated too is to be confirmed before production (issue 10); the report follows what the
-migration does.
+**Draft, rejected, update-requested, disabled and archived farmers are in scope and are migrated**
+(decided 8 Dec 2026): approved and update-requested farmers ACTIVE, draft, rejected and disabled ones
+INACTIVE with the reason, archived ones ARCHIVED.
 
 **Out of scope since** is for a migration that is run again after the full load (see "After a later
-run" below): records that were loaded, and that Gen1 has since archived or taken out of their household.
+run" below): records that were loaded, and that Gen1 has since deleted or taken out of their household.
 A later run over every farmer sets them inactive in Gen2. Until it has, they are "still active", which is
 red.
 
@@ -170,9 +170,9 @@ doesn't have.
 | Failed | none |  | These records are not in Gen2. Something in their household could not be loaded, so nothing of that household was. | See 'Households that failed to load' on the sheet Run health. |
 | Not added | none |  | These records are not in Gen2. They were added to Gen1 after their household was loaded, and no load has updated the household since, or the household is a conflict. | Run migrate with --all again: it adds them. For a conflict, see 'Conflicts not settled' on the sheet Run health. |
 | Left out | none |  | These records are not in Gen2, because of a rule or a problem the migration met, and it wrote down the reason itself. For example, a phone number that cannot be read. | Open migration-report.xlsx, sheet Issues, to see the reason. Accept it, or correct the record in Gen1 before the production load. |
-| Out of scope | none |  | The migration is not meant to take these records. The rules: the farmer is archived in Gen1; the record belongs to an archived farmer; the phone number is disabled; the membership has ended; no active farmer is in the household. Draft, rejected and disabled farmers are not out of scope: they are migrated. |  |
+| Out of scope | none |  | The migration is not meant to take these records. The rules: the phone number is disabled; the membership has ended; no active farmer is in the household. Draft, rejected, disabled and archived farmers are not out of scope: they are migrated (archived ones ARCHIVED). |  |
 | Out of scope, by reason | none |  | How many of the out-of-scope records each rule applies to. Listed below the table. |  |
-| Out of scope since, set inactive | none |  | These records were loaded, and are out of scope now: for example, the farmer was archived in Gen1 afterwards. A later load gave them the status INACTIVE in Gen2, or a person decided to keep them as they are. |  |
+| Out of scope since, set inactive | none |  | These records were loaded, and are out of scope now: for example, the membership ended in Gen1 afterwards. A later load gave them the status INACTIVE in Gen2, or a person decided to keep them as they are. |  |
 | Out of scope since, still active | 0 | **yes** | These records were loaded, and are out of scope now, but are still active in Gen2. | Run migrate with --all: at its end it sets them inactive. If they stay, see 'Conflicts not settled' on the sheet Run health. |
 | Not reached yet | 0 |  | No load has come to these records yet, because the last one stopped early or because they are new in Gen1. | Run migrate again. |
 | Unexplained | 0 | **yes** | These records should be in Gen2 and are not, and nothing says why. They may have been deleted in Gen2, or never loaded. | Find out why before signing off. Start by asking whether anyone deleted records in Gen2. |
@@ -330,7 +330,7 @@ only, and in the database under the area Summary.
 
 | Metric | Target | Blocks sign-off | What it means | What to do when it is not green |
 |---|---|---|---|---|
-| Farmers in Gen1 | none |  | How many farmers Gen1 has now, without those out of scope (archived, or someone who is not a farmer). This is the number the next three add up to. |  |
+| Farmers in Gen1 | none |  | How many farmers Gen1 has now, without someone who is not a farmer (archived farmers are counted). This is the number the next three add up to. |  |
 | Farmers migrated fully | none |  | Farmers in Gen2 with nothing left out: no value of the farmer, or of their phones, lands, crops, livestock, farm inputs or membership, was left out. |  |
 | Farmers migrated partially | none |  | Farmers in Gen2 with at least one value left out for a recorded reason, for example a phone number that cannot be read, or a value Master Data does not have. 'Why farmers are migrated partially' names the reasons. | Open migration-report.xlsx, sheet Issues, filter the severity dropped. A value lost with no reason is not counted here: see 'Values lost without a reason' on the sheet Quality. |
 | Farmers not migrated | none |  | Farmers who are not in Gen2: their household failed to load, is a conflict, changed in Gen1 since, was not reached yet, or is not explained. The split says which. | See the sheet Reconciliation and 'Households that failed to load'. |

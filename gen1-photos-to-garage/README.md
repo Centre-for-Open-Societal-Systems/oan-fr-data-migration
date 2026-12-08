@@ -50,7 +50,7 @@ in Garage. A photo that fails a check is not exported. It is listed in
 `issues.csv` as `checksum_mismatch`, `not_an_image`, `empty` or `no_data`.
 
 The farmers are the ones the migration takes (`farmer_profile/source.py`):
-registrants that are people and are not archived.
+registrants that are people, archived ones included (they are loaded ARCHIVED).
 
 ## Two files per farmer
 

@@ -343,8 +343,8 @@ def structure_checks(one, models, checks, mine):
                 f"(SELECT 1 FROM {t(parent)} p WHERE p.internal_record_id = c.link_internal_record_id)")
         checks.add("Registry", f"every {child} links to a {parent}", 0, n)
 
-    # records set inactive (no longer in farmer profile) are no household's head or farmer's number
-    live = lambda x: f"{x}.record_status IS DISTINCT FROM 'INACTIVE'"  # noqa: E731
+    # records set inactive (no longer in farmer profile) or archived are no household's head or farmer's number
+    live = lambda x: f"coalesce({x}.record_status, '') NOT IN ('INACTIVE', 'ARCHIVED')"  # noqa: E731
     n = one(f"""SELECT count(*) FROM {t('Household')} h WHERE {mine('h')} AND {live('h')} AND
                 (SELECT count(*) FROM {t('HouseholdMember')} m
                   WHERE m.link_internal_record_id = h.internal_record_id AND m.is_head AND {live('m')}) <> 1""")

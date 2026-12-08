@@ -12,9 +12,9 @@ import json
 import psycopg2
 
 # Raised when the fingerprint's contents change, so that older ones are not compared
-# (3: the household's address, disabled, archived and kind are read, issue 41; 4: farmers only, see FARMER;
-# 5: the record status follows active and disabled, not the approval step, issue 31: every household again)
-FINGERPRINT_VERSION = 5
+# (3: the household's address, disabled, archived and kind are read, issue 41; 6: archived people are read and
+# loaded ARCHIVED, only a yes is a farmer, the status follows the approval state, issue 31: every household again)
+FINGERPRINT_VERSION = 6
 
 # key: "household-<lowest group id>" or "solo-<partner id>"
 Unit = collections.namedtuple("Unit", "key farmers households")
@@ -45,7 +45,7 @@ SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.fam
        p.number_of_males_in_family, p.number_of_females_in_family, p.other_family_member_own_land,
        p.other_farmer_in_hh, p.father_included, p.mother_included, p.create_date, p.write_date,
        p.is_farmer, p.occupation, p.address, p.first_name_other, p.family_name_other, p.gf_name_other,
-       p.disabled, p.disabled_reason, p.additional_g2p_info::text AS additional_g2p_info,
+       p.disabled, p.disabled_reason, p.active, p.additional_g2p_info::text AS additional_g2p_info,
        p.do_you_use_fertilizer, p.do_you_use_pesticide, p.do_you_use_insecticide, p.do_you_use_improved_seed,
        p.amount_fertilizer_utilized, p.amount_pesticide_utilized, p.amount_insecticide_utilized,
        p.amount_improved_seed_utilized, p.access_to_machinery, p.irrigation_types, p.has_finance_access,
@@ -79,7 +79,7 @@ SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.fam
   LEFT JOIN g2p_primary_cooperative pc ON pc.id = p.primary_cooperatives
   LEFT JOIN g2p_cooperative_union cu_ ON cu_.id = p.cooperative_unions
   LEFT JOIN g2p_primary_commodity pcm ON pcm.id = p.primary_commodity
- WHERE p.id = ANY(%s) AND p.active AND NOT p.is_group
+ WHERE p.id = ANY(%s) AND NOT p.is_group
 """
 
 
@@ -93,8 +93,8 @@ def _rows(cur, sql, params=()):
 # decided 8 Dec 2026). Anyone else is a household member only (transform.is_farmer). {p} is the res_partner alias.
 FARMER = "lower(btrim(coalesce({p}.is_farmer, ''))) = 'yes'"
 
-# The people in scope: registrants that are people, not archived in Odoo
-IN_SCOPE = "p.is_registrant AND NOT p.is_group AND p.active"
+# The people in scope: registrants that are people. Archived ones too: they are loaded ARCHIVED (decided 8 Dec 2026)
+IN_SCOPE = "p.is_registrant AND NOT p.is_group"
 
 
 def select_farmers(conn, limit=None, ids=None, complete=False) -> list[int]:
@@ -221,14 +221,14 @@ def database_uuid(conn) -> str | None:
 
 def units(conn, farmer_ids: list[int]) -> tuple[list[Unit], list[int]]:
     """The units these farmers belong to, each whole, and the ids that are no
-    active person. Households that share a member are one unit: the member's
-    records depend on both."""
+    person. Households that share a member are one unit: the member's
+    records depend on both. Archived people are in their units: they are loaded ARCHIVED."""
     with conn.cursor() as cur:
-        cur.execute("SELECT id FROM res_partner WHERE id = ANY(%s) AND active AND NOT is_group", (farmer_ids,))
+        cur.execute("SELECT id FROM res_partner WHERE id = ANY(%s) AND NOT is_group", (farmer_ids,))
         people = {r[0] for r in cur.fetchall()}
         cur.execute("""
             SELECT m."group", m.individual FROM g2p_group_membership m JOIN res_partner p ON p.id = m.individual
-             WHERE NOT coalesce(m.is_ended, false) AND p.active AND NOT p.is_group AND m."group" IS NOT NULL
+             WHERE NOT coalesce(m.is_ended, false) AND NOT p.is_group AND m."group" IS NOT NULL
              ORDER BY 1, 2""")
         parent, members, groups_of = {}, collections.defaultdict(list), collections.defaultdict(list)
 

@@ -20,8 +20,8 @@ WORDS = [
                "household in Gen2 since. Each value it changed is in migration-report.xlsx, sheet Updated."),
     ("Conflict", "A household that changed in Gen1 and was also edited by staff in Gen2. The migration does not touch it: a "
                  "person decides. They are in migration-report.xlsx, sheet Conflicts."),
-    ("Set inactive", "A record that is no longer in Gen1 (archived, deleted, or no longer part of its household) gets the "
-                     "status INACTIVE in Gen2. Nothing is deleted from Gen2."),
+    ("Set inactive", "A record that is no longer in Gen1 (deleted, or no longer part of its household) gets the status "
+                     "INACTIVE in Gen2, one archived in Gen1 the status ARCHIVED. Nothing is deleted from Gen2."),
 ]
 
 _WORKER = "Wait, and run health again. If it does not go down, ask the registry team whether the worker is running."
@@ -48,12 +48,12 @@ GUIDE = {
         "Open migration-report.xlsx, sheet Issues, to see the reason. Accept it, or correct the record in Gen1 before the "
         "production load."),
     "Out of scope": (
-        "The migration is not meant to take these records. The rules: the farmer is archived in Gen1; the record belongs to an "
-        "archived farmer; the phone number is disabled; the membership has ended; no active farmer is in the household. Draft, "
-        "rejected and disabled farmers are not out of scope: they are migrated.", ""),
+        "The migration is not meant to take these records. The rules: the phone number is disabled; the membership has "
+        "ended; no active farmer is in the household. Draft, rejected, disabled and archived farmers are not out of scope: "
+        "they are migrated (archived ones ARCHIVED).", ""),
     "Out of scope, by reason": ("How many of the out-of-scope records each rule applies to. Listed below the table.", ""),
     "Out of scope since, set inactive": (
-        "These records were loaded, and are out of scope now: for example, the farmer was archived in Gen1 afterwards. A later "
+        "These records were loaded, and are out of scope now: for example, the membership ended in Gen1 afterwards. A later "
         "load gave them the status INACTIVE in Gen2, or a person decided to keep them as they are.", ""),
     "Out of scope since, still active": (
         "These records were loaded, and are out of scope now, but are still active in Gen2.",
@@ -329,7 +329,7 @@ GUIDE = {
         "If one group is far below the others, look for a cause they share, such as a region missing from Master Data."),
     # -- Summary
     "Farmers in Gen1": (
-        "How many farmers Gen1 has now, without those out of scope (archived, or someone who is not a farmer). "
+        "How many farmers Gen1 has now, without someone who is not a farmer (archived farmers are counted). "
         "This is the number the next three add up to.", ""),
     "Farmers migrated fully": (
         "Farmers in Gen2 with nothing left out: no value of the farmer, or of their phones, lands, crops, livestock, "
