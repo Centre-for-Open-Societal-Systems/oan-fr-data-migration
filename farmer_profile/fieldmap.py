@@ -84,8 +84,8 @@ res.partner | registration_date | M | Farmer.registration_date |
 res.partner | partner_latitude | M | Farmer.latitude |
 res.partner | partner_longitude | M | Farmer.longitude |
 res.partner | farmer_id | M | Farmer.functional_record_id | as it is, spaces around it left out; when empty the farmer has none in Gen2 either: the migration does not ask the registry for one
-res.partner | state | M | Farmer.legacy_state, Farmer.record_status | kept in legacy_state; approved or update_requested: ACTIVE, draft or rejected: INACTIVE
-res.partner | rejection_reason | M | Farmer.record_status_reason | for a rejected farmer
+res.partner | state | M | Farmer.legacy_state | the approval step, kept in legacy_state; it does not decide record_status (issue 31)
+res.partner | rejection_reason | M | Farmer.record_status_reason | for a rejected farmer: "Rejected in farmer profile: <reason>"
 res.partner | disabled | M | Farmer.record_status, Household.record_status | a disabled farmer or household is INACTIVE
 res.partner | disabled_reason | M | Farmer.record_status_reason, Household.record_status_reason | for a disabled farmer or household
 res.partner | disabled_by | N | | who disabled the farmer
@@ -336,10 +336,12 @@ _EVERY_REGISTER = {
                                   "farmer-profile-migration when never approved"),
     "last_approved_at": (DERIVED, "when farmer profile last approved the farmer (the state's tracking), taken by its "
                                   "household, members, phones, lands and crops; never approved: the last change"),
-    "record_status": (DERIVED, "the farmer's state: approved or update requested ACTIVE; draft, rejected or disabled "
-                               "INACTIVE. Phones, lands and crops follow their farmer; a household and its members "
-                               "are INACTIVE when the household is disabled or archived, or is a group of another kind "
-                               "than Household; otherwise ACTIVE when one of its farmers is"),
+    "record_status": (DERIVED, "whether the record is live, as farmer profile's active field: every farmer migrated is "
+                               "active there, so ACTIVE, whatever the approval step (draft, approved, update requested, "
+                               "rejected: in legacy_state); INACTIVE when disabled (issue 31). Phones, lands and crops "
+                               "follow their farmer; a household and its members are INACTIVE when the household is "
+                               "disabled or archived, or is a group of another kind than Household; otherwise ACTIVE "
+                               "when one of its farmers is"),
     "record_name": (REGISTRY, "the registry's insert hook"),
     "search_text": (REGISTRY, "the registry's insert hook"),
     "country_code": (DERIVED, "ET"),

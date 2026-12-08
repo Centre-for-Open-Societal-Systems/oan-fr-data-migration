@@ -154,7 +154,7 @@ compared by `verify` or `health`.
 
 | Risk | Effect on quality | Needs |
 |---|---|---|
-| Draft and rejected farmers load as `ACTIVE` (issue 10) | They appear among approved farmers | A decision |
+| Draft and rejected farmers load as `ACTIVE`, their state in `legacy_state` (issue 31) | They appear among approved farmers, and Gen2 shares `ACTIVE` records with partners | Partner sharing to leave out farmers whose `legacy_state` is not approved |
 | Archived farmers, disabled phone numbers and ended memberships are not migrated | They stay in Gen1 only | Confirmation before the production load; archived farmers: issue 10 |
 | The same person as two records isn't detected | Duplicates in Gen2. The report counts shared Fayda IDs, RIDs and ODK IDs only | The duplicates work, before the load |
 | Gen2 could generate a number a Gen1 farmer has | A household that fails, or one number for two people | Reserve Gen1's numbers in the generator (planned) |

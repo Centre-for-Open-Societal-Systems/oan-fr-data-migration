@@ -30,8 +30,6 @@ MIGRATED_BY = "farmer-profile-migration"
 FAYDA = re.compile(r"^([0-9]{12}|[0-9]{16})$")
 # The masked Fayda ID: twelve * and the last four digits (the registry's own form)
 MASK = "*" * 12
-# Farmer profile's states whose farmer is ACTIVE in Gen2: approved, or approved with a change asked for since
-ACTIVE_STATES = {"approved", "update_requested"}
 # A person's name in Amharic, and in their own language (farmer profile's *_amh and *_other)
 AMHARIC_NAMES = ("first_name_amharic", "father_name_amharic", "grandfather_name_amharic")
 LOCAL_NAMES = ("first_name_local", "middle_name_local", "last_name_local")
@@ -117,16 +115,16 @@ def approval(farmer):
 
 
 def status(farmer) -> tuple:
-    """(record_status, record_status_reason) of a farmer. Gen2 has no draft or rejected status: a
-    farmer who is not approved is INACTIVE, with farmer profile's reason."""
+    """(record_status, record_status_reason) of a farmer (issue 31). Gen2's status says whether the record
+    is live, as farmer profile's active field does, not where it is in the approval: every farmer migrated
+    is active in farmer profile (not archived, source.IN_SCOPE), so a farmer is ACTIVE unless disabled.
+    The approval step (draft, approved, update_requested, rejected) is kept in legacy_state; a rejected
+    farmer's reason in record_status_reason, Gen2's only place for it."""
     if farmer["disabled"] is not None:
         return "INACTIVE", farmer["disabled_reason"] or "Disabled in farmer profile"
-    state = str(farmer["state"] or "draft").lower()
-    if state in ACTIVE_STATES:
-        return "ACTIVE", None
-    if state == "rejected":
-        return "INACTIVE", farmer["rejection_reason"] or "Rejected in farmer profile"
-    return "INACTIVE", f"Not approved in farmer profile ({state})"
+    if str(farmer["state"] or "").lower() == "rejected":
+        return "ACTIVE", "Rejected in farmer profile" + (f": {farmer['rejection_reason']}" if farmer["rejection_reason"] else "")
+    return "ACTIVE", None
 
 
 def _entity(pid, farmers) -> str:
@@ -559,7 +557,7 @@ class Transformer:
             elif len(statuses) == 1:
                 own = statuses[0]
             else:
-                own = ("INACTIVE", "None of its farmers is approved in farmer profile")
+                own = ("INACTIVE", "All its farmers are disabled in farmer profile")
         row = _base("household", gid, created, written, creator=creator, approval=approval(head), status=own)
         row.update({
             "address_line_1": _answer((group or {}).get("address")),

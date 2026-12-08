@@ -380,8 +380,9 @@ production over the network:
 | a member left, moved or became head | memberships rebuilt: the old ones INACTIVE, the new ones added |
 | archived or deleted, a phone disabled, a land or crop removed | **set INACTIVE**, never deleted |
 | archived, then restored | active again |
-| approved (a draft or rejected farmer) | active, with the time and user of the approval |
-| rejected or set back to draft | **set INACTIVE**, with the reason |
+| approved (a draft or rejected farmer) | stays active, with the time and user of the approval |
+| rejected or set back to draft | stays active; `legacy_state` and, for a rejection, the reason follow |
+| disabled, then enabled again | **set INACTIVE** with the reason, then active again |
 
 > **Farmer profile wins, unless the registry has edited the household.** A
 > household that staff have changed in the registry since it was migrated is not
@@ -840,12 +841,14 @@ These are reported per record, so each can be revisited:
   `odk_member_id`: their RID, ODK farmer ID or Mavuno Farmer ID is reported the
   same way. A person with two different IDs
   of one type keeps the first, and is reported as "check".
-- **Record status.** Every Odoo state is migrated, kept in `legacy_state`.
-  Gen2 has no draft or rejected status, so only an approved farmer (or one
-  approved with a change asked for since, `update_requested`) is `ACTIVE`. A
-  draft, rejected or disabled farmer is `INACTIVE`, with the reason in
-  `record_status_reason`: the rejection or disabling reason, or "Not approved
-  in farmer profile (draft)". A farmer's phones, lands and crops follow the
+- **Record status (issue 31).** Gen2's `record_status` says whether a record
+  is live, as farmer profile's `active` field does; it does not follow the
+  approval step. Every farmer migrated is active in farmer profile (archived
+  ones are not migrated), so a farmer is `ACTIVE` whatever its Odoo `state`
+  (draft, approved, update_requested, rejected), which is kept in
+  `legacy_state`. A rejected farmer's reason is kept in `record_status_reason`
+  ("Rejected in farmer profile: ..."). Only a disabled farmer is `INACTIVE`,
+  with the disabling reason. A farmer's phones, lands and crops follow the
   farmer. A household is `ACTIVE` when one of its farmers is, and its members
   take the household's status, so an active household keeps its head.
 - **Approval.** `last_approved_at` and `last_approved_by` are the latest

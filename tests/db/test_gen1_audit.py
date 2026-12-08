@@ -46,13 +46,14 @@ def test_creator_approval_status_and_fayda_id(world):
     audit = "created_by, last_approved_by, to_char(last_approved_at, 'YYYY-MM-DD HH24:MI'), record_status"
     assert record(world, "farmers", "farmer", 1, audit) == ("clerk", "approver.am", "2025-03-05 14:00", "ACTIVE")
     assert record(world, "farmers", "farmer", 2, audit) == ("clerk", MIGRATED_BY, "2025-01-02 00:00", "ACTIVE")
-    assert record(world, "farmers", "farmer", 3, audit + ", record_status_reason") == \
-        ("clerk", MIGRATED_BY, "2025-01-02 00:00", "INACTIVE", "Not approved in farmer profile (draft)")
+    # a draft is ACTIVE (issue 31): farmer profile's state is in legacy_state
+    assert record(world, "farmers", "farmer", 3, audit + ", record_status_reason, legacy_state") == \
+        ("clerk", MIGRATED_BY, "2025-01-02 00:00", "ACTIVE", None, "draft")
     # the farmer's records were approved with it, and keep who created them
     assert record(world, "farmer_phones", "phone", 1, audit) == ("approver", "approver.am", "2025-03-05 14:00", "ACTIVE")
     assert record(world, "lands", "land", 11, audit) == (MIGRATED_BY, "approver.am", "2025-03-05 14:00", "ACTIVE")
     assert record(world, "households", "household", 9001, "record_status, last_approved_by") == ("ACTIVE", "approver.am")
-    assert record(world, "households", "solo_household", 3, "record_status") == ("INACTIVE",)
+    assert record(world, "households", "solo_household", 3, "record_status") == ("ACTIVE",)
     # the Fayda ID, without spaces; an invalid UID gives way to the FAN
     fayda = "foundational_id, national_id_masked"
     assert record(world, "farmers", "farmer", 1, fayda) == ("123456789012", "************9012")
@@ -71,8 +72,13 @@ def test_creator_approval_status_and_fayda_id(world):
 
 def test_a_later_approval_is_brought(world):
     fill(world)
+    world.source("UPDATE res_partner SET disabled = '2025-02-01', disabled_reason = 'moved' WHERE id = 3")
     world.migrate()
-    world.source("UPDATE res_partner SET state = 'approved', write_date = '2025-06-01' WHERE id = 3")
+    assert record(world, "farmers", "farmer", 3, "record_status, record_status_reason") == ("INACTIVE", "moved")
+    assert record(world, "households", "solo_household", 3, "record_status") == ("INACTIVE",)
+    # enabled again and approved; farmer 2 rejected: still ACTIVE (issue 31), with farmer profile's reason
+    world.source("UPDATE res_partner SET state = 'approved', disabled = NULL, disabled_reason = NULL, "
+                 "write_date = '2025-06-01' WHERE id = 3")
     track(world, "res.partner", 3, "2025-06-01 10:00", STATE, "Approved", 2)
     world.source("UPDATE res_partner SET state = 'rejected', rejection_reason = 'duplicate' WHERE id = 2")
     code, out = world.migrate()
@@ -80,7 +86,8 @@ def test_a_later_approval_is_brought(world):
     approval = "record_status, last_approved_by, to_char(last_approved_at, 'YYYY-MM-DD HH24:MI')"
     assert record(world, "farmers", "farmer", 3, approval) == ("ACTIVE", "approver", "2025-06-01 10:00")
     assert record(world, "households", "solo_household", 3, "record_status") == ("ACTIVE",)
-    assert record(world, "farmers", "farmer", 2, "record_status, record_status_reason") == ("INACTIVE", "duplicate")
+    assert record(world, "farmers", "farmer", 2, "record_status, record_status_reason, legacy_state") == \
+        ("ACTIVE", "Rejected in farmer profile: duplicate", "rejected")
     # the household still has an approved farmer, its head
     assert record(world, "households", "household", 9001, "record_status") == ("ACTIVE",)
     assert world.one("SELECT count(*) FROM migration.change WHERE action = 'ACTIVE_AGAIN'") > 0
