@@ -91,7 +91,7 @@ class World:
                     "g2p_reg_id, g2p_phone_number, g2p_land_information, g2p_crop_information, g2p_livestock_information, "
                     "g2p_illness_type_g2p_livestock_information_rel, crop_water, livestock_water, "
                     "g2p_machinery_res_partner_rel, g2p_finance_access_res_partner_rel, ir_config_parameter, "
-                    "res_users, mail_message, mail_tracking_value, ir_model_fields, ir_model_fields_selection")
+                    "res_users, mail_message, mail_tracking_value, ir_model_fields, ir_model_fields_selection, ir_attachment, storage_file")
         cur.execute("INSERT INTO ir_config_parameter (key, value) VALUES ('database.uuid', 'gen1-uuid')")
         cur = self.gen2.cursor()
         cur.execute("TRUNCATE " + ", ".join([f"g2p_register_{t}" for t in TABLES]
