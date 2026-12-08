@@ -6,7 +6,9 @@ requires functional ids gets a G2PFunctionalIdGenerationQueue row and a
 TEMP- placeholder id, and a register that requires completion scores gets a
 PENDING row per section. The registry's own workers then do the work. These
 statements queue the same rows for every migrated record that has none yet,
-so running them again queues nothing twice. queue() runs them; the SQL file
+so running them again queues nothing twice. Farmers are the exception
+(GEN1_NUMBERS_ONLY): their Farmer ID comes from farmer profile, and one
+without a Farmer ID there is not given one here. queue() runs them; the SQL file
 (load.SqlFile) carries them after its inserts.
 """
 from sqlalchemy import text
@@ -21,6 +23,11 @@ SELECT register_id, register_mnemonic, functional_id_generation_required, comple
 
 # A statement that only checks: it raises, and counts nothing
 CHECK = "check: "
+
+# Registers whose numbers come from farmer profile only: a record that has none there gets none from the
+# migration either (no request in g2p_functional_id_generation_queue). Gen1 gives a Farmer ID; a farmer
+# without one stays without one in Gen2 until someone decides otherwise (issue 51).
+GEN1_NUMBERS_ONLY = {"Farmer"}
 
 
 def _literal(value: str) -> str:
@@ -51,6 +58,7 @@ BEGIN
     RAISE EXCEPTION '{mnemonic} records that have their number (e.g. from Gen1) are waiting in g2p_functional_id_generation_queue for another: the allocation worker would write over it. Remove those requests first';
   END IF;
 END $guard$"""))
+        if ids_required and mnemonic not in GEN1_NUMBERS_ONLY:
             out.append((f"{mnemonic}: functional ids queued", f"""WITH todo AS (
     SELECT r.internal_record_id FROM {table} r
      WHERE {mine('r')} AND (r.functional_record_id IS NULL OR r.functional_record_id = '')

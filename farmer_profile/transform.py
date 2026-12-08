@@ -44,6 +44,9 @@ LARGE_PARCEL_HA = 100
 # The reason a land or crop of someone who is not a farmer is not migrated
 NOT_A_FARMER = ("the person is not a farmer in farmer profile: Gen2 keeps lands, crops, livestock and farm inputs "
                 "on a Farmer record")
+# The group kinds that are households (the mapping sheet's Household tab, row 4). A group without a kind
+# is one too: Gen1's own households have none.
+HOUSEHOLD_KINDS = {"household"}
 # The reason a membership answer of someone who is not a farmer is not migrated
 NOT_A_FARMER_MEMBERSHIP = ("the person is not a farmer in farmer profile: Gen2 keeps membership details on a Farmer "
                            "record")
@@ -472,7 +475,8 @@ class Transformer:
             "is_farmer": C.yes_no(f["is_farmer"]) if f["is_farmer"] else True,
             "occupation": f["occupation"] or None, "address_line_1": f["address"] or None,
             "email": f["email"], "registration_date": f["registration_date"],
-            "source_of_income": income[0] if len(income) == 1 else None,
+            # the main income: the only one, or the first of several by the mapping sheet's priority (issue 34)
+            "source_of_income": C.main_income(income),
             "income_sources": income or None,
             "source_of_income_other": ", ".join(others) or None,
             "national_id_masked": masked(foundational), "rid": reg_ids.get("RID"),
@@ -553,16 +557,20 @@ class Transformer:
         created = (group or {}).get("create_date") or head["create_date"]
         written = (group or {}).get("write_date") or head["write_date"]
         creator = (group or {}).get("creator") or head["creator"]
-        # ACTIVE when one of its farmers is; its members take its status, so it keeps its head
-        statuses = [status(f) for _, f in members]
-        if any(s == "ACTIVE" for s, _ in statuses):
-            own = ("ACTIVE", None)
-        elif len(statuses) == 1:
-            own = statuses[0]
-        else:
-            own = ("INACTIVE", "None of its farmers is approved in farmer profile")
+        # The household's own state first (disabled, archived, not a household), then ACTIVE when one of its
+        # farmers is; its members take its status, so it keeps its head
+        own = self.household_status(gid, group)
+        if own is None:
+            statuses = [status(f) for _, f in members]
+            if any(s == "ACTIVE" for s, _ in statuses):
+                own = ("ACTIVE", None)
+            elif len(statuses) == 1:
+                own = statuses[0]
+            else:
+                own = ("INACTIVE", "None of its farmers is approved in farmer profile")
         row = _base("household", gid, created, written, creator=creator, approval=approval(head), status=own)
         row.update({
+            "address_line_1": _answer((group or {}).get("address")),
             "household_head": _name(head["given_name"], head["family_name"], head["gf_name_eng"]),
             "size_of_group": head["size_of_family"] or len(members),
             "number_of_children": head["number_of_children_in_family"],
@@ -591,6 +599,25 @@ class Transformer:
                 **details[f["id"]]["fields"],
             })
             self.out.members.append(self.checked("HouseholdMember", "household_member", m["id"], member))
+
+    def household_status(self, gid, group):
+        """(record_status, reason) the household (group) itself calls for, None when it calls for none (its
+        farmers decide). Disabled: INACTIVE with its reason (the mapping sheet's Household tab). Archived, or of
+        a kind that is not Household, while a farmer in it is active: loaded INACTIVE, and reported."""
+        if not group:
+            return None
+        if group.get("disabled") is not None:
+            return "INACTIVE", group.get("disabled_reason") or "Disabled in farmer profile"
+        if group.get("active") is False:
+            self.issue("check", "household", gid, "active", False,
+                       "archived in farmer profile, but has an active member: loaded INACTIVE")
+            return "INACTIVE", "Archived in farmer profile"
+        kind = _answer(group.get("kind"))
+        if kind and kind.lower() not in HOUSEHOLD_KINDS:
+            self.issue("check", "household", gid, "kind", kind,
+                       "a group of this kind is not a household in farmer profile: loaded INACTIVE")
+            return "INACTIVE", f"Not a household in farmer profile (group kind {kind})"
+        return None
 
     def numbers(self, rows) -> list:
         """A person's numbers that are not disabled, each once. The first one farmer profile

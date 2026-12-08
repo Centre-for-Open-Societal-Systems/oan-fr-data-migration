@@ -12,7 +12,8 @@ import json
 import psycopg2
 
 # Raised when the fingerprint's contents change, so that older ones are not compared
-FINGERPRINT_VERSION = 3
+# 3 reads Gen1 household fields. 4 reprocesses existing records for PSUT and disease lists.
+FINGERPRINT_VERSION = 4
 
 # key: "household-<lowest group id>" or "solo-<partner id>"
 Unit = collections.namedtuple("Unit", "key farmers households")
@@ -122,10 +123,13 @@ def read(conn, farmer_ids: list[int]) -> dict:
                AND NOT coalesce(m.is_ended, false)
              ORDER BY m."group", m.id""", (farmer_ids,))
         everyone = sorted(set(farmer_ids) | {m["farmer_id"] for m in memberships})
+        # The household (group) itself: its address, whether it is disabled or archived, and its kind
         households = _rows(cur, """
-            SELECT p.id, p.name, p.create_date, p.write_date, u.login AS creator
-              FROM res_partner p LEFT JOIN res_users u ON u.id = p.create_uid WHERE p.id = ANY(%s)""",
-                           (sorted({m["household_id"] for m in memberships}),))
+            SELECT p.id, p.name, p.create_date, p.write_date, u.login AS creator,
+                   p.address, p.disabled, p.disabled_reason, p.active, k.name AS kind
+              FROM res_partner p LEFT JOIN res_users u ON u.id = p.create_uid
+              LEFT JOIN g2p_group_kind k ON k.id = p.kind
+             WHERE p.id = ANY(%s)""", (sorted({m["household_id"] for m in memberships}),))
         farmers = _rows(cur, FARMERS, (everyone,))
         ids = _rows(cur, """
             SELECT r.partner_id, t.name AS id_type, r.value, r.status

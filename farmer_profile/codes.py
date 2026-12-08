@@ -31,7 +31,10 @@ MEANS_OF_ACQUISITION = {"inheritance": "MOA_INHERITANCE", "inherited": "MOA_INHE
                         "expropriation": "MOA_EXPROPRIATION", "rent": "MOA_RENTING_LEASING",
                         "renting": "MOA_RENTING_LEASING", "lease": "MOA_RENTING_LEASING",
                         "leasing": "MOA_RENTING_LEASING", "renting_leasing": "MOA_RENTING_LEASING", "renting_or_leasing": "MOA_RENTING_LEASING",
-                        "reallocation": "MOA_REALLOCATION", "allocation": "MOA_REALLOCATION",
+                        # Only "reallocation" is Reallocation. "allocation" and Gen1's typed "land redistribution"
+                        # have no value in Gen2's list: they are left empty and reported (issue 30), until ATI
+                        # says what they mean or Master Data gets a value for them
+                        "reallocation": "MOA_REALLOCATION",
                         "divorce": "MOA_DIVORCE_SETTLEMENT", "divorce_settlement": "MOA_DIVORCE_SETTLEMENT"}
 SOIL_FERTILITY = {"high": "SF_HIGH", "medium": "SF_MEDIUM", "moderate": "SF_MEDIUM", "low": "SF_LOW"}
 # g2p_hh_income names (the pack's names are Gen1's too: Crop Production is crop)
@@ -42,6 +45,20 @@ INCOME = {"crop production": "crop", "livestock production": "livestock",
 OTHER_INCOME = "other"
 # The relationship of the household head
 HEAD = "Head"
+# A farmer's main income, when they have several: the first of these they have (the mapping sheet's Farmer tab,
+# row 40, and Value Mappings rows 16-19; decided in issue 34). Gen1 never asked for a main one. A code the
+# sheet does not rank (shop) comes after them.
+INCOME_PRIORITY = [INCOME[name] for name in ("crop production", "livestock production", "government/ngo support",
+                                             "others")]
+
+
+def main_income(codes):
+    """The main one of a farmer's income codes: the first by INCOME_PRIORITY, None when there is none."""
+    ranked = sorted(dict.fromkeys(c for c in codes if c),
+                    key=lambda c: INCOME_PRIORITY.index(c) if c in INCOME_PRIORITY else len(INCOME_PRIORITY))
+    return ranked[0] if ranked else None
+
+
 # g2p_group_membership_kind names; the head is marked separately (is_head)
 RELATIONSHIP = {"head": "Head", "wife - head": "Wife - Head", "husband - head": "Husband - Head",
                 "son": "Son", "daughter": "Daughter", "parent": "PARENT", "sibling": "SIBLING", "other": "Other"}

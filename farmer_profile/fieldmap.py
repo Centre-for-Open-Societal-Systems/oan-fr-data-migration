@@ -78,16 +78,16 @@ res.partner | hh_is_household_head | M | Farmer.is_household_head | yes/no; also
 res.partner | is_psnp_user | M | Farmer.is_psnp_user |
 res.partner | is_farmer | M | Farmer.is_farmer | yes/no; empty: yes. No: no Farmer record, a household member only (their lands and crops reported, skipped)
 res.partner | occupation | M | Farmer.occupation |
-res.partner | address | M | Farmer.address_line_1 |
+res.partner | address | M | Farmer.address_line_1, Household.address_line_1 | a household's is the group's own address
 res.partner | email | M | Farmer.email |
 res.partner | registration_date | M | Farmer.registration_date |
 res.partner | partner_latitude | M | Farmer.latitude |
 res.partner | partner_longitude | M | Farmer.longitude |
-res.partner | farmer_id | M | Farmer.functional_record_id | as it is, spaces around it left out; when empty the registry allocates one after the load
+res.partner | farmer_id | M | Farmer.functional_record_id | as it is, spaces around it left out; when empty the farmer has none in Gen2 either: the migration does not ask the registry for one
 res.partner | state | M | Farmer.legacy_state, Farmer.record_status | kept in legacy_state; approved or update_requested: ACTIVE, draft or rejected: INACTIVE
 res.partner | rejection_reason | M | Farmer.record_status_reason | for a rejected farmer
-res.partner | disabled | M | Farmer.record_status | a disabled farmer is INACTIVE
-res.partner | disabled_reason | M | Farmer.record_status_reason | for a disabled farmer
+res.partner | disabled | M | Farmer.record_status, Household.record_status | a disabled farmer or household is INACTIVE
+res.partner | disabled_reason | M | Farmer.record_status_reason, Household.record_status_reason | for a disabled farmer or household
 res.partner | disabled_by | N | | who disabled the farmer
 res.partner | odk_instance_id | M | Farmer.odk_instance_id |
 res.partner | is_duplicated | M | Farmer.is_duplicated |
@@ -96,7 +96,7 @@ res.partner | region | M | Farmer.region_name, Farmer.geo_code_hierarchy_json, H
 res.partner | zone | M | Farmer.zone_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json, HouseholdMember.geo_code_hierarchy_json |
 res.partner | woreda | M | Farmer.woreda_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json, HouseholdMember.geo_code_hierarchy_json |
 res.partner | kebele | M | Farmer.kebele_name, Farmer.geo_lowest_level_value_id, Household.geo_lowest_level_value_id, HouseholdMember.geo_lowest_level_value_id | an unmapped kebele falls back to its woreda (reported)
-res.partner | hh_income_type | M | Farmer.income_sources, Farmer.source_of_income, Farmer.source_of_income_other | SOURCE_OF_INCOME code list; unmapped names go to source_of_income_other
+res.partner | hh_income_type | M | Farmer.income_sources, Farmer.source_of_income, Farmer.source_of_income_other | SOURCE_OF_INCOME code list; unmapped names go to source_of_income_other. source_of_income is the main one: of several, the first by crop > livestock > government/NGO support > others
 res.partner | additional_g2p_info | M | Farmer.source_of_income_other, Farmer.other_woreda, Farmer.other_kebele, Farmer.other_language, Farmer.region_name, Farmer.zone_name | the free-text 'Other' answers, by question (case, spaces and punctuation ignored): income to source_of_income_other, woreda, kebele and primary language to other_*, region and zone to the names Gen1 left empty; the typed cooperative and union names go to MembershipDetails.primary_cooperative_name and cooperative_union_name when the list answer is 'Other' (see primary_cooperatives); beside any other list answer they are reported, dropped; the land kebele reported, dropped (no Gen2 column yet); a value that is not a JSON object reported, dropped
 res.partner | enumerator_id | M | Farmer.enumerator_name, Farmer.enumerator_user_id, Farmer.data_collection_date | see g2p.enumerator
 res.partner | eid | N | | enumerator_user_id comes from the enumerator record
@@ -164,8 +164,8 @@ res.partner | service_ids | N | | API service records
 res.partner | message_ids | M | Farmer.last_approved_at, Farmer.last_approved_by | Odoo chatter: only the state's tracking is read, the latest change to Approved; Gen2 history starts at the migration
 res.partner | is_registrant | T | | selects the farmers
 res.partner | is_group | T | | selects the farmers
-res.partner | active | T | | selects the farmers: archived ones are not migrated
-res.partner | kind | T | | household groups
+res.partner | active | T | | selects the farmers: archived ones are not migrated. An archived household that still has an active member is loaded INACTIVE (reported)
+res.partner | kind | T | | household groups: no kind, or Household. A group of another kind (e.g. Family) is loaded INACTIVE (reported)
 res.partner | is_partial_group | T | |
 res.partner | z_ind_grp_num_individuals | T | |
 res.partner | force_recompute_canary | T | |
@@ -247,7 +247,7 @@ g2p.land.information | year_of_acquisition | M | Land.year_of_acquisition | the 
 g2p.land.information | polygon_data | M | Land.shape_coordinates_json, Land.shape_type | GeoJSON Polygon, [lon, lat], closed
 g2p.land.information | current_land_use | M | Land.current_land_use | CURRENT_LAND_USE
 g2p.land.information | soil_fertility | M | Land.soil_fertility |
-g2p.land.information | means_of_acquisition | M | Land.means_of_acquisition |
+g2p.land.information | means_of_acquisition | M | Land.means_of_acquisition | free text, by its spellings (codes.MEANS_OF_ACQUISITION); only reallocation is Reallocation; allocation and land redistribution have no Gen2 value: left empty and reported (issue 30)
 g2p.land.information | remark | M | Land.remark |
 g2p.land.information | land_kebele | M | Land.land_kebele, Land.geo_lowest_level_value_id, Land.geo_code_hierarchy_json | P-code; the land's location from it, else (no kebele, or none in Master Data) its farmer's location
 g2p.land.information | land_certificate | Y | Land.certificate_storage_id | a file: a separate step with the documents
@@ -338,7 +338,8 @@ _EVERY_REGISTER = {
                                   "household, members, phones, lands and crops; never approved: the last change"),
     "record_status": (DERIVED, "the farmer's state: approved or update requested ACTIVE; draft, rejected or disabled "
                                "INACTIVE. Phones, lands and crops follow their farmer; a household and its members "
-                               "are ACTIVE when one of its farmers is"),
+                               "are INACTIVE when the household is disabled or archived, or is a group of another kind "
+                               "than Household; otherwise ACTIVE when one of its farmers is"),
     "record_name": (REGISTRY, "the registry's insert hook"),
     "search_text": (REGISTRY, "the registry's insert hook"),
     "country_code": (DERIVED, "ET"),
@@ -350,8 +351,9 @@ _EVERY_REGISTER = {
 NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "other_language")}
 
 TARGET = {
-    ("Farmer", "functional_record_id"): (AFTER, "farmer profile's farmer_id as it is (spaces around it left out) when there is one; else the registry's "
-                                                "ID worker allocates it from the queue the migration fills at the end"),
+    ("Farmer", "functional_record_id"): (AFTER, "farmer profile's farmer_id as it is (spaces around it left out) when there is one; else empty: "
+                                                "the migration does not ask the registry for one. A later run fills it when farmer "
+                                                "profile gives one and the registry's is still empty"),
     ("Household", "functional_record_id"): (AFTER, "the registry's ID worker allocates it from the queue the "
                                                    "migration fills at the end"),
     # Set by gen1-photos-to-garage's link step, after the load. AFTER keeps a later run of this
@@ -379,8 +381,9 @@ TARGET = {
 
 # Produced after the rows are written: what the registry does for an approved record
 AFTER_LOAD = [
-    ("Functional ids (Farmer, Household)", "g2p_functional_id_generation_queue",
-     "queued at the end of the migration for records without one; the registry's ID worker allocates them"),
+    ("Functional ids (Household)", "g2p_functional_id_generation_queue",
+     "queued at the end of the migration for records without one; the registry's ID worker allocates them. Not for "
+     "farmers: a farmer without a Farmer ID in farmer profile is given none"),
     ("Completion scores (Farmer)", "g2p_completion_score_computation_queue",
      "queued at the end of the migration, one row per section; the registry's score worker computes them"),
     ("Record history", "g2p_register_history_*",

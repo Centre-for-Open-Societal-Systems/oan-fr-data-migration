@@ -118,11 +118,11 @@ set up, not as a Job of the image.
 | 6 | Check the load | `verify.py`, then `health.py` | `verify.py` exits 0, and `health-report.xlsx` has nothing red (see `docs/quality-assessment/reading-the-reports.md`) |
 | 6a | Link the files | Documents and land certificates: `map_documents.py plan`, resolve what it lists, `apply`, `fix-types`, `validate`. Farmer photos: `photos_to_garage.py link --run out/photos-<date-time> --dry-run`, then without `--dry-run`, then `verify --run ...`. The two don't depend on each other | `validate` and `verify` exit 0. `link` exits 0 too, or exits 1 only for farmers that are not to be migrated. Then `map_documents.py evidence <FR id>` for the sample farmer |
 | 7 | Record history | `history.py plan`, `history.py apply`, `history.py validate` | `validate` exits 0, and `left-out.csv` is read (see [Record history](#record-history)) |
-| 8 | Start the allocation again | `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | Gen2 gives a number to each farmer without a Farmer ID, and computes the completion scores |
+| 8 | Start the allocation again | `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | Gen2 gives a number to each household, and computes the completion scores. A farmer without a Farmer ID in Gen1 gets none (issue 51) |
 | 9 | Check again | `health.py`, once the queues are empty | Nothing red. Run health shows the numbers given out and the scores computed |
 
-Steps 3 to 8 are one window: while allocation is paused, farmers without a
-Farmer ID have a `TEMP-` placeholder in Gen2. Skip step 3 or 4 and step 5
+Steps 3 to 8 are one window: while allocation is paused, households have a
+`TEMP-` placeholder in Gen2. Skip step 3 or 4 and step 5
 refuses, before writing anything: a Gen1 Farmer ID it would load isn't
 reserved.
 
@@ -247,7 +247,8 @@ run, `sql` or `verify`:
 - **Progress and issues:** the tables of the `migration` schema. See "Stopping, resuming
   and fixing" below.
 - **Queued work for the registry's workers:** rows in
-  `g2p_functional_id_generation_queue` (farmer and household ids) and
+  `g2p_functional_id_generation_queue` (household ids; a farmer's Farmer ID comes from farmer profile
+  only) and
   `g2p_completion_score_computation_queue` (farmer completion scores).
 
 Farmer profile is only ever read.
@@ -349,7 +350,7 @@ their place among the others:
 | 2. Pause | (in Gen2) | Stop the scheduled job `functional_id_allocation_beat_producer`, and wait until `g2p_functional_id_generation_queue` has no row `PROCESSING`. Leave `functional_id_generation_required` on |
 | 3. Reserve | `migrate.py --reserve-ids --allocation-paused` | Marks every farmer profile number `TAKEN`: added when the pool doesn't have it, changed when it is `AVAILABLE`, left when it is `TAKEN`. Never deletes. Safe to run again. `--dry-run` shows the counts and keeps nothing |
 | 4. Load | `migrate.py --all` | Refuses before writing anything when a Farmer ID it would load isn't `TAKEN`, or `IDGEN_DSN` isn't set. A dry run or `--sql-out` only says so |
-| 5. Queue | (end of the load) | Farmers without a Farmer ID are queued for one, as before. The queueing refuses when a record that has its number is also waiting in the queue: the allocation worker would write over it |
+| 5. Queue | (end of the load) | Households are queued for a number. Farmers are not: a farmer without a Farmer ID in farmer profile gets none. The queueing refuses when a record that has its number is also waiting in the queue: the allocation worker would write over it |
 | 6. Check, resume | `verify.py`, `health.py` | The health report's IDs area has four checks on this. Then start the scheduled job again |
 
 `--no-id-reservation` loads without step 4's check: for local tests only, where
@@ -727,12 +728,15 @@ When a record is approved, the registry queues work for its workers. At the
 end of a run (not a dry run, and not one that stopped early), the migration
 queues the same work for every migrated record that doesn't have it yet:
 
-- **Functional ids, Farmer and Household:** a row in
+- **Functional ids, Household:** a row in
   `g2p_functional_id_generation_queue` and a `TEMP-` placeholder id, exactly
   as the registry's approval does. The ID worker then allocates the real id.
-  A farmer that already has a farmer profile `farmer_id` keeps it. The queueing
-  refuses when such a farmer also has a request waiting: the ID worker would
-  write over the number (see "Farmer IDs").
+- **Farmer IDs are not queued** (issue 51): a farmer keeps farmer profile's
+  `farmer_id`, and one that has none there has none in Gen2 either. If farmer
+  profile gives that farmer a Farmer ID later, the next run writes it, as long
+  as Gen2's is still empty. The queueing refuses when a farmer that has a
+  number also has a request waiting: the ID worker would write over the number
+  (see "Farmer IDs").
 - **Completion scores, Farmer:** one `g2p_completion_score_computation_queue`
   row per section, about 35 rows per farmer. Use `--no-completion-scores` to
   leave them out.
