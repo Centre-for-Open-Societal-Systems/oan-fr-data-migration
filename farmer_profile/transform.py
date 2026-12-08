@@ -135,9 +135,9 @@ def _entity(pid, farmers) -> str:
 
 
 def is_farmer(person) -> bool:
-    """Gen1's "Are you a farmer?": yes, or not answered. Anyone else is a household member only
-    (the mapping sheet, Farmer tab row 7)."""
-    return C.yes_no(person["is_farmer"]) is not False
+    """Gen1's "Are you a farmer?" answered yes. No, or no answer, is not a farmer: such a person is not
+    migrated (source.FARMER reads only farmers; this says the same for the rows the transform is given)."""
+    return C.yes_no(person["is_farmer"]) is True
 
 
 def fayda(value):
@@ -465,7 +465,7 @@ class Transformer:
             "has_national_id": C.yes_no(f["has_national_id"]) if f["has_national_id"] else bool(foundational),
             "is_household_head": C.yes_no(f["hh_is_household_head"]),
             "is_psnp_user": f["is_psnp_user"],
-            "is_farmer": C.yes_no(f["is_farmer"]) if f["is_farmer"] else True,
+            "is_farmer": C.yes_no(f["is_farmer"]),  # always yes: only farmers are migrated
             "occupation": f["occupation"] or None, "address_line_1": f["address"] or None,
             "email": f["email"], "registration_date": f["registration_date"],
             # the main income: the only one, or the first of several by the mapping sheet's priority (issue 34)

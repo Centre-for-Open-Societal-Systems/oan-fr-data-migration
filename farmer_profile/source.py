@@ -12,8 +12,8 @@ import json
 import psycopg2
 
 # Raised when the fingerprint's contents change, so that older ones are not compared
-# (3: the household's address, disabled, archived and kind are read, issue 41)
-FINGERPRINT_VERSION = 3
+# (3: the household's address, disabled, archived and kind are read, issue 41; 4: farmers only, see FARMER)
+FINGERPRINT_VERSION = 4
 
 # key: "household-<lowest group id>" or "solo-<partner id>"
 Unit = collections.namedtuple("Unit", "key farmers households")
@@ -88,8 +88,13 @@ def _rows(cur, sql, params=()):
     return [dict(zip(names, row)) for row in cur.fetchall()]
 
 
-# The farmers in scope: registrants that are people, not archived in Odoo
-IN_SCOPE = "p.is_registrant AND NOT p.is_group AND p.active"
+# Who is a farmer: Gen1's "Are you a farmer?" answered yes, and nothing else (an empty answer is not a yes).
+# Anyone else is not migrated at all: no Farmer record, no household member record, nothing of theirs
+# (decided 8 Dec 2026; issues 28 and 54). {p} is the res_partner alias.
+FARMER = "lower(btrim(coalesce({p}.is_farmer, ''))) = 'yes'"
+
+# The farmers in scope: registrants that are people, not archived in Odoo, and farmers
+IN_SCOPE = "p.is_registrant AND NOT p.is_group AND p.active AND " + FARMER.format(p="p")
 
 
 def select_farmers(conn, limit=None, ids=None, complete=False) -> list[int]:
@@ -111,16 +116,16 @@ def select_farmers(conn, limit=None, ids=None, complete=False) -> list[int]:
 
 def read(conn, farmer_ids: list[int]) -> dict:
     with conn.cursor() as cur:
-        # The households of these farmers, and every member of them
+        # The households of these farmers, and every farmer in them (someone who is not a farmer is not migrated)
         memberships = _rows(cur, """
             SELECT m.id, m."group" AS household_id, m.individual AS farmer_id, m.start_date, m.status, m.is_ended,
                    (SELECT string_agg(k.name, ',' ORDER BY k.name)
                       FROM g2p_group_membership_g2p_group_membership_kind_rel rel
                       JOIN g2p_group_membership_kind k ON k.id = rel.g2p_group_membership_kind_id
                      WHERE rel.g2p_group_membership_id = m.id) AS kinds
-              FROM g2p_group_membership m
+              FROM g2p_group_membership m JOIN res_partner p ON p.id = m.individual
              WHERE m."group" IN (SELECT "group" FROM g2p_group_membership WHERE individual = ANY(%s))
-               AND NOT coalesce(m.is_ended, false)
+               AND NOT coalesce(m.is_ended, false) AND p.active AND NOT p.is_group AND """ + FARMER.format(p="p") + """
              ORDER BY m."group", m.id""", (farmer_ids,))
         everyone = sorted(set(farmer_ids) | {m["farmer_id"] for m in memberships})
         # The household (group) itself: its address, whether it is disabled or archived, and its kind
@@ -216,14 +221,16 @@ def database_uuid(conn) -> str | None:
 
 def units(conn, farmer_ids: list[int]) -> tuple[list[Unit], list[int]]:
     """The units these farmers belong to, each whole, and the ids that are no
-    active person. Households that share a member are one unit: the member's
-    records depend on both."""
+    active farmer. Households that share a member are one unit: the member's
+    records depend on both. Only farmers are members of a unit (FARMER)."""
     with conn.cursor() as cur:
-        cur.execute("SELECT id FROM res_partner WHERE id = ANY(%s) AND active AND NOT is_group", (farmer_ids,))
+        cur.execute("SELECT p.id FROM res_partner p WHERE p.id = ANY(%s) AND p.active AND NOT p.is_group AND "
+                    + FARMER.format(p="p"), (farmer_ids,))
         people = {r[0] for r in cur.fetchall()}
         cur.execute("""
             SELECT m."group", m.individual FROM g2p_group_membership m JOIN res_partner p ON p.id = m.individual
              WHERE NOT coalesce(m.is_ended, false) AND p.active AND NOT p.is_group AND m."group" IS NOT NULL
+               AND """ + FARMER.format(p="p") + """
              ORDER BY 1, 2""")
         parent, members, groups_of = {}, collections.defaultdict(list), collections.defaultdict(list)
 

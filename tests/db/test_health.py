@@ -233,38 +233,32 @@ def test_values_written_as_other(world):
                       "AND split_value = 'hh_income'") == []
 
 
-def test_people_who_are_not_farmers_are_household_members_only(world):
-    """#28 and #32: someone who answered no to "Are you a farmer?" has a member record with their details,
-    and no Farmer record; every person is counted once."""
+def test_people_who_are_not_farmers_are_not_migrated(world):
+    """Only a yes to "Are you a farmer?" makes a farmer. Anyone else is not migrated: no Farmer record, no
+    household member record, nothing of theirs (decided 8 Dec 2026)."""
     from farmer_profile.transform import record_id
-    world.farmers(4)
+    world.farmers(5)
     world.household(900, 1, 2)
     world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id IN (2, 4)")  # one in a household, one alone
-    world.source("UPDATE res_partner SET is_farmer = 'yes', martial_status = 'married' WHERE id = 1")
-    world.source("UPDATE res_partner SET martial_status = 'married' WHERE id = 2")
-    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 2, 1, '1234 5678 9012')")
+    world.source("UPDATE res_partner SET is_farmer = NULL WHERE id = 5")        # no answer: not a farmer either
     code, out = world.migrate()
     assert code == 0, out[-3000:]
     assert {o for (o,) in world.rows("SELECT odoo_id FROM migration.migrated_record WHERE kind = 'farmer'")} == {1, 3}
-    member = world.rows("SELECT foundational_id, marital_status, phone_numbers::text FROM g2p_register_household_members "
-                        "WHERE internal_record_id = %s", record_id("member", 900002))[0]
-    assert member[:2] == ("123456789012", "married") and "0911000002" in member[2].replace("+251", "0")
-    # the head's member record has the same details as their Farmer record
-    assert world.rows("SELECT m.marital_status, m.phone_numbers::text = f.phone_numbers::text FROM "
-                      "g2p_register_household_members m, g2p_register_farmers f WHERE m.internal_record_id = %s "
-                      "AND f.internal_record_id = %s", record_id("member", 900001), record_id("farmer", 1)) == [("married", True)]
-    assert world.one("SELECT count(*) FROM g2p_register_lands") == 4  # farmers 1 and 3: the others' are left out
+    assert world.one("SELECT count(*) FROM g2p_register_household_members WHERE internal_record_id = %s",
+                     record_id("member", 900002)) == 0
+    assert world.one("SELECT count(*) FROM g2p_register_household_members") == 2  # 1 in 900, 3 in one of their own
+    assert world.one("SELECT count(*) FROM g2p_register_lands") == 4  # farmers 1 and 3
     code, out = world.verify()
     assert code == 0, out[-4000:]
     world.health()
-    assert world.measured("People: in Gen2 once, as a Farmer or a household member", "person") == (4, 4, "GREEN")
-    assert world.measured("Farmers (a farmer: yes or not answered): Farmer records", "person") == (2, 2, "GREEN")
-    assert world.measured("Not farmers (a farmer: no): household members only", "person") == (2, 2, "GREEN")
+    assert world.measured("Farmers (a farmer: yes): Farmer records", "person") == (2, 2, "GREEN")
+    assert world.measured("Not farmers (a farmer: not yes): not migrated", "person") == (3, 3, "GREEN")
+    assert world.measured("Records in Gen2 of people who are not farmers", "person")[::2] == (0, "GREEN")
     assert world.measured("Farmer records of people who are not farmers", "farmer")[::2] == (0, "GREEN")
-    assert groups(world, "farmer") == {"loaded": 2, "out_of_scope": 2}
-    assert groups(world, "phone") == {"loaded": 2, "out_of_scope": 2}
-    assert groups(world, "land") == {"loaded": 4, "left_out": 4}
-    assert world.measured("Lands and crops left out: not a farmer")[0] == 4
+    assert groups(world, "farmer") == {"loaded": 2, "out_of_scope": 3}
+    assert groups(world, "member") == {"loaded": 1, "out_of_scope": 1}
+    assert groups(world, "phone") == {"loaded": 2, "out_of_scope": 3}
+    assert groups(world, "land") == {"loaded": 4, "out_of_scope": 6}
     assert world.measured("Values lost without a reason", "member")[::2] == (0, "GREEN")
     # a Farmer record of someone who is not a farmer blocks sign-off
     world.rows("UPDATE g2p_register_farmers SET is_farmer = false WHERE internal_record_id = %s", record_id("farmer", 3))

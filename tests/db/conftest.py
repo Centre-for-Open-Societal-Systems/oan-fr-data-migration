@@ -113,9 +113,9 @@ class World:
         return self.rows(sql, *params)[0][0]
 
     def farmers(self, n, start=1):
-        """n farmers in no household, each with a phone and two lands."""
-        self.source("INSERT INTO res_partner (id, given_name, family_name, gf_name_eng, gender, birthdate) "
-                    "SELECT i, 'Abebe' || i, 'Kebede', 'Tola', 'male', date '1980-01-01' + i FROM generate_series(%s, %s) i",
+        """n farmers (a farmer: yes) in no household, each with a phone and two lands."""
+        self.source("INSERT INTO res_partner (id, given_name, family_name, gf_name_eng, gender, birthdate, is_farmer) "
+                    "SELECT i, 'Abebe' || i, 'Kebede', 'Tola', 'male', date '1980-01-01' + i, 'yes' FROM generate_series(%s, %s) i",
                     start, start + n - 1)
         self.source("INSERT INTO g2p_phone_number (id, partner_id, phone_no, phone_type) SELECT i, i, '0911' || lpad(i::text, 6, '0'), "
                     "'primary' FROM generate_series(%s, %s) i", start, start + n - 1)

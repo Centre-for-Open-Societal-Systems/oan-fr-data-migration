@@ -77,20 +77,19 @@ GUIDE = {
         "health."),
     "Made for lone farmers": (
         "In Gen2 every farmer needs a household. The migration makes one for a farmer who has none in Gen1.", ""),
-    "People: in Gen2 once, as a Farmer or a household member": (
-        "Every active person in Gen1, against Gen2's Farmer records and the household member records of the people who "
-        "are not farmers. It is not Farmers plus Members: most farmers have both records. It shows that every person "
-        "arrived, whichever record they became.",
-        "Look at the two lines below it, and at the sheet Reconciliation for farmers and members."),
-    "Farmers (a farmer: yes or not answered): Farmer records": (
-        "The people whose answer to 'Are you a farmer?' is yes or empty in Gen1, against the Farmer records in Gen2.",
+    "Farmers (a farmer: yes): Farmer records": (
+        "The people whose answer to 'Are you a farmer?' is yes in Gen1, against the Farmer records in Gen2. Only a yes "
+        "makes a farmer: no, or no answer, does not.",
         "Look at the farmer rows of the sheet Reconciliation: they show where the rest are."),
-    "Not farmers (a farmer: no): household members only": (
-        "The people who answered no to 'Are you a farmer?' in Gen1. They have a household member record in Gen2 and no "
-        "Farmer record.", "Look at the member rows of the sheet Reconciliation: they show where the rest are."),
+    "Not farmers (a farmer: not yes): not migrated": (
+        "The people whose answer to 'Are you a farmer?' is no, or who gave none, in Gen1. They are not migrated: no Farmer "
+        "record, no household member record, and nothing of theirs (phones, lands, crops, livestock).", ""),
+    "Records in Gen2 of people who are not farmers": (
+        "People who are not farmers in Gen1 but have a Farmer or household member record in Gen2 anyway. The migration "
+        "makes none.", "Find out how they got there before signing off."),
     "Farmer records of people who are not farmers": (
-        "Farmer records in Gen2 whose 'Is a farmer' is no. The migration makes none: someone who is not a farmer is a "
-        "household member only.", "Find out how they got there before signing off."),
+        "Farmer records in Gen2 whose 'Is a farmer' is no. The migration makes none: only farmers are migrated.",
+        "Find out how they got there before signing off."),
     # -- Run health
     "Last run completed": ("Whether the last load ran to its end.", "Run migrate again. It goes on where it stopped."),
     "Last run: seconds": ("How many seconds the last load took.", ""),
@@ -237,8 +236,8 @@ GUIDE = {
         "The map shape of these lands could not be used, so the land is in Gen2 without it.",
         "Correct it in Gen1 before the production load, or accept it."),
     "Lands and crops left out: not a farmer": (
-        "These lands and crops belong to someone who answered no to 'Are you a farmer?' in Gen1. They are in Gen2 as a "
-        "household member only, and Gen2 keeps lands on a Farmer record.",
+        "These lands and crops belong to someone who is not a farmer in Gen1. Such a person is not migrated, so "
+        "they are not either (the sheet Reconciliation counts them as out of scope).",
         "Before the production load: correct the answer in Gen1 if the person is a farmer, or accept it."),
     "Lands over 100 ha, kept as they are": ("These lands are very large, perhaps because of a wrong unit in Gen1. They are in Gen2 as Gen1 "
                                             "has them.", ""),
@@ -297,9 +296,9 @@ GUIDE = {
         "IDs of a type Gen2 has no column for, such as PSUT. They stay in Gen1 only. migration-report.xlsx, sheet Issues, "
         "names the farmers and the types, never the IDs.", ""),
     "Gen1 IDs not carried: the person is not a farmer, and their member record has no column for the type": (
-        "A person who answered no to 'Are you a farmer?' is in Gen2 as a household member only, and that record has "
-        "columns for the Fayda ID and the ODK member ID, not for the RID, the ODK farmer ID or the Mavuno Farmer ID. "
-        "These IDs stay in Gen1 only. migration-report.xlsx, sheet Issues, names the people and the types, never the IDs.",
+        "IDs reported as left out from a household member record that has no column for them. Since only farmers are "
+        "migrated this stays 0: a farmer's IDs go on the Farmer record. migration-report.xlsx, sheet Issues, names the "
+        "people and the types, never the IDs.",
         "Correct the answer in Gen1 if the person is a farmer, or accept it."),
     "Gen1 Farmer IDs not FR- and 10 digits, carried over as they are": (
         "Of the farmers with a Farmer ID in Gen1, how many have one of another shape (fewer or more digits, fr-, no FR-). "
@@ -396,9 +395,9 @@ CHECKS = {
     "Written as Other: Gen2 has no code for the value": ("0", False, 1),
     "Typed answers left out: Gen2 has no place for them": ("0", False, 1),
     "Gen1 photos that are in Gen2": ("100%", True, 1), "Gen1 documents that are in Gen2": ("100%", True, 2),
-    "People: in Gen2 once, as a Farmer or a household member": ("100%", False, 1),
-    "Farmers (a farmer: yes or not answered): Farmer records": ("100%", False, 1),
-    "Not farmers (a farmer: no): household members only": ("100%", False, 1),
+    "Farmers (a farmer: yes): Farmer records": ("100%", False, 1),
+    "Not farmers (a farmer: not yes): not migrated": ("100%", False, 1),
+    "Records in Gen2 of people who are not farmers": ("0", True, 1),
     "Farmer records of people who are not farmers": ("0", True, 1), **{rule: ("0", True, 1) for rule in _RULES},
     "Farmers sharing a Fayda ID with another migrated farmer": ("0", False, 1),
     "Farmers sharing a Fayda ID with a farmer already in Gen2": ("0", False, 1),

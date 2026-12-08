@@ -76,7 +76,7 @@ res.partner | has_personal_phone | M | Farmer.has_personal_phone | yes/no
 res.partner | has_national_id | M | Farmer.has_national_id | yes/no; empty: whether a FIN or FAN is there
 res.partner | hh_is_household_head | M | Farmer.is_household_head | yes/no; also picks the head when the membership does not say
 res.partner | is_psnp_user | M | Farmer.is_psnp_user |
-res.partner | is_farmer | M | Farmer.is_farmer | yes/no; empty: yes. No: no Farmer record, a household member only (their lands and crops reported, skipped)
+res.partner | is_farmer | M | Farmer.is_farmer | selects the people migrated: only yes is a farmer. No, or no answer: not migrated at all, nor their membership, phones, lands, crops or livestock (decided 8 Dec 2026)
 res.partner | occupation | M | Farmer.occupation |
 res.partner | address | M | Farmer.address_line_1, Household.address_line_1 | a household's is the group's own address
 res.partner | email | M | Farmer.email |

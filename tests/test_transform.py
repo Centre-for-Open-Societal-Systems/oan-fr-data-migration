@@ -30,7 +30,7 @@ def farmer(id_, **kw):
         "access_to_machinery irrigation_types has_finance_access is_member_of_primary_cooperative primary_cooperative "
         "is_member_of_cooperative_union cooperative_union is_member_in_farmer_cluster role_in_farmer_cluster "
         "primary_commodity".split())
-    row.update(id=id_, given_name="Abebe", family_name="Kebede", gf_name_eng="Tola", gender="male",
+    row.update(id=id_, is_farmer="yes", given_name="Abebe", family_name="Kebede", gf_name_eng="Tola", gender="male",
                birthdate=date(1980, 1, 1), state="approved", create_date=datetime(2025, 1, 1),
                write_date=datetime(2025, 2, 1))
     row.update(kw)
@@ -164,11 +164,12 @@ def test_free_text_answers_that_are_not_an_object(transformer):
 
 
 def test_only_farmers_get_a_farmer_record(transformer):
+    """The transform on rows of people who are not farmers (source.FARMER does not read them: they are not migrated)."""
     from farmer_profile.transform import NOT_A_FARMER
     head = farmer(1, is_farmer="yes", kebele_code="140101101001", martial_status="Married")
     wife = farmer(2, is_farmer="no", farmer_id="FR-0000000002", martial_status="Married", education="primary",
                   kebele_code="140101101001")
-    child = farmer(3, is_farmer=None)                       # not answered: a farmer
+    child = farmer(3, is_farmer=None)                       # not answered: not a farmer either
     alone = farmer(4, is_farmer="No")                       # in no household
     out = transformer(data(
         [head, wife, child, alone], households=[{"id": 900}],
@@ -179,7 +180,7 @@ def test_only_farmers_get_a_farmer_record(transformer):
         phones=[phone(21, 2, "0911000002", "primary"), phone(22, 2, "bad")],
         lands=[land(31, 2)], crops=[crop(41, 2, "Teff")]))
     from farmer_profile.transform import record_id
-    assert {f["internal_record_id"] for f in out.farmers} == {record_id("farmer", 1), record_id("farmer", 3)}
+    assert {f["internal_record_id"] for f in out.farmers} == {record_id("farmer", 1)}
     # every person is a member: the wife in household 900, the one alone in a household of their own
     assert len(out.households) == 2 and len(out.members) == 4
     wife_row = next(m for m in out.members if m["internal_record_id"] == record_id("member", 12))
@@ -191,7 +192,8 @@ def test_only_farmers_get_a_farmer_record(transformer):
     assert not out.phones and not out.lands and not out.crops
     got = {(i.severity, i.entity, i.odoo_id, i.field, i.reason) for i in out.issues}
     assert ("skipped", "land", 31, "partner_id", NOT_A_FARMER) in got and ("skipped", "crop", 41, "partner_id", NOT_A_FARMER) in got
-    assert {(i.entity, i.odoo_id) for i in out.issues if i.field == "is_farmer"} == {("household_member", 2), ("household_member", 4)}
+    assert {(i.entity, i.odoo_id) for i in out.issues if i.field == "is_farmer"} == \
+        {("household_member", 2), ("household_member", 3), ("household_member", 4)}
     assert [(i.entity, i.odoo_id, i.value) for i in out.issues if i.field == "farmer_id"] == [("household_member", 2, None)]
     # the unreadable number is reported once, as a phone
     assert [i.odoo_id for i in out.issues if i.field == "phone_no"] == [22]
