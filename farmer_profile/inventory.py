@@ -10,6 +10,7 @@ import importlib
 from sqlalchemy import text
 
 from . import fieldmap as F
+from . import load
 from .source import IN_SCOPE
 from .tracking import mine
 
@@ -143,6 +144,13 @@ def target_columns(engine, written=None) -> list[dict]:
                 parts = ["count(*)"] + [f'count("{c}")' for c in cols]
                 row = conn.execute(text(f"SELECT {', '.join(parts)} FROM {table} r WHERE {mine('r')}")).one()
                 total, filled = row[0], dict(zip(cols, row[1:]))
+                # the draft farmers' rows are in the farmer intake form (its columns are the register's, and more)
+                icls = getattr(models, f"G2PIntakeForm{register}")
+                icols = set(icls.__table__.columns.keys())
+                parts = ["count(*)"] + [f'count("{c}")' if c in icols else "0" for c in cols]
+                irow = conn.execute(text(f"SELECT {', '.join(parts)} FROM {icls.__tablename__} r WHERE {mine('r')}")).one()
+                total += irow[0]
+                filled = {c: filled[c] + n for c, n in zip(cols, irow[1:])}
             else:
                 counted = written.get(register, {"rows": 0, "columns": {}})
                 total, filled = counted["rows"], {c: counted["columns"].get(c, 0) for c in cols}
@@ -162,7 +170,10 @@ def count_written(written: dict, prepared) -> None:
     models = _il.import_module("openg2p_registry_extensions.register_domain.models")
     register_of = {getattr(models, f"G2PRegister{r}").__tablename__: r for r in F.REGISTERS}
     for table, (names, rows) in prepared.items():
-        mine = written.setdefault(register_of[table], {"rows": 0, "columns": collections.Counter()})
+        if table == load.SUBMISSIONS:
+            continue  # not a register's rows
+        mine = written.setdefault(register_of[load.register_twin(table) or table],
+                                  {"rows": 0, "columns": collections.Counter()})
         mine["rows"] += len(rows)
         for row in rows:
             for name, value in zip(names, row):
