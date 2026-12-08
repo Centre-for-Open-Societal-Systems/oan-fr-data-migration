@@ -221,7 +221,9 @@ def test_phones_one_primary_no_duplicates_no_disabled(transformer):
         phone(3, 1, "911000001", "other"), phone(4, 1, "0911000003", disabled=datetime(2025, 1, 1))]))
     assert [(p["phone_number"][-4:], p["phone_type"], p["is_primary"]) for p in out.phones] == \
         [("0002", "PRIMARY", True), ("0001", "SECONDARY", False)]
-    assert any(i.reason.startswith("the farmer has this number") for i in out.issues)
+    # a second row for a number the farmer has loses no value: it is skipped, not "dropped"
+    assert [(i.severity, i.odoo_id) for i in out.issues if i.reason.startswith("the farmer has this number")] == \
+        [("skipped", 3)]
 
 
 def land(id_, partner, **kw):

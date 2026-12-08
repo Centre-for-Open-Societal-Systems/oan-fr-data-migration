@@ -15,7 +15,8 @@ _WIDTHS = [14, 60, 14, 16, 46, 10, 10, 8, 10, 12]
 MEANING = [(H.GREEN, "As it should be"), (H.AMBER, "Needs a look, or is not finished"),
            (H.RED, "Blocks sign-off"), (H.NOT_CHECKED, "Not measured yet: never counts as green"),
            (H.INFO, "A number to know, without a target")]
-SHEETS = [("Overview", "Start here. Shows the overall result and everything that is not green."),
+SHEETS = [("Summary", "Start here if you read one sheet: how many farmers and households arrived completely, partly or not at all, and why."),
+          ("Overview", "Start here. Shows the overall result and everything that is not green."),
           ("Reconciliation", "Shows what happened to every Gen1 record: how many were loaded, failed, were left out, and so on. In each row, these counts add up to column C, In Gen1, which is how many there are in Gen1."),
           ("Run health", "Shows whether the loads finished and what failed, whether farmers and households have their ID numbers (FR-... and HH-...), and whether Gen2 has calculated the farmers' completion scores."),
           ("Quality", "Shows whether the values in Gen1 are now in Gen2, what was left out and why, and whether records are linked correctly."),
@@ -136,6 +137,90 @@ def _overview(ws, data, where):
     _wrapped(ws, {8, 9})
 
 
+_KIND_NAMES = {"farmer": "Farmers", "household": "Households", "member": "Household members", "phone": "Phone numbers",
+               "land": "Lands", "crop": "Crops", "livestock": "Livestock records", "farm_inputs": "Farm inputs",
+               "membership": "Membership details"}
+
+
+def _find(measures, metric, record_type="", split=""):
+    return next((m for m in measures if m.metric == metric and m.record_type == record_type and m.split_value == split), None)
+
+
+def _share(count, total):
+    return round(100 * count / total, 1) if total else None
+
+
+def _summary(ws, data):
+    """The first sheet: the migration in sentences and a few small tables, without the vocabulary of the checks."""
+    measures = data["measures"]
+    ws.append(["Migration summary"])
+    ws["A1"].font = Font(bold=True, size=14)
+    ws.append(["Overall", data["overall"]])
+    ws["A2"].font = Font(bold=True, size=12)
+    _colour(ws["B2"])
+    ws.append(["Last load", data["run_id"] or "-"])
+    ws.append([])
+    for kind, name in (("farmer", "farmers"), ("household", "households")):
+        total = _find(measures, f"{name.capitalize()} in Gen1", kind)
+        full, part, none = (_find(measures, f"{name.capitalize()} {how}", kind)
+                            for how in ("migrated fully", "migrated partially", "not migrated"))
+        if not total:
+            continue
+        ws.append([f"Gen1 has {total.count:,} {name}: {full.count:,} in Gen2 completely, {part.count:,} in Gen2 with "
+                   f"something left out, {none.count:,} not in Gen2."])
+        ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
+    ws.append([])
+    for kind, name, what in (
+            ("farmer", "Farmers", "the farmer or any of their phones, lands, crops, livestock, farm inputs or membership"),
+            ("household", "Households", "the household or any of its farmers")):
+        total = _find(measures, f"{name} in Gen1", kind)
+        if not total:
+            continue
+        ws.append([name])
+        ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
+        rows = [[total.metric, total.count, "", "The ones Gen1 has now, without those out of scope (archived, or not a farmer)."]]
+        for how, meaning in (
+                ("migrated fully", f"Nothing was left out for {what}."),
+                ("migrated partially", f"Something was left out, for a recorded reason, for {what}."),
+                ("not migrated", "Not in Gen2.")):
+            m = _find(measures, f"{name} {how}", kind)
+            rows.append([m.metric, m.count, _share(m.count, total.count), meaning])
+            if how == "not migrated":
+                rows += [[f"   {w.split_value}", w.count, _share(w.count, total.count), ""]
+                         for w in measures if w.metric == m.metric and w.record_type == kind and w.split_value]
+        _table(ws, ["", "Count", "% of Gen1", "What it means"], rows, [])
+        ws.append([])
+    reasons = [m for m in measures if m.metric == "Why farmers are migrated partially" and m.split_value]
+    if reasons:
+        ws.append(["Why farmers are migrated partially", "The most common reasons, with how many farmers have each"])
+        ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
+        _table(ws, ["Record.field: reason", "Farmers", "% of the partly migrated"],
+               [[m.split_value, m.count, _share(m.count, m.total)] for m in reasons], [])
+        ws.append([])
+    ws.append(["What came along"])
+    ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
+    rows = []
+    for kind, label in _KIND_NAMES.items():
+        m = _find(measures, "Loaded, of what should be", kind)
+        if m:
+            rows.append([label, m.total, m.count, _percent(m), m.result])
+    for label, metric, kind in (("Farmer photos", H.PHOTOS, "farmer"), ("Land certificates", H.DOCUMENTS, "land"),
+                                ("Farmers' documents", H.DOCUMENTS, "farmer"), ("History of changes", "Gen1 changes archived", "")):
+        m = _find(measures, metric, kind)
+        if m:
+            rows.append([label, m.total, m.count, _percent(m), m.result])
+    _table(ws, ["", "In Gen1", "In Gen2", "%", "Result"], rows, [], result_column=5)
+    ws.append([])
+    lost = sum(m.count or 0 for m in measures if m.metric == "Values lost without a reason")
+    red = sum(1 for m in measures if m.blocking and m.result == H.RED)
+    ws.append(["Values lost without a reason", lost, "Should be 0. The sheet Quality says which fields."])
+    ws.append(["Blocking checks that are red", red, "Should be 0. The sheet Overview lists them."])
+    ws.append([])
+    ws.append(["Counts only. Which farmer it is: migration-report.xlsx, sheets Issues, Failed households, Conflicts and Updated."])
+    for column, width in zip("ABCD", (52, 14, 14, 80)):
+        ws.column_dimensions[column].width = width
+    _wrapped(ws, {4})
+
 # The columns after the groups: records that are not among Gen1's any more, and records Gen1 never had
 _AFTER = ["Deleted from Gen1 since, set inactive", "Deleted from Gen1 since, still active", H.MADE]
 
@@ -241,6 +326,7 @@ def workbook(path, data):
     wb = Workbook()
     overview = wb.active
     overview.title = "Overview"
+    _summary(wb.create_sheet("Summary", 0), data)
     measures, where = data["measures"], {}
     _reconciliation(wb.create_sheet("Reconciliation"), measures, where)
     for area in (H.RUNS, H.QUALITY, H.IDS):
@@ -279,6 +365,11 @@ def lines(data) -> list[str]:
     """For the terminal and the log."""
     measures = data["measures"]
     out = [f"HEALTH: {data['overall']}   (last run {data['run_id'] or '-'})"]
+    for kind, name in (("farmer", "Farmers"), ("household", "Households")):
+        found = [_find(measures, f"{name} {how}", kind) for how in ("in Gen1", "migrated fully", "migrated partially", "not migrated")]
+        if all(found):
+            out.append(f"  {name}: {found[0].count} in Gen1, {found[1].count} fully migrated, {found[2].count} partially, "
+                       f"{found[3].count} not")
     for area in H.AREAS:
         out.append(f"  {area:18}{H.worst([m for m in measures if m.area == area])}")
     wrong = sorted((m for m in measures if m.result in (H.RED, H.AMBER, H.NOT_CHECKED)), key=lambda m: _ORDER[m.result])
