@@ -31,11 +31,10 @@ MEANS_OF_ACQUISITION = {"inheritance": "MOA_INHERITANCE", "inherited": "MOA_INHE
                         "expropriation": "MOA_EXPROPRIATION", "rent": "MOA_RENTING_LEASING",
                         "renting": "MOA_RENTING_LEASING", "lease": "MOA_RENTING_LEASING",
                         "leasing": "MOA_RENTING_LEASING", "renting_leasing": "MOA_RENTING_LEASING", "renting_or_leasing": "MOA_RENTING_LEASING",
-                        # reallocation: land redistributed from one holder to another, which is what Gen1's typed
-                        # "land redistribution" is. "allocation" (land given out the first time) is not mapped:
-                        # Gen2's list has no such value, so it is left empty and reported (issue 30)
-                        "reallocation": "MOA_REALLOCATION", "redistribution": "MOA_REALLOCATION",
-                        "land_redistribution": "MOA_REALLOCATION",
+                        # Only "reallocation" is Reallocation. "allocation" and Gen1's typed "land redistribution"
+                        # have no value in Gen2's list: they are left empty and reported (issue 30), until ATI
+                        # says what they mean or Master Data gets a value for them
+                        "reallocation": "MOA_REALLOCATION",
                         "divorce": "MOA_DIVORCE_SETTLEMENT", "divorce_settlement": "MOA_DIVORCE_SETTLEMENT"}
 SOIL_FERTILITY = {"high": "SF_HIGH", "medium": "SF_MEDIUM", "moderate": "SF_MEDIUM", "low": "SF_LOW"}
 # g2p_hh_income names (the pack's names are Gen1's too: Crop Production is crop)

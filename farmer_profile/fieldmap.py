@@ -247,7 +247,7 @@ g2p.land.information | year_of_acquisition | M | Land.year_of_acquisition | the 
 g2p.land.information | polygon_data | M | Land.shape_coordinates_json, Land.shape_type | GeoJSON Polygon, [lon, lat], closed
 g2p.land.information | current_land_use | M | Land.current_land_use | CURRENT_LAND_USE
 g2p.land.information | soil_fertility | M | Land.soil_fertility |
-g2p.land.information | means_of_acquisition | M | Land.means_of_acquisition | free text, by its spellings (codes.MEANS_OF_ACQUISITION); land redistribution is Reallocation; allocation has no Gen2 value: left empty and reported
+g2p.land.information | means_of_acquisition | M | Land.means_of_acquisition | free text, by its spellings (codes.MEANS_OF_ACQUISITION); only reallocation is Reallocation; allocation and land redistribution have no Gen2 value: left empty and reported (issue 30)
 g2p.land.information | remark | M | Land.remark |
 g2p.land.information | land_kebele | M | Land.land_kebele, Land.geo_lowest_level_value_id, Land.geo_code_hierarchy_json | P-code; the land's location from it, else (no kebele, or none in Master Data) its farmer's location
 g2p.land.information | land_certificate | Y | Land.certificate_storage_id | a file: a separate step with the documents
