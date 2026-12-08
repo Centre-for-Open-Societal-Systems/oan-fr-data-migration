@@ -233,18 +233,18 @@ def test_scores_are_computed_again(world):
 def test_verify_and_health_after_a_rerun(world):
     start(world)
     CHANGES["joins a household"](world)
-    CHANGES["a farmer gone"](world)
+    CHANGES["leaves the household"](world)  # a membership ended: the one way out of scope after a load (archived stays)
     world.migrate()
     code, out = world.verify()
     assert code == 0, out[-4000:]
     world.health()
-    assert world.measured("Out of scope since, set inactive", "farmer")[0] == 1
-    assert world.measured("Out of scope since, still active", "farmer")[2] == "GREEN"
+    assert world.measured("Out of scope since, set inactive", "member")[0] == 1
+    assert world.measured("Out of scope since, still active", "member")[2] == "GREEN"
     assert world.measured("Conflicts not settled", "household")[2] == "GREEN"
     # a removal not brought yet is red
-    world.source("UPDATE res_partner SET is_registrant = false WHERE id = 12")
+    world.source("UPDATE g2p_group_membership SET is_ended = true WHERE individual = 3")
     world.health()
-    assert world.measured("Out of scope since, still active", "farmer")[2] == "RED"
+    assert world.measured("Out of scope since, still active", "member")[2] == "RED"
     # an edit in the registry is not a difference for verify
     world.migrate()
     world.edited("farmers", "first_name = 'Abebe13'")
