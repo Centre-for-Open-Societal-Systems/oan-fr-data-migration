@@ -151,7 +151,7 @@ def test_a_number_that_is_taken(world):
 
 def test_lost_values_and_shared_ids(world):
     world.farmers(6)
-    world.source("UPDATE res_partner SET martial_status = 'married', state = CASE WHEN id = 1 THEN 'draft' ELSE 'approved' END")
+    world.source("UPDATE res_partner SET martial_status = 'married', state = CASE WHEN id = 1 THEN 'rejected' ELSE 'approved' END")
     world.source("UPDATE res_partner SET martial_status = 'unheard of' WHERE id = 3")
     world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 1, '1234 5678 9012'), "
                  "(2, 2, 1, '123456789012'), (3, 3, 1, '2222 2222 2222'), (4, 3, 2, '3333333333333333')")
@@ -161,8 +161,8 @@ def test_lost_values_and_shared_ids(world):
     assert world.measured("Values lost without a reason", "farmer")[0] == 0
     assert world.measured("Farmers sharing a Fayda ID with another migrated farmer", "farmer") == (2, None, "AMBER")
     assert world.measured("FANs not carried: the farmer has a UID too", "farmer")[0] == 1
-    # a draft farmer is not approved: INACTIVE in Gen2 (issue #10)
-    assert world.measured("Gen1 status to Gen2 status", "farmer", "draft -> INACTIVE")[0] == 1
+    # a rejected farmer is not approved: INACTIVE in Gen2 (issue #10)
+    assert world.measured("Gen1 status to Gen2 status", "farmer", "rejected -> INACTIVE")[0] == 1
     assert world.measured("Gen1 status to Gen2 status", "farmer", "approved -> ACTIVE")[0] == 5
     world.rows("UPDATE g2p_register_farmers SET marital_status = NULL WHERE first_name = 'Abebe2'")
     # a farmer registered in Gen2 itself, and one edited there

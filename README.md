@@ -543,7 +543,8 @@ What it does:
 | Records | In the registry's history |
 |---|---|
 | A farmer that was approved in farmer profile, with its household, members, phones, lands and crops | One version when the farmer was first approved (the **baseline**), then one version for each change after it that changed the record in the registry. The newest version is the record as it is now |
-| A farmer that was never approved (draft, rejected) | One version: the record as migrated (**version1**). Its changes are not versions |
+| A farmer that was never approved (rejected) | One version: the record as migrated (**version1**). Its changes are not versions |
+| A draft farmer (in the farmer intake form) | None: it is not a register record yet |
 | Every farmer profile change and update request | Kept unchanged in the registry's database (the **archive**): `migration.gen1_change_log`, `gen1_change_log_line`, `gen1_change_request` |
 
 How a version is made:
@@ -835,13 +836,31 @@ These are reported per record, so each can be revisited:
   same way. A person with two different IDs
   of one type keeps the first, and is reported as "check".
 - **Record status.** Every Odoo state is migrated, kept in `legacy_state`.
-  Gen2 has no draft or rejected status, so only an approved farmer (or one
-  approved with a change asked for since, `update_requested`) is `ACTIVE`. A
-  draft, rejected or disabled farmer is `INACTIVE`, with the reason in
-  `record_status_reason`: the rejection or disabling reason, or "Not approved
-  in farmer profile (draft)". A farmer's phones, lands and crops follow the
-  farmer. A household is `ACTIVE` when one of its farmers is, and its members
-  take the household's status, so an active household keeps its head.
+  Gen2's register has no draft or rejected status, so only an approved farmer
+  (or one approved with a change asked for since, `update_requested`) is
+  `ACTIVE` there. A rejected or disabled farmer is `INACTIVE`, with the reason
+  in `record_status_reason`: the rejection or disabling reason, or "Not
+  approved in farmer profile (rejected)". A farmer's phones, lands and crops
+  follow the farmer. A household is `ACTIVE` when one of its farmers is live or
+  a draft (its own Gen 1 state is not used: in production every household is a
+  draft), and its members take the household's status, so an active household
+  keeps its head.
+- **Draft farmers go to Gen2's farmer intake form, not the register.** A farmer
+  whose state is draft (or empty), not disabled, is written as a submission of
+  the farmer intake form (`g2p_intake_form_submissions`, `draft_status` DRAFT,
+  `approval_status` PENDING, `submission_source` PARTNER, `application_reference`
+  `GEN1-<Odoo id>`), with their phones, lands, crops, livestock, farm inputs and
+  membership answers in the form's tables. **A draft farmer loses the Farmer
+  ID**: Gen2 gives a new one when the submission is approved; the Gen 1 ID is
+  kept in the submission's `remarks`, and its number stays reserved in the ID
+  pool. The household goes inside the submission only when the draft is its only
+  farmer; otherwise the household and its members stay in the register and the
+  draft links to it. A household of drafts only (two or more, none approved) is
+  an issue to look at. A draft that is approved in Gen 1 or Gen 2 later, or a
+  submission that staff worked on in Gen 2, is a conflict, not overwritten;
+  an untouched submission is rewritten when Gen 1 changes it. The report and
+  health check count these farmers separately ("Farmer drafts in the farmer
+  intake form").
 - **Approval.** `last_approved_at` and `last_approved_by` are the latest
   change of the farmer's `state` to Approved in Odoo's tracking
   (`mail_tracking_value`, matched on the label in every language). The
