@@ -121,8 +121,10 @@ def test_one_bad_record_costs_one_household(world):
     assert world.progress()["household-9001"] == "FAILED"
     failed = world.issues("failed")
     assert [k for k, _ in failed] == ["household-9001"] and "year" in failed[0][1]
-    # what loaded is queued although a household failed
-    assert world.one("SELECT count(*) FROM g2p_functional_id_generation_queue WHERE register_id = 'r-f'") == 1998
+    # what loaded is queued although a household failed (households: farmers without a Gen1 Farmer ID get none)
+    assert world.one("SELECT count(*) FROM g2p_functional_id_generation_queue WHERE register_id = 'r-h'") == \
+        world.one("SELECT count(*) FROM g2p_register_households") > 0
+    assert world.one("SELECT count(*) FROM g2p_functional_id_generation_queue WHERE register_id = 'r-f'") == 0
     assert "household-9001" in (world.folder() / "summary.txt").read_text()
     assert world.statuses() == ["COMPLETED_WITH_FAILURES"]
     # still bad: tried again, still one issue

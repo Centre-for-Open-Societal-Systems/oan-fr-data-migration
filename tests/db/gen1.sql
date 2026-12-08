@@ -19,7 +19,7 @@ CREATE TABLE g2p_woreda (id integer PRIMARY KEY, code varchar, name varchar);
 CREATE TABLE g2p_kebele (id integer PRIMARY KEY, code varchar, name varchar);
 CREATE TABLE res_partner (
   id integer PRIMARY KEY, name varchar, active boolean DEFAULT true, is_registrant boolean DEFAULT true,
-  is_group boolean DEFAULT false,
+  is_group boolean DEFAULT false, kind integer,
   given_name varchar, family_name varchar, gf_name_eng varchar, first_name_amh varchar, family_name_amh varchar,
   gf_name_amh varchar, first_name_other varchar, family_name_other varchar, gf_name_other varchar, gender varchar,
   birthdate date, age_int integer, martial_status varchar, education varchar, is_disabled varchar, farming_type varchar,
@@ -38,6 +38,9 @@ CREATE TABLE res_partner (
   cooperative_unions integer, is_member_in_farmer_cluster varchar, role_in_farmer_cluster varchar,
   primary_commodity integer,
   create_uid integer, create_date timestamp DEFAULT '2025-01-01', write_date timestamp DEFAULT '2025-01-02');
+-- A group's kind (g2p_registry_group's two): only a Household is a household (the mapping sheet's Household tab)
+CREATE TABLE g2p_group_kind (id integer PRIMARY KEY, name varchar);
+INSERT INTO g2p_group_kind VALUES (1, 'Household'), (2, 'Family');
 CREATE TABLE g2p_primary_cooperative (id integer PRIMARY KEY, code varchar, name varchar);
 INSERT INTO g2p_primary_cooperative VALUES (1, 'Wegahita', 'Wegahita'), (2, 'Hiwet', 'Hiwet'), (3, 'Other PC', 'Other PC');
 CREATE TABLE g2p_cooperative_union (id integer PRIMARY KEY, code varchar, name varchar);

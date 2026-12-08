@@ -5,7 +5,8 @@ prepares it (transform, then the registry's hooks), and its rows are written
 over the registry's by their record id. Only what the migration fills is
 written: the functional id, when the record was created, and what the
 registry's own workers fill in stay as they are (fieldmap says which column is
-which). A row is updated only when one of its values differs; each value that
+which). A farmer's Farmer ID is the one exception: written while the
+registry's is still empty (IF_EMPTY). A row is updated only when one of its values differs; each value that
 differs is recorded in migration.change.
 
 Records the household no longer has are not touched here: tracking marks them
@@ -27,6 +28,10 @@ from .tracking import REGISTERS as _REGISTERS
 
 # Never written over: the registry's ids, and when the record was made
 KEEP = {"internal_record_id", "functional_record_id", "created_at"}
+# Written only while the registry's is empty: a farmer loaded without a Farmer ID (farmer profile had
+# none, and the migration asks the registry for none) takes the one farmer profile gives later. A Farmer
+# ID the registry has is never written over.
+IF_EMPTY = {("Farmer", "functional_record_id")}
 # Written over, not listed as changes: they follow from the others. Who created and who last
 # approved the record are farmer profile's users: a later approval there is brought too.
 QUIET = {"search_text", "record_name", "last_approved_at", "last_approved_by", "created_by", "geo_code_hierarchy_json"}
@@ -48,12 +53,16 @@ def _register_of(table) -> str:
 @functools.lru_cache(maxsize=None)
 def plan(table) -> dict:
     """column -> how an update writes it: "set", "fill" (only when the migration has a value:
-    a column farmer profile has no field for, which the registry may fill) or absent (never)."""
+    a column farmer profile has no field for, which the registry may fill), "if_empty" (only
+    while the registry's is empty: IF_EMPTY) or absent (never)."""
     register = _register_of(table)
     cls = getattr(_models(), f"G2PRegister{register}")
     out = {}
     for column in cls.__table__.columns:
         name = column.name
+        if (register, name) in IF_EMPTY:
+            out[name] = "if_empty"
+            continue
         if name in KEEP:
             continue
         if name == "record_status_reason":
@@ -82,6 +91,8 @@ def _text(alias, column, table):
 
 
 def _new(column, how):
+    if how == "if_empty":
+        return f"coalesce(nullif(t.{_q(column)}, ''), s.{_q(column)})"
     return f"coalesce(s.{_q(column)}, t.{_q(column)})" if how == "fill" else f"s.{_q(column)}"
 
 

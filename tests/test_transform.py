@@ -290,6 +290,37 @@ def test_crop_disease_codes(transformer):
         ("check", "Something new", "no Gen2 code for the value: written as Other (AGENT_OTHER)")]
 
 
+def test_the_main_income_is_the_first_by_the_mapping_sheets_priority(transformer):
+    """Issue #34: crop > livestock > government/NGO support > others; every income stays in income_sources."""
+    def main(*names):
+        incomes = [{"partner_id": 1, "name": n} for n in names]
+        f = transformer(data([farmer(1)], incomes=incomes)).farmers[0]
+        return f["source_of_income"], f["income_sources"]
+
+    assert main() == (None, None)
+    assert main("Others") == ("other", ["other"])
+    assert main("Government/ NGO Support", "Livestock Production")[0] == "livestock"
+    assert main("Others", "Government/NGO Support")[0] == "gov_ngo"
+    assert main("Livestock Production", "Crop Production", "Others") == \
+        ("crop", ["livestock", "crop", "other"])
+    # a name with no code is an "Others" income; shop, which the sheet does not rank, comes after the four
+    assert main("Bee keeping", "Livestock Production")[0] == "livestock"
+    assert main("Bee keeping")[0] == "other"
+    assert main("Shop", "Others")[0] == "other"
+    assert main("Shop")[0] == "shop"
+
+
+def test_means_of_acquisition_allocation_is_not_guessed(transformer):
+    """Issue #30: allocation and land redistribution are not reallocation; Gen2 has no value for them, so they are
+    left empty and reported."""
+    lands = [land(1, 1, means_of_acquisition="Allocation"), land(2, 1, means_of_acquisition="Land redistribution"),
+             land(3, 1, means_of_acquisition="Reallocation")]
+    out = transformer(data([farmer(1)], lands=lands))
+    assert [l["means_of_acquisition"] for l in out.lands] == [None, None, "MOA_REALLOCATION"]
+    assert [(i.severity, i.entity, i.odoo_id, i.value) for i in out.issues if i.field == "means_of_acquisition"] == \
+        [("dropped", "land", 1, "allocation"), ("dropped", "land", 2, "land_redistribution")]
+
+
 def test_values_written_as_other_are_reported(transformer):
     from farmer_profile.transform import WRITTEN_AS_OTHER
     out = transformer(data([farmer(1)], lands=[land(1, 1)], crops=[crop(1, 1, "Teff", "Something new"),
@@ -299,6 +330,7 @@ def test_values_written_as_other_are_reported(transformer):
     f = out.farmers[0]
     # Shop is in Master Data since openg2p-data PR 94; Bee keeping is not
     assert f["income_sources"] == ["crop", "shop", "other"] and f["source_of_income_other"] == "Bee keeping"
+    assert f["source_of_income"] == "crop"
     other = [(i.severity, i.entity, i.field, i.value) for i in out.issues if i.reason.startswith(WRITTEN_AS_OTHER)]
     # Others is a Gen1 answer of its own, and Smudge has a code of its own: not counted
     assert other == [("check", "farmer", "hh_income", "Bee keeping"), ("check", "crop", "illness_type", "Something new")]
@@ -502,6 +534,38 @@ def test_household_is_active_when_one_of_its_farmers_is(transformer):
                            memberships=memberships))
     assert {(r["record_status"], r["record_status_reason"]) for r in out.households + out.members} == \
         {("INACTIVE", "None of its farmers is approved in farmer profile")}
+
+
+def test_the_household_record_is_read_its_address_disabled_archived_and_kind(transformer):
+    """Issue #41: the household is built from the group too, not from its farmers only."""
+    memberships = [{"id": 11, "household_id": 9, "farmer_id": 1, "kinds": "Head"},
+                   {"id": 12, "household_id": 9, "farmer_id": 2, "kinds": "Son"}]
+
+    def household(**kw):
+        group = {"id": 9, "name": "hh", "create_date": datetime(2025, 1, 1), "write_date": datetime(2025, 1, 1),
+                 "creator": "clerk", "address": None, "disabled": None, "disabled_reason": None, "active": True,
+                 "kind": None}
+        group.update(kw)
+        out = transformer(data([farmer(1), farmer(2)], households=[group], memberships=memberships))
+        statuses = {(r["record_status"], r["record_status_reason"]) for r in out.households + out.members}
+        return out.households[0], statuses, [(i.severity, i.field) for i in out.issues if i.entity == "household"]
+
+    # the group's address; no kind, or Household: its farmers decide, as before
+    for kind in (None, "Household"):
+        row, statuses, issues = household(address="  Kebele 03, house 12 ", kind=kind)
+        assert row["address_line_1"] == "Kebele 03, house 12"
+        assert statuses == {("ACTIVE", None)} and issues == []
+    assert household(address="  ")[0]["address_line_1"] is None
+    # disabled: INACTIVE with its reason, whatever its farmers' (the mapping sheet's Household tab, row 14)
+    _, statuses, issues = household(disabled=datetime(2025, 3, 1), disabled_reason="moved away")
+    assert statuses == {("INACTIVE", "moved away")} and issues == []
+    assert household(disabled=datetime(2025, 3, 1))[1] == {("INACTIVE", "Disabled in farmer profile")}
+    # archived, or not a household: loaded INACTIVE and reported
+    _, statuses, issues = household(active=False)
+    assert statuses == {("INACTIVE", "Archived in farmer profile")} and issues == [("check", "active")]
+    _, statuses, issues = household(kind="Family")
+    assert statuses == {("INACTIVE", "Not a household in farmer profile (group kind Family)")}
+    assert issues == [("check", "kind")]
 
 
 def test_creator_and_approval_come_from_farmer_profile(transformer):
