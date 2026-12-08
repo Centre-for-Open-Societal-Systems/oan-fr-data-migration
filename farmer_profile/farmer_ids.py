@@ -50,9 +50,11 @@ def trimmed_sql(column) -> str:
 
 
 # What it only reports: carried over as it is
+DRAFT = " (a draft farmer: the ID is not carried over)"
 ODD_FORMAT = f"not {PREFIX} and {DIGITS} digits: carried over as it is"
 NOTES = (ODD_FORMAT,)
-CSV_COLUMNS = ["odoo_id", "farmer_id", "unique_id", "archived", "is_farmer", "problem", "holds_back_the_load"]
+CSV_COLUMNS = ["odoo_id", "farmer_id", "unique_id", "archived", "is_farmer", "state", "disabled", "problem",
+               "holds_back_the_load"]
 
 
 class PoolUnavailable(Exception):
@@ -85,11 +87,12 @@ def people(conn) -> list[dict]:
     """Every person in Gen1 with a number or a Farmer ID, archived ones included."""
     with conn.cursor() as cur:
         cur.execute(f"""
-            SELECT p.id, {trimmed_sql('p.farmer_id')}, {trimmed_sql('p.unique_id')}, NOT p.active, p.is_farmer
+            SELECT p.id, {trimmed_sql('p.farmer_id')}, {trimmed_sql('p.unique_id')}, NOT p.active, p.is_farmer,
+                   p.disabled, p.state
               FROM res_partner p
              WHERE NOT p.is_group AND coalesce({trimmed_sql('p.farmer_id')}, {trimmed_sql('p.unique_id')}) IS NOT NULL
              ORDER BY p.id""")
-        return [dict(zip(("odoo_id", "farmer_id", "unique_id", "archived", "is_farmer"), row)) for row in cur.fetchall()]
+        return [dict(zip(("odoo_id", "farmer_id", "unique_id", "archived", "is_farmer", "disabled", "state"), row)) for row in cur.fetchall()]
 
 
 def number_of(farmer_id) -> str | None:
@@ -117,6 +120,11 @@ def numbers(rows) -> dict:
             if n:
                 out[n].add(p["odoo_id"])
     return dict(out)
+
+
+def is_draft(p) -> bool:
+    from .transform import is_draft as transform_is_draft
+    return transform_is_draft(p)
 
 
 def check(conn, engine, models) -> tuple[list[dict], collections.Counter]:
@@ -151,9 +159,13 @@ def check(conn, engine, models) -> tuple[list[dict], collections.Counter]:
             found.append(REPEATED)
         if p["farmer_id"] in in_gen2 and in_gen2[p["farmer_id"]] != record_id("farmer", p["odoo_id"]):
             found.append(IN_GEN2)
+        # a draft farmer goes to Gen2's intake form without the ID (Gen2 issues a new one on approval): what is
+        # wrong with it holds nothing back, but it is listed
+        draft = is_draft(p)
         for problem in found:
-            counts[problem] += 1
-            out.append({**p, "problem": problem, "holds_back_the_load": "yes" if problem in PROBLEMS else "no"})
+            counts[problem + DRAFT if draft else problem] += 1
+            out.append({**p, "problem": problem + (DRAFT if draft else ""),
+                        "holds_back_the_load": "yes" if problem in PROBLEMS and not draft else "no"})
     counts["Gen1 people with a number"] = len(rows)
     counts["Gen1 numbers to reserve"] = len(owners)
     return out, counts
@@ -216,9 +228,11 @@ def processing(engine) -> int:
 def loaded_numbers(conn, farmer_ids) -> dict:
     """number -> Odoo id, of these farmers' Farmer IDs: what a load would bring."""
     with conn.cursor() as cur:
-        cur.execute(f"SELECT id, {trimmed_sql('farmer_id')} FROM res_partner WHERE id = ANY(%s) "
-                    f"AND {trimmed_sql('farmer_id')} IS NOT NULL",
+        cur.execute(f"SELECT id, {trimmed_sql('farmer_id')}, is_farmer, disabled, state FROM res_partner "
+                    f"WHERE id = ANY(%s) AND {trimmed_sql('farmer_id')} IS NOT NULL",
                     (list(farmer_ids),))
         rows = cur.fetchall()
     conn.rollback()
-    return {digits_of(fid): pid for pid, fid in rows if digits_of(fid)}
+    # a draft farmer's ID is not carried over: nothing to look for in the pool
+    return {digits_of(fid): pid for pid, fid, is_farmer, disabled, state in rows if digits_of(fid)
+            and not is_draft({"is_farmer": is_farmer, "disabled": disabled, "state": state})}

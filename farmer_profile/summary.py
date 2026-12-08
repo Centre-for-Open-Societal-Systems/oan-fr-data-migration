@@ -92,10 +92,18 @@ def migration(info: dict, data: dict, source_fields: list, target_cols: list, is
 
     add(f"{'Records':34}{'read':>10}{'added':>10}{'already there':>15}")
     for table, c in totals.items():
-        add(f"  {table.replace('g2p_register_', ''):32}{c['rows']:>10}{c['added']:>10}{c['already there']:>15}")
+        add(f"  {table.replace('g2p_register_', '').replace('g2p_intake_form_', 'intake '):32}{c['rows']:>10}{c['added']:>10}{c['already there']:>15}")
     if dry_run or sql_out:
         add("  ('added' is what loading would add)")
     add("")
+    if data.get("farmer_ids"):
+        from .transform import ID_KINDS
+        add("What becomes of the Farmer IDs" + (" (as a load would leave them)" if dry_run or sql_out else ""))
+        for kind, what in ID_KINDS.items():
+            if data["farmer_ids"].get(kind):
+                add(f"  {data['farmer_ids'][kind]:>10}  {what}")
+        add("  Duplicates and IDs that do not match the person's unique_id need all of Gen1: run migrate.py --check-ids")
+        add("")
 
     if failed:
         add(f"Failed households ({len(failed)}): left out, nothing of them is in the registry")
