@@ -53,8 +53,8 @@ def test_farmer_alone_gets_a_household_and_names(transformer):
     out = transformer(data([farmer(1)]))
     f = out.farmers[0]
     assert (f["first_name"], f["middle_name"], f["last_name"]) == ("Abebe", "Kebede", "Tola")
-    assert f["gender"] == "MALE" and f["record_status"] == "ACTIVE"
-    assert len(out.households) == 1 and out.members[0]["is_head"] and out.members[0]["relationship_to_the_head"] == "SELF"
+    assert f["gender"] == "Male" and f["record_status"] == "ACTIVE"
+    assert len(out.households) == 1 and out.members[0]["is_head"] and out.members[0]["relationship_to_the_head"] == "Head"
     assert f["link_internal_record_id"] == out.households[0]["internal_record_id"]
     assert any(i.field == "household" for i in out.issues)
 
@@ -71,7 +71,7 @@ def test_names_in_amharic_and_in_the_farmers_language_are_both_kept(transformer)
                 [names.get(k) for k in ("first_name_amh", "family_name_amh", "gf_name_amh")]
             assert [row[k] for k in ("first_name_local", "middle_name_local", "last_name_local")] == \
                 [names.get(k) for k in ("first_name_other", "family_name_other", "gf_name_other")]
-        code = "AMHARIC" if language == "Amharic" else "AFAAN_OROMO"
+        code = language  # the pack's code is Gen1's name since openg2p-data PR 94
         assert (f["mother_tongue"], f["language_spoken"], f["local_language"]) == (code, code, None)
         assert not [i for i in out.issues if i.field == "first_name_other"]
 
@@ -131,7 +131,7 @@ def test_free_text_answers_go_to_their_columns(transformer):
         (("Typed W", "Typed K", "Typed L") if have else (None, None, None))
     # Gen1's own region name is kept; the zone it left empty takes the typed one
     assert (f["region_name"], f["zone_name"]) == ("Amhara", "Typed Z")
-    assert f["income_sources"] == ["SOI_OTHERS"] and f["source_of_income_other"] == "Bees"
+    assert f["income_sources"] == ["other"] and f["source_of_income_other"] == "Bees"
     assert f["woreda_name"] is None and f["kebele_name"] is None
     dropped = sorted((i.field, i.reason) for i in out.issues if i.field.startswith("additional_g2p_info"))
     expected = [("additional_g2p_info.primarycooperative",
@@ -183,7 +183,7 @@ def test_only_farmers_get_a_farmer_record(transformer):
     # every person is a member: the wife in household 900, the one alone in a household of their own
     assert len(out.households) == 2 and len(out.members) == 4
     wife_row = next(m for m in out.members if m["internal_record_id"] == record_id("member", 12))
-    assert wife_row["foundational_id"] == "123456789012" and wife_row["marital_status"] == "MARRIED"
+    assert wife_row["foundational_id"] == "123456789012" and wife_row["marital_status"] == "married"
     assert wife_row["education_level"] == "PRIMARY" and wife_row["geo_lowest_level_value_id"] == \
         transformer.geo.pcode("kebele", "ET010101101001") and wife_row["geo_code_hierarchy_json"]
     assert [n["number"][-4:] for n in wife_row["phone_numbers"]] == ["0002"] and wife_row["phone_numbers"][0]["is_primary"]
@@ -220,7 +220,7 @@ def test_phones_one_primary_no_duplicates_no_disabled(transformer):
         phone(1, 1, "0911000001", "secondary"), phone(2, 1, "+251911000002", "primary"),
         phone(3, 1, "911000001", "other"), phone(4, 1, "0911000003", disabled=datetime(2025, 1, 1))]))
     assert [(p["phone_number"][-4:], p["phone_type"], p["is_primary"]) for p in out.phones] == \
-        [("0002", "PRIMARY", True), ("0001", "SECONDARY", False)]
+        [("0002", "primary", True), ("0001", "secondary", False)]
     # a second row for a number the farmer has loses no value: it is skipped, not "dropped"
     assert [(i.severity, i.odoo_id) for i in out.issues if i.reason.startswith("the farmer has this number")] == \
         [("skipped", 3)]
@@ -278,24 +278,30 @@ def crop(id_, partner, name, illnesses=None):
 
 
 def test_crop_disease_codes(transformer):
+    """Master Data has every Gen1 crop disease under Gen1's code (openg2p-data PR 94): each maps exactly.
+    Gen2 keeps one disease per crop: the first is kept, the others are reported."""
     out = transformer(data([farmer(1)], lands=[land(1, 1)], crops=[
         crop(1, 1, "Wheat", "Stem Rust"), crop(2, 1, "Maize", "Grey Leaf spot,MLND"), crop(3, 1, "Teff", "Smudge"),
-        crop(4, 1, "Barley", "Leaf Rust")]))
+        crop(4, 1, "Barley", "Leaf Rust"), crop(5, 1, "Teff", "Something new")]))
     assert [c["disease_type"] for c in out.crops] == \
-        ["AGENT_WHEAT_RUST", "AGENT_MAIZE_LETHAL_NECROSIS", "AGENT_OTHER", "AGENT_OTHER"]
+        ["stem_rust", "grey_leaf_spot", "smudge", "leaf_rust", "AGENT_OTHER"]
+    assert [(i.severity, i.value, i.reason) for i in out.issues if i.field == "illness_type"] == [
+        ("dropped", "MLND", "Gen2 keeps one disease per crop: disease_type = grey_leaf_spot"),
+        ("check", "Something new", "no Gen2 code for the value: written as Other (AGENT_OTHER)")]
 
 
 def test_values_written_as_other_are_reported(transformer):
     from farmer_profile.transform import WRITTEN_AS_OTHER
-    out = transformer(data([farmer(1)], lands=[land(1, 1)], crops=[crop(1, 1, "Teff", "Smudge"),
-                                                                   crop(2, 1, "Maize", "Grey Leaf spot,MLND")],
+    out = transformer(data([farmer(1)], lands=[land(1, 1)], crops=[crop(1, 1, "Teff", "Something new"),
+                                                                   crop(2, 1, "Maize", "Smudge")],
                            incomes=[{"partner_id": 1, "name": "Crop Production"}, {"partner_id": 1, "name": "Shop"},
-                                    {"partner_id": 1, "name": "Others"}]))
+                                    {"partner_id": 1, "name": "Bee keeping"}, {"partner_id": 1, "name": "Others"}]))
     f = out.farmers[0]
-    assert f["income_sources"] == ["SOI_CROP_PRODUCTION", "SOI_OTHERS"] and f["source_of_income_other"] == "Shop"
+    # Shop is in Master Data since openg2p-data PR 94; Bee keeping is not
+    assert f["income_sources"] == ["crop", "shop", "other"] and f["source_of_income_other"] == "Bee keeping"
     other = [(i.severity, i.entity, i.field, i.value) for i in out.issues if i.reason.startswith(WRITTEN_AS_OTHER)]
-    # Others is a Gen1 answer of its own, and the second crop's diseases have a code of their own: not counted
-    assert other == [("check", "farmer", "hh_income", "Shop"), ("check", "crop", "illness_type", "Smudge")]
+    # Others is a Gen1 answer of its own, and Smudge has a code of its own: not counted
+    assert other == [("check", "farmer", "hh_income", "Bee keeping"), ("check", "crop", "illness_type", "Something new")]
     assert not [i for i in out.issues if i.reason == "no registry code for this value"]
 
 
@@ -320,13 +326,13 @@ def test_livestock_belongs_to_the_farmer(transformer):
     out = transformer(data([farmer(1, state="draft")], livestock=[livestock(1, 1, "Cattle", 4), livestock(2, 1, "Chicken", 0)]))
     f = out.farmers[0]
     assert [(r["livestock_type"], r["head_count"], r["link_internal_record_id"], r["record_status"]) for r in out.livestock] == \
-        [("LSTK_CATTLE", 4, f["internal_record_id"], "INACTIVE"), ("LSTK_CHICKEN", 0, f["internal_record_id"], "INACTIVE")]
+        [("cattle", 4, f["internal_record_id"], "INACTIVE"), ("chicken", 0, f["internal_record_id"], "INACTIVE")]
 
 
 def test_livestock_keeps_one_disease_and_reports_the_others(transformer):
     out = transformer(data([farmer(1)], livestock=[livestock(1, 1, "Cattle", 2, "Anthrax,Blackleg"),
                                                   livestock(2, 1, "Goat", 1, "Something new")]))
-    assert [r["disease_type"] for r in out.livestock] == ["LIVESTOCK_DISEASE_ANTHRAX", "LIVESTOCK_DISEASE_OTHER_DISEASE"]
+    assert [r["disease_type"] for r in out.livestock] == ["anthrax", "LIVESTOCK_DISEASE_OTHER_DISEASE"]
     assert [(i.severity, i.value) for i in out.issues if i.entity == "livestock"] == \
         [("dropped", "Blackleg"), ("check", "Something new")]
 
@@ -343,9 +349,9 @@ def test_farm_inputs_one_row_per_farmer_who_answered(transformer):
     assert r["link_internal_record_id"] == out.farmers[0]["internal_record_id"]
     assert (r["fertilizer_use"], r["amount_fertilizer_utilized"], r["access_to_machinery"], r["access_to_finance"]) == \
         (True, 2.5, True, False)
-    assert (r["water_sources"], r["water_source"]) == (["WS_RAINFED", "WS_IRRIGATION_GROUND"], "WS_RAINFED")
-    assert r["livestock_water_sources"] == ["WS_WELL_GROUND"] and r["machinery_types"] == ["MACH_TRACTOR"]
-    assert r["finance_access_types"] == ["INSURANCE"]
+    assert (r["water_sources"], r["water_source"]) == (["rainfall", "irrigation_ground"], "rainfall")
+    assert r["livestock_water_sources"] == ["well_water"] and r["machinery_types"] == ["tractor"]
+    assert r["finance_access_types"] == ["insurance"]
     assert not [i for i in out.issues if i.entity == "farm_inputs"]
 
 
@@ -541,22 +547,22 @@ def test_values_master_data_does_not_have_are_left_empty(models, pack_root):
     from farmer_profile.masterdata import MasterData
     from farmer_profile.transform import Transformer
     master = MasterData.from_pack(pack_root)
-    master.codes["MARITAL_STATUS"].discard("MARRIED")
+    master.codes["MARITAL_STATUS"].discard("married")
     master.bindings = {("Farmer", "marital_status"): {"MARITAL_STATUS"},
                        ("Farmer", "income_sources"): {"SOURCE_OF_INCOME"},
                        ("Crop", "commodity"): {"CROP_COMMODITY"}}
-    master.codes["SOURCE_OF_INCOME"].discard("SOI_LIVESTOCK_PRODUCTION")
-    master.codes["CROP_COMMODITY"].discard("CROP_TEFF")
+    master.codes["SOURCE_OF_INCOME"].discard("livestock")
+    master.codes["CROP_COMMODITY"].discard("teff")
     t = Transformer(PackCodes(pack_root), Geo(pack_root, master.nodes), master)
     out = t(data([farmer(1, martial_status="married")], lands=[land(1, 1)], crops=[crop(1, 1, "Teff")],
                  incomes=[{"partner_id": 1, "name": "Crop Production"}, {"partner_id": 1, "name": "Livestock Production"}]))
     f = out.farmers[0]
     assert f["marital_status"] is None
-    assert f["income_sources"] == ["SOI_CROP_PRODUCTION"]
+    assert f["income_sources"] == ["crop"]
     assert out.crops[0]["commodity"] is None
     dropped = {(i.field, i.value) for i in out.issues if i.reason.startswith("not in Master Data")}
-    assert dropped == {("marital_status", "MARRIED"), ("income_sources", "SOI_LIVESTOCK_PRODUCTION"),
-                       ("commodity", "CROP_TEFF")}
+    assert dropped == {("marital_status", "married"), ("income_sources", "livestock"),
+                       ("commodity", "teff")}
 
 
 def test_location_master_data_does_not_have_falls_back_a_level(models, pack_root):

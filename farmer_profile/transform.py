@@ -441,11 +441,11 @@ class Transformer:
         others = [n for n, code in zip(income_names, income) if code is None and n not in (None, "")]
         for name in others:
             self.issue("check", "farmer", fid, "hh_income", name,
-                       f"{WRITTEN_AS_OTHER} (SOI_OTHERS, the name in source_of_income_other)")
+                       f"{WRITTEN_AS_OTHER} ({C.OTHER_INCOME}, the name in source_of_income_other)")
         typed_income = typed("householdincome")
         if typed_income:
             others.append(typed_income)
-        income = [c for c in income if c] + (["SOI_OTHERS"] if others and "SOI_OTHERS" not in income else [])
+        income = [c for c in income if c] + ([C.OTHER_INCOME] if others and C.OTHER_INCOME not in income else [])
         foundational = mine["foundational"]
         row.update(mine["fields"])
         row.update({
@@ -569,7 +569,7 @@ class Transformer:
         for m, f in members:
             is_head = m is head_membership
             kinds = [k for k in (m.get("kinds") or "").split(",") if k and k.lower() != "head"]
-            relationship = "SELF" if is_head else self.code("household_member", m["id"], "kind",
+            relationship = C.HEAD if is_head else self.code("household_member", m["id"], "kind",
                                                             kinds[0] if kinds else None, C.RELATIONSHIP)
             member = _base("member", m["id"], f["create_date"], f["write_date"], link=row["internal_record_id"],
                            creator=f["creator"], approval=approval(f), status=own)
@@ -601,8 +601,8 @@ class Transformer:
                            "the farmer has this number already: kept once")
                 continue
             first = not out
-            kind = str(p["phone_type"] or "").upper()
-            out.append({"row": p, "phone_type": "PRIMARY" if first else ("OTHER" if kind == "OTHER" else "SECONDARY"),
+            kind = str(p["phone_type"] or "").lower()
+            out.append({"row": p, "phone_type": "primary" if first else ("other" if kind == "other" else "secondary"),
                         "phone_number": national, "phone_e164": e164, "is_primary": first})
         return out
 
@@ -675,24 +675,23 @@ class Transformer:
         return {"shape_type": "POLYGON", "shape_coordinates_json": {"type": "Polygon", "coordinates": [points]}}
 
     def infestation(self, crop, illnesses):
-        """One INFESTATION_AGENT code: the first disease with an agent of its own,
-        else AGENT_OTHER. The names that do not survive are reported."""
+        """One INFESTATION_AGENT code: the first disease Master Data has (it has every Gen1 crop
+        disease under Gen1's code), else AGENT_OTHER. The names that do not survive are reported."""
         if not illnesses:
             return None
-        wheat = "wheat" in str(crop["crop"] or "").lower()
-        codes = []
-        for name in illnesses:
-            key = name.strip().lower()
-            code = C.INFESTATION_AGENT.get(key) or ("AGENT_WHEAT_RUST" if wheat and key in C.RUSTS else None)
-            codes.append((code, name))
+        codes = [(self.codes.infestation_agent(name), name) for name in illnesses]
         specific = [(c, n) for c, n in codes if c]
         chosen = specific[0][0] if specific else "AGENT_OTHER"
-        lost = [n for c, n in codes if c != chosen]
-        if lost and specific:
-            self.issue("dropped", "crop", crop["id"], "illness_type", ", ".join(lost),
+        uncoded = [n for c, n in codes if c is None]
+        others = [n for c, n in specific[1:] if c != chosen]
+        if others:
+            self.issue("dropped", "crop", crop["id"], "illness_type", ", ".join(others),
+                       f"Gen2 keeps one disease per crop: disease_type = {chosen}")
+        if uncoded and specific:
+            self.issue("dropped", "crop", crop["id"], "illness_type", ", ".join(uncoded),
                        f"INFESTATION_AGENT has no code for it: disease_type = {chosen}")
-        elif lost:
-            self.issue("check", "crop", crop["id"], "illness_type", ", ".join(lost), f"{WRITTEN_AS_OTHER} ({chosen})")
+        elif uncoded:
+            self.issue("check", "crop", crop["id"], "illness_type", ", ".join(uncoded), f"{WRITTEN_AS_OTHER} ({chosen})")
         return chosen
 
     def crops(self, fid, farmer_row, rows, follows):
