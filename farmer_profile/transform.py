@@ -40,12 +40,12 @@ DRAFT_STATE = "draft"
 ID_KINDS = {
     "carried": "farmers whose Farmer ID is carried over (FR- and 10 digits)",
     "carried_odd": "farmers whose Farmer ID is carried over as it is (not FR- and 10 digits)",
-    "new_live": "approved farmers with no Farmer ID: Gen2 generates one after the load",
+    "new_live": "approved farmers with no Farmer ID: they have none in Gen2 either (the migration does not ask for one)",
     "draft_loses": "draft farmers with a Farmer ID: it is NOT carried over (the register has none; Gen2 issues a new one "
                    "when the submission is approved)",
     "draft_none": "draft farmers with no Farmer ID: Gen2 issues one when the submission is approved",
     "other_carried": "rejected or disabled farmers whose Farmer ID is carried over (INACTIVE in the register)",
-    "other_new": "rejected or disabled farmers with no Farmer ID: Gen2 generates one after the load",
+    "other_new": "rejected or disabled farmers with no Farmer ID: they have none in Gen2 either",
 }
 # Gen2's Farmer ingestion intake form and the Farmer register it feeds (farmer-extension, register-metadata
 # g2p_intake_form_definitions.sql). load.check_intake_form confirms the target has them.
@@ -57,7 +57,7 @@ SUBMISSION_SOURCE = "PARTNER"
 AMHARIC_NAMES = ("first_name_amharic", "father_name_amharic", "grandfather_name_amharic")
 LOCAL_NAMES = ("first_name_local", "middle_name_local", "last_name_local")
 # Farmer profile's ID types that have a Gen2 column. An ID of any other type has none, and is reported
-ID_TYPES = ("UID", "FAN", "RID", "Farmer ODK ACK ID", "Member ODK ACK ID", "Mavuno Farmer ID")
+ID_TYPES = ("UID", "FAN", "RID", "Farmer ODK ACK ID", "Member ODK ACK ID", "Mavuno Farmer ID", "PSUT")
 # The ones a person who is not a farmer has a column for: only their household member record carries IDs
 MEMBER_ID_TYPES = ("UID", "FAN", "Member ODK ACK ID")
 # A parcel above this many hectares is kept as is but reported
@@ -65,6 +65,9 @@ LARGE_PARCEL_HA = 100
 # The reason a land or crop of someone who is not a farmer is not migrated
 NOT_A_FARMER = ("the person is not a farmer in farmer profile: Gen2 keeps lands, crops, livestock and farm inputs "
                 "on a Farmer record")
+# The group kinds that are households (the mapping sheet's Household tab, row 4). A group without a kind
+# is one too: Gen1's own households have none.
+HOUSEHOLD_KINDS = {"household"}
 # The reason a membership answer of someone who is not a farmer is not migrated
 NOT_A_FARMER_MEMBERSHIP = ("the person is not a farmer in farmer profile: Gen2 keeps membership details on a Farmer "
                            "record")
@@ -514,9 +517,16 @@ class Transformer:
                 self.issue("dropped", "household_member", pid, "reg_ids", kind,
                            "no Gen2 column for this ID type on a household member (only a Farmer record has one)")
                 continue
+            if kind == "PSUT":
+                if value in (None, ""):
+                    continue
+                if len(value) > 100:
+                    if pid in people:
+                        self.issue("dropped", people[pid], pid, "reg_ids", kind, "PSUT exceeds 100 characters")
+                    continue
             if kind not in mine:
                 mine[kind] = value
-            elif fayda(mine[kind]) != fayda(value) and pid in people:
+            elif pid in people and ((mine[kind] != value) if kind == "PSUT" else (fayda(mine[kind]) != fayda(value))):
                 self.issue("check", people[pid], pid, "reg_ids", kind, f"more than one {kind}: the first is kept")
         return out
 
@@ -581,11 +591,11 @@ class Transformer:
         others = [n for n, code in zip(income_names, income) if code is None and n not in (None, "")]
         for name in others:
             self.issue("check", "farmer", fid, "hh_income", name,
-                       f"{WRITTEN_AS_OTHER} (SOI_OTHERS, the name in source_of_income_other)")
+                       f"{WRITTEN_AS_OTHER} ({C.OTHER_INCOME}, the name in source_of_income_other)")
         typed_income = typed("householdincome")
         if typed_income:
             others.append(typed_income)
-        income = [c for c in income if c] + (["SOI_OTHERS"] if others and "SOI_OTHERS" not in income else [])
+        income = [c for c in income if c] + ([C.OTHER_INCOME] if others and C.OTHER_INCOME not in income else [])
         foundational = mine["foundational"]
         row.update(mine["fields"])
         row.update({
@@ -605,11 +615,13 @@ class Transformer:
             "is_farmer": C.yes_no(f["is_farmer"]) if f["is_farmer"] else True,
             "occupation": f["occupation"] or None, "address_line_1": f["address"] or None,
             "email": f["email"], "registration_date": f["registration_date"],
-            "source_of_income": income[0] if len(income) == 1 else None,
+            # the main income: the only one, or the first of several by the mapping sheet's priority (issue 34)
+            "source_of_income": C.main_income(income),
             "income_sources": income or None,
             "source_of_income_other": ", ".join(others) or None,
             "national_id_masked": masked(foundational), "rid": reg_ids.get("RID"),
             "odk_farmer_id": reg_ids.get("Farmer ODK ACK ID"), "pula_id": reg_ids.get("Mavuno Farmer ID"),
+            "psut": reg_ids.get("PSUT"),
             "odk_instance_id": f["odk_instance_id"],
             "legacy_state": f["state"],
             "import_source": f["import_source"], "is_duplicated": f["is_duplicated"],
@@ -685,20 +697,24 @@ class Transformer:
         created = (group or {}).get("create_date") or head["create_date"]
         written = (group or {}).get("write_date") or head["write_date"]
         creator = (group or {}).get("creator") or head["creator"]
-        # ACTIVE when one of its farmers is; its members take its status, so it keeps its head. Only its
-        # farmers count (a household member who is not a farmer is never approved in farmer profile), and a
-        # draft farmer counts too: the household stays in the register for the draft farmers that link to it
-        # (a household of one draft farmer goes into that farmer's submission instead: route())
-        farmer_people = [f for _, f in members if is_farmer(f)] or [f for _, f in members]
-        statuses = [status(f) for f in farmer_people]
-        if any(s == "ACTIVE" for s, _ in statuses) or any(is_draft(f) for f in farmer_people):
-            own = ("ACTIVE", None)
-        elif len(statuses) == 1:
-            own = statuses[0]
-        else:
-            own = ("INACTIVE", "None of its farmers is approved in farmer profile")
+        # The household's own state first (disabled, archived, not a household), then ACTIVE when one of its
+        # farmers is; its members take its status, so it keeps its head. Only its farmers count (a household
+        # member who is not a farmer is never approved in farmer profile), and a draft farmer counts too: the
+        # household stays in the register for the draft farmers that link to it (a household of one draft
+        # farmer goes into that farmer's submission instead: route())
+        own = self.household_status(gid, group)
+        if own is None:
+            farmer_people = [f for _, f in members if is_farmer(f)] or [f for _, f in members]
+            statuses = [status(f) for f in farmer_people]
+            if any(s == "ACTIVE" for s, _ in statuses) or any(is_draft(f) for f in farmer_people):
+                own = ("ACTIVE", None)
+            elif len(statuses) == 1:
+                own = statuses[0]
+            else:
+                own = ("INACTIVE", "None of its farmers is approved in farmer profile")
         row = _base("household", gid, created, written, creator=creator, approval=approval(head), status=own)
         row.update({
+            "address_line_1": _answer((group or {}).get("address")),
             "household_head": _name(head["given_name"], head["family_name"], head["gf_name_eng"]),
             "size_of_group": head["size_of_family"] or len(members),
             "number_of_children": head["number_of_children_in_family"],
@@ -713,7 +729,7 @@ class Transformer:
         for m, f in members:
             is_head = m is head_membership
             kinds = [k for k in (m.get("kinds") or "").split(",") if k and k.lower() != "head"]
-            relationship = "SELF" if is_head else self.code("household_member", m["id"], "kind",
+            relationship = C.HEAD if is_head else self.code("household_member", m["id"], "kind",
                                                             kinds[0] if kinds else None, C.RELATIONSHIP)
             member = _base("member", m["id"], f["create_date"], f["write_date"], link=row["internal_record_id"],
                            creator=f["creator"], approval=approval(f), status=own)
@@ -727,6 +743,25 @@ class Transformer:
                 **details[f["id"]]["fields"],
             })
             self.out.members.append(self.checked("HouseholdMember", "household_member", m["id"], member))
+
+    def household_status(self, gid, group):
+        """(record_status, reason) the household (group) itself calls for, None when it calls for none (its
+        farmers decide). Disabled: INACTIVE with its reason (the mapping sheet's Household tab). Archived, or of
+        a kind that is not Household, while a farmer in it is active: loaded INACTIVE, and reported."""
+        if not group:
+            return None
+        if group.get("disabled") is not None:
+            return "INACTIVE", group.get("disabled_reason") or "Disabled in farmer profile"
+        if group.get("active") is False:
+            self.issue("check", "household", gid, "active", False,
+                       "archived in farmer profile, but has an active member: loaded INACTIVE")
+            return "INACTIVE", "Archived in farmer profile"
+        kind = _answer(group.get("kind"))
+        if kind and kind.lower() not in HOUSEHOLD_KINDS:
+            self.issue("check", "household", gid, "kind", kind,
+                       "a group of this kind is not a household in farmer profile: loaded INACTIVE")
+            return "INACTIVE", f"Not a household in farmer profile (group kind {kind})"
+        return None
 
     def numbers(self, rows) -> list:
         """A person's numbers that are not disabled, each once. The first one farmer profile
@@ -745,8 +780,8 @@ class Transformer:
                            "the farmer has this number already: kept once")
                 continue
             first = not out
-            kind = str(p["phone_type"] or "").upper()
-            out.append({"row": p, "phone_type": "PRIMARY" if first else ("OTHER" if kind == "OTHER" else "SECONDARY"),
+            kind = str(p["phone_type"] or "").lower()
+            out.append({"row": p, "phone_type": "primary" if first else ("other" if kind == "other" else "secondary"),
                         "phone_number": national, "phone_e164": e164, "is_primary": first})
         return out
 
@@ -818,56 +853,41 @@ class Transformer:
             points.append(points[0])
         return {"shape_type": "POLYGON", "shape_coordinates_json": {"type": "Polygon", "coordinates": [points]}}
 
-    def infestation(self, crop, illnesses):
-        """One INFESTATION_AGENT code: the first disease with an agent of its own,
-        else AGENT_OTHER. The names that do not survive are reported."""
-        if not illnesses:
-            return None
-        wheat = "wheat" in str(crop["crop"] or "").lower()
+    def disease_codes(self, entity, odoo_id, illnesses, lookup, other):
         codes = []
-        for name in illnesses:
-            key = name.strip().lower()
-            code = C.INFESTATION_AGENT.get(key) or ("AGENT_WHEAT_RUST" if wheat and key in C.RUSTS else None)
-            codes.append((code, name))
-        specific = [(c, n) for c, n in codes if c]
-        chosen = specific[0][0] if specific else "AGENT_OTHER"
-        lost = [n for c, n in codes if c != chosen]
-        if lost and specific:
-            self.issue("dropped", "crop", crop["id"], "illness_type", ", ".join(lost),
-                       f"INFESTATION_AGENT has no code for it: disease_type = {chosen}")
-        elif lost:
-            self.issue("check", "crop", crop["id"], "illness_type", ", ".join(lost), f"{WRITTEN_AS_OTHER} ({chosen})")
-        return chosen
+        unknown = []
+        for name in (illnesses or "").split(","):
+            if not (name := name.strip()):
+                continue
+            code = lookup(name)
+            if code is None:
+                unknown.append(name)
+            codes.append(code or other)
+        if unknown:
+            self.issue("check", entity, odoo_id, "illness_type", ", ".join(unknown),
+                       f"{WRITTEN_AS_OTHER} ({other})")
+        return list(dict.fromkeys(codes)) or None
 
     def crops(self, fid, farmer_row, rows, follows):
         """A crop belongs to the farmer, in Gen2 as in farmer profile."""
         for c in rows:
             row = _base("crop", c["id"], c["create_date"], c["write_date"], link=farmer_row["internal_record_id"],
                         creator=c["creator"], approval=follows[0], status=follows[1])
-            illnesses = [i for i in (c["illnesses"] or "").split(",") if i]
             row.update({
                 "commodity": self.code("crop", c["id"], "crop", c["crop"], self.codes.crop),
                 "season": self.code("crop", c["id"], "season", c["season"], self.codes.season),
                 "planted_date": c["collected_gc"], "planted_date_ec": c["collected_ec"] or _ec(c["collected_gc"]),
                 "is_diseased": C.yes_no(c["is_diseased"]),
-                "disease_type": self.infestation(c, illnesses),
+                "disease_type": self.disease_codes("crop", c["id"], c["illnesses"],
+                                                   self.codes.infestation_agent, "AGENT_OTHER"),
             })
             self.out.crops.append(self.checked("Crop", "crop", c["id"], row))
 
     def livestock(self, fid, farmer_row, rows, follows):
-        """The farmer's livestock, one row per farmer profile record. Gen2 keeps one disease: the first with a
-        code of its own (else LIVESTOCK_DISEASE_OTHER_DISEASE); the others are reported."""
+        """The farmer's livestock, one row per farmer profile record."""
         for r in rows:
             row = _base("livestock", r["id"], r["create_date"], r["write_date"], link=farmer_row["internal_record_id"],
                         creator=r["creator"], approval=follows[0], status=follows[1])
-            illnesses = [i for i in (r["illnesses"] or "").split(",") if i]
-            codes = [(self.codes.livestock_disease(n), n) for n in illnesses]
-            known = [c for c, _ in codes if c]
-            disease = known[0] if known else ("LIVESTOCK_DISEASE_OTHER_DISEASE" if illnesses else None)
-            lost = [n for c, n in codes if c != disease]
-            if lost:
-                self.issue("dropped" if known else "check", "livestock", r["id"], "illness_type", ", ".join(lost),
-                           f"Gen2 keeps one disease: disease_type = {disease}")
             row.update({
                 "livestock_type": self.code("livestock", r["id"], "livestock_type", r["livestock_type"],
                                             self.codes.livestock_type),
@@ -876,7 +896,8 @@ class Transformer:
                 "collected_date": r["collected_gc"],
                 "collected_date_ec": r["collected_ec"] or _ec(r["collected_gc"]),
                 "is_diseased": C.yes_no(r["is_diseased"]),
-                "disease_type": disease,
+                "disease_type": self.disease_codes("livestock", r["id"], r["illnesses"],
+                                                   self.codes.livestock_disease, "LIVESTOCK_DISEASE_OTHER_DISEASE"),
             })
             self.out.livestock.append(self.checked("Livestock", "livestock", r["id"], row))
 

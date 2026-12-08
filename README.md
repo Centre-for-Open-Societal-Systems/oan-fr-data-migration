@@ -118,11 +118,11 @@ set up, not as a Job of the image.
 | 6 | Check the load | `verify.py`, then `health.py` | `verify.py` exits 0, and `health-report.xlsx` has nothing red (see `docs/quality-assessment/reading-the-reports.md`) |
 | 6a | Link the files | Documents and land certificates: `map_documents.py plan`, resolve what it lists, `apply`, `fix-types`, `validate`. Farmer photos: `photos_to_garage.py link --run out/photos-<date-time> --dry-run`, then without `--dry-run`, then `verify --run ...`. The two don't depend on each other | `validate` and `verify` exit 0. `link` exits 0 too, or exits 1 only for farmers that are not to be migrated. Then `map_documents.py evidence <FR id>` for the sample farmer |
 | 7 | Record history | `history.py plan`, `history.py apply`, `history.py validate` | `validate` exits 0, and `left-out.csv` is read (see [Record history](#record-history)) |
-| 8 | Start the allocation again | `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | Gen2 gives a number to each farmer without a Farmer ID, and computes the completion scores |
+| 8 | Start the allocation again | `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | Gen2 gives a number to each household, and computes the completion scores. A farmer without a Farmer ID in Gen1 gets none (issue 51) |
 | 9 | Check again | `health.py`, once the queues are empty | Nothing red. Run health shows the numbers given out and the scores computed |
 
-Steps 3 to 8 are one window: while allocation is paused, farmers without a
-Farmer ID have a `TEMP-` placeholder in Gen2. Skip step 3 or 4 and step 5
+Steps 3 to 8 are one window: while allocation is paused, households have a
+`TEMP-` placeholder in Gen2. Skip step 3 or 4 and step 5
 refuses, before writing anything: a Gen1 Farmer ID it would load isn't
 reserved.
 
@@ -184,7 +184,7 @@ farmer_profile/           the migration's code
   source.py                 reads farmer profile (Odoo) read-only: which farmers, and all their data
   transform.py              Odoo rows -> registry rows; every value it can't carry over becomes an issue
   codes.py                  Odoo values -> registry codes (gender, crops, income, land, ...)
-  geo.py                    old location codes -> P-codes, and their hierarchy
+  geo.py                    Gen 1 location codes -> Master Data units (one to one), and their hierarchy
   masterdata.py             loads Master Data's code lists and locations; only values it has are kept
   load.py                   runs the registry's hooks in memory, then COPY + INSERT, or writes migration.sql
   finalize.py               queues the functional ids and completion scores the registry generates
@@ -247,7 +247,8 @@ run, `sql` or `verify`:
 - **Progress and issues:** the tables of the `migration` schema. See "Stopping, resuming
   and fixing" below.
 - **Queued work for the registry's workers:** rows in
-  `g2p_functional_id_generation_queue` (farmer and household ids) and
+  `g2p_functional_id_generation_queue` (household ids; a farmer's Farmer ID comes from farmer profile
+  only) and
   `g2p_completion_score_computation_queue` (farmer completion scores).
 
 Farmer profile is only ever read.
@@ -284,7 +285,7 @@ the Master Data Service, through the registry's own client
   is left empty, and reported as `dropped: not in Master Data (<LIST>)`. A list
   column, such as income sources, keeps the values Master Data has and drops
   the rest.
-- **Locations.** A location is migrated only if its P-code is in Master Data,
+- **Locations.** A location is migrated only if its Gen 1 code is a unit ID in Master Data (one to one),
   and its hierarchy is built from Master Data. If the kebele isn't there, the
   record is placed at its woreda, then zone, then region. A land's kebele that
   Master Data doesn't have is left empty.
@@ -349,7 +350,7 @@ their place among the others:
 | 2. Pause | (in Gen2) | Stop the scheduled job `functional_id_allocation_beat_producer`, and wait until `g2p_functional_id_generation_queue` has no row `PROCESSING`. Leave `functional_id_generation_required` on |
 | 3. Reserve | `migrate.py --reserve-ids --allocation-paused` | Marks every farmer profile number `TAKEN`: added when the pool doesn't have it, changed when it is `AVAILABLE`, left when it is `TAKEN`. Never deletes. Safe to run again. `--dry-run` shows the counts and keeps nothing |
 | 4. Load | `migrate.py --all` | Refuses before writing anything when a Farmer ID it would load isn't `TAKEN`, or `IDGEN_DSN` isn't set. A dry run or `--sql-out` only says so |
-| 5. Queue | (end of the load) | Farmers without a Farmer ID are queued for one, as before. The queueing refuses when a record that has its number is also waiting in the queue: the allocation worker would write over it |
+| 5. Queue | (end of the load) | Households are queued for a number. Farmers are not: a farmer without a Farmer ID in farmer profile gets none. The queueing refuses when a record that has its number is also waiting in the queue: the allocation worker would write over it |
 | 6. Check, resume | `verify.py`, `health.py` | The health report's IDs area has four checks on this. Then start the scheduled job again |
 
 `--no-id-reservation` loads without step 4's check: for local tests only, where
@@ -728,12 +729,15 @@ When a record is approved, the registry queues work for its workers. At the
 end of a run (not a dry run, and not one that stopped early), the migration
 queues the same work for every migrated record that doesn't have it yet:
 
-- **Functional ids, Farmer and Household:** a row in
+- **Functional ids, Household:** a row in
   `g2p_functional_id_generation_queue` and a `TEMP-` placeholder id, exactly
   as the registry's approval does. The ID worker then allocates the real id.
-  A farmer that already has a farmer profile `farmer_id` keeps it. The queueing
-  refuses when such a farmer also has a request waiting: the ID worker would
-  write over the number (see "Farmer IDs").
+- **Farmer IDs are not queued** (issue 51): a farmer keeps farmer profile's
+  `farmer_id`, and one that has none there has none in Gen2 either. If farmer
+  profile gives that farmer a Farmer ID later, the next run writes it, as long
+  as Gen2's is still empty. The queueing refuses when a farmer that has a
+  number also has a request waiting: the ID worker would write over the number
+  (see "Farmer IDs").
 - **Completion scores, Farmer:** one `g2p_completion_score_computation_queue`
   row per section, about 35 rows per farmer. Use `--no-completion-scores` to
   leave them out.
@@ -754,9 +758,11 @@ Record history (`g2p_register_history_*`) is written after the load by
    - **Codes.** Odoo values go through the registry's code lists from the
      country pack (`openg2p-data`, at the commit the registry's db-seed pins:
      `OPENG2P_DATA_REF` in the Dockerfile).
-   - **Locations.** Old location codes become P-codes through the pack's
-     `id_map.csv`, after restoring the leading zeros Odoo dropped. A location
-     that doesn't map falls back to the next level up, and this is reported.
+   - **Locations.** Master Data's geography uses Gen 1's own codes as
+     unit IDs, so a Gen 1 location code maps one to one: it is the unit ID, exactly as
+     Gen 1 stores it (no padding, no `ET` prefix handling). It is used only when
+     Master Data has that unit at that level. A location that has none falls back to
+     the next level up, and this is reported.
    - **Issues.** A value that can't be carried over is left empty and recorded
      as an issue. Nothing is guessed.
 4. **Finish the rows.** `load.prepare` makes each row the registry's own
@@ -792,9 +798,9 @@ These are reported per record, so each can be revisited:
 - **Crops, livestock and farm inputs.** They belong to the farmer, in Gen2 as
   in farmer profile, so a farmer with no land keeps their crops. Each
   `g2p.livestock.information` record is a Livestock record; its head count is
-  kept as it is, 0 included. Gen2 keeps one disease per animal record: the
-  first with a `LIVESTOCK_DISEASE` code (else `LIVESTOCK_DISEASE_OTHER_DISEASE`),
-  the others are reported. Farm inputs are the farmer's answers on inputs,
+  kept as it is, 0 included. Each record keeps all distinct
+  `LIVESTOCK_DISEASE` codes. Unknown diseases use `LIVESTOCK_DISEASE_OTHER_DISEASE`
+  and are reported. Farm inputs are the farmer's answers on inputs,
   water, machinery, irrigation and finance: one FarmInputs record for a farmer
   who answered any of them, with the farmer's Odoo id. The answers farmer
   profile has on households (groups) are not migrated.
@@ -829,10 +835,10 @@ These are reported per record, so each can be revisited:
   in Ge'ez script, or names without a language) is reported as "check".
 - **IDs.** Each Gen1 ID type has its Gen2 column: UID or FAN (below), RID
   `rid`, the ODK ack ids `odk_farmer_id` and `odk_member_id`, Mavuno Farmer ID
-  `pula_id`. An ID of any other type (PSUT) has no column: it is reported as
+  `pula_id`, and PSUT `psut` (free text up to 100 characters). Other types are reported as
   "dropped", naming the type, never the value. A person who is not a farmer has
   only a household member record, with columns for the Fayda ID and
-  `odk_member_id`: their RID, ODK farmer ID or Mavuno Farmer ID is reported the
+  `odk_member_id`: their RID, ODK farmer ID, Mavuno Farmer ID or PSUT is reported the
   same way. A person with two different IDs
   of one type keeps the first, and is reported as "check".
 - **Record status.** Every Odoo state is migrated, kept in `legacy_state`.
@@ -872,9 +878,8 @@ These are reported per record, so each can be revisited:
   a value that is not is left out and reported, and the FAN is used when the
   UID is not valid. `national_id_masked` is twelve `*` and its last four
   digits.
-- **Crop disease.** The registry's `INFESTATION_AGENT` list is coarser than
-  farmer profile's diseases. A disease without an agent of its own becomes
-  `AGENT_OTHER`, and its name is reported.
+- **Crop disease.** Each crop keeps all distinct `INFESTATION_AGENT` codes.
+  A disease without its own code becomes `AGENT_OTHER` and its name is reported.
 
 ### Not migrated yet
 

@@ -1,27 +1,24 @@
-"""Odoo locations (g2p_region, g2p_zone, g2p_woreda, g2p_kebele) to P-codes.
+"""Odoo locations (g2p_region, g2p_zone, g2p_woreda, g2p_kebele) to Master Data units.
 
-Odoo keeps the old catalogue's codes, often as numbers that lost their leading
-zero (zone 313 is 0313). The country pack's migration/id_map.csv maps every old
-code to its P-code. The locations themselves (each P-code's name and parent)
-come from Master Data (masterdata.py): a P-code Master Data does not have is
-not used, so a location falls back to the next level up. The hierarchy is
-built the way core's Master Data client builds it
+Master Data's geography uses Gen 1's own codes as unit IDs (openg2p-data PR 97:
+`level_value_id` is the code Gen 1 stores, `pcode_source` is "Gen 1"). So a
+location maps one to one: the Gen 1 code is the unit ID, written exactly as Gen 1
+has it. Nothing is padded, stripped or translated. A code is used only when
+Master Data has a unit with that ID *at that level*; otherwise the location falls
+back to the next level up, and the transform reports it. The hierarchy is built
+the way core's Master Data client builds it
 (openg2p_registry_core.helpers.master_data.get_geo_hierarchy).
 """
-import csv
 import json
 from pathlib import Path
 
 LEVELS = ("region", "zone", "woreda", "kebele")
-WIDTH = {"region": 2, "zone": 4, "woreda": 6, "kebele": 12}
 
 
 class Geo:
     def __init__(self, pack_root: Path, nodes: dict | None = None):
         """nodes: Master Data's locations (MasterData.nodes); default: the pack's."""
         pack = Path(pack_root) / "ETH-OAN"
-        with open(pack / "migration" / "id_map.csv", encoding="utf-8") as handle:
-            self.id_map = {row["source_id"]: row["pack_id"] for row in csv.DictReader(handle)}
         if nodes is not None:
             self.nodes = nodes
             return
@@ -34,18 +31,17 @@ class Geo:
                                             "level_value_id": v["level_value_id"],
                                             "parent": v.get("parent_level_value_id")} for v in values}
 
-    def pcode(self, level: str, odoo_code) -> str | None:
-        """The P-code for an Odoo location code, None when there is none or Master Data does not have it."""
-        if odoo_code is None or str(odoo_code).strip() == "":
+    def pcode(self, level: str, gen1_code) -> str | None:
+        """The Master Data unit ID for a Gen 1 location code: the code itself, when Master Data
+        has a unit with that ID at this level. None when there is no code or no such unit."""
+        if gen1_code is None:
             return None
-        digits = str(odoo_code).strip().upper().removeprefix("ET")
-        if not digits.isdigit():
-            return None
-        code = self.id_map.get(f"{level}-ET{digits.zfill(WIDTH[level])}")
-        return code if code in self.nodes else None
+        code = str(gen1_code).strip()
+        node = self.nodes.get(code)
+        return code if node and node["level_mnemonic"] == level else None
 
     def lowest(self, codes: dict) -> tuple[str | None, str | None]:
-        """(P-code, level) of the lowest location that maps, kebele first."""
+        """(unit ID, level) of the lowest location Master Data has, kebele first."""
         for level in reversed(LEVELS):
             code = self.pcode(level, codes.get(level))
             if code:

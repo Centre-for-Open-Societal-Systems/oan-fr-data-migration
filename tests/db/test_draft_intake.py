@@ -93,7 +93,7 @@ def test_a_dry_run_says_what_becomes_of_the_farmer_ids(world):
     assert code == 0, out[-3000:]
     assert "What becomes of the Farmer IDs" in out
     assert "draft farmers with a Farmer ID: it is NOT carried over" in out
-    assert "approved farmers with no Farmer ID: Gen2 generates one after the load" in out
+    assert "approved farmers with no Farmer ID: they have none in Gen2 either" in out
     assert "farmers whose Farmer ID is carried over (FR- and 10 digits)" in out
 
 

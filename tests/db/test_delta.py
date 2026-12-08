@@ -100,11 +100,12 @@ def test_certificate_provided_follows_the_file_and_a_rerun_keeps_it(world):
 
 def test_what_the_registry_fills_is_kept(world):
     start(world)
-    number = world.one("SELECT functional_record_id FROM g2p_register_farmers WHERE first_name = 'Abebe10'")
+    # no number in farmer profile: the migration gave none (issue 51); the registry gives this one
+    assert world.one("SELECT functional_record_id FROM g2p_register_farmers WHERE first_name = 'Abebe10'") is None
     world.rows("UPDATE g2p_register_farmers SET functional_record_id = 'FR-77' WHERE first_name = 'Abebe10'")
     world.source("UPDATE res_partner SET given_name = 'X' WHERE id = 10")
     world.migrate()
-    assert number and world.one("SELECT functional_record_id FROM g2p_register_farmers WHERE first_name = 'X'") == "FR-77"
+    assert world.one("SELECT functional_record_id FROM g2p_register_farmers WHERE first_name = 'X'") == "FR-77"
 
 
 def test_a_household_the_registry_edited_is_a_conflict(world):

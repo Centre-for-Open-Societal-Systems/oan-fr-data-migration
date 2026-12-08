@@ -60,7 +60,7 @@ def test_a_farmer_id_of_another_shape_is_carried_over_as_it_is(world):
     code, out = world.migrate("--all", pool=True)
     assert code == 0, out[-3000:]
     got = dict(world.rows("SELECT first_name, functional_record_id FROM g2p_register_farmers"))
-    assert got.pop("Abebe4").startswith("TEMP-")  # none in Gen1: queued for one
+    assert got.pop("Abebe4") is None  # none in Gen1: given none (issue 51)
     assert got == {"Abebe1": "FR-12345678", "Abebe2": "fr-1000000002", "Abebe3": "FR-1000000003"}
     world.health(pool=True)
     assert world.measured("Gen1 Farmer IDs not FR- and 10 digits, carried over as they are", "farmer")[:2] == (2, 3)
@@ -199,3 +199,26 @@ def test_health_without_the_pool_is_not_checked(world):
     world.migrate()
     assert world.health()[0] == 0
     assert world.measured("Gen1 numbers not reserved in Gen2's ID generator", "farmer")[2] == "NOT CHECKED"
+
+
+def test_a_farmer_without_a_farmer_id_is_given_none(world):
+    """Issue 51: the migration does not ask Gen2 for a Farmer ID. A Farmer ID farmer profile gives
+    later arrives with the next run, unless Gen2 has one by then."""
+    world.farmers(3)
+    give_ids(world, 1)
+    code, out = world.migrate("--all")
+    assert code == 0, out[-3000:]
+    ids = dict(world.rows("SELECT first_name, functional_record_id FROM g2p_register_farmers"))
+    assert ids == {"Abebe1": "FR-1000000001", "Abebe2": None, "Abebe3": None}
+    assert world.one("SELECT count(*) FROM g2p_functional_id_generation_queue WHERE register_id = 'r-f'") == 0
+    assert world.one("SELECT count(*) FROM g2p_functional_id_generation_queue WHERE register_id = 'r-h'") == 3
+    code, out = world.verify()
+    assert code == 0, out[-3000:]
+    assert "Farmer: records without a Farmer ID (none in farmer profile)" in out
+    # farmer profile gives 2 and 3 a Farmer ID; Gen2 gave 3 one meanwhile, which stays
+    give_ids(world, 2, 3)
+    world.rows("UPDATE g2p_register_farmers SET functional_record_id = 'FR-7000000007' WHERE first_name = 'Abebe3'")
+    code, out = world.migrate("--all")
+    assert code == 0, out[-3000:]
+    ids = dict(world.rows("SELECT first_name, functional_record_id FROM g2p_register_farmers"))
+    assert ids == {"Abebe1": "FR-1000000001", "Abebe2": "FR-1000000002", "Abebe3": "FR-7000000007"}
