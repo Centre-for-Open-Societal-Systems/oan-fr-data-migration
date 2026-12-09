@@ -1,4 +1,6 @@
 """history.py on a real registry: Gen1's change log archived, and an approved farmer's changes as versions."""
+import json
+
 import pytest
 
 from conftest import HERE, TEST_PG, connect
@@ -275,3 +277,81 @@ def test_health_counts_the_history_itself(hist):
     # a record whose every version is gone has no history: the phones
     assert w.measured("Records with no history", "phone", "FarmerPhone")[0] == phones
     assert w.measured("Records with no history")[::2] == (phones, "RED")
+
+
+def sections(w):
+    """The farmer register's sections as the registry has them: each draws its own fields (<register id>.<field>)."""
+    cur = w.gen2.cursor()
+    for section, fields in (("farmer_header", ["record_status"]), ("farmer_personal_details", ["first_name"]),
+                            ("farmer_registration", ["registration_date"])):
+        _fill(cur, "g2p_register_sections", {"section_id": section, "register_id": "r-f", "section_register_id": "r-f",
+                                              "section_mnemonic": section})
+        cur.execute("UPDATE g2p_register_sections SET section_ui_schema = %s WHERE section_id = %s",
+                    (json.dumps({"panels": [{"widgets": [{"widget-data-path": f"r-f.{f}"} for f in fields]}]}), section))
+        _fill(cur, "g2p_register_ui_tab_sections", {"tab_section_id": f"farmer_tab-{section}", "register_id": "r-f",
+                                                     "tab_id": "farmer_tab", "section_id": section, "section_order": 1})
+    cur.execute("UPDATE g2p_register_sections SET is_list = true WHERE section_id IN ('farmer_lands', 'farmer_phones', "
+                "'household_members', 'farmer_crops', 'farmer_livestock', 'farmer_farm_inputs', 'farmer_membership')")
+
+
+def test_a_change_is_a_change_request_in_each_section_it_changed(hist):
+    """#70: the portal counts and draws a version from its change request, one for each section a change is in."""
+    w = hist
+    sections(w)
+    two_farmers(w)
+    assert w.migrate()[0] == 0
+    code, out = history(w, "apply")
+    assert code == 0, out
+    farmer1 = w.one("SELECT gen2_id FROM migration.migrated_record WHERE kind = 'farmer' AND odoo_id = 1")
+    changes = w.rows("""SELECT e.approved_at::text, e.section_id, e.change_request_id IS NOT NULL, e.created_at::text
+                          FROM g2p_register_history_farmers e JOIN migration.history_version v USING (history_record_id)
+                         WHERE e.internal_record_id = %s AND v.version = 'change' ORDER BY e.approved_at, e.section_id""",
+                     farmer1)
+    # the name changed in one version, the registration date in the next; each is in the section that draws it, and
+    # dated by when it was made
+    assert changes == [("2026-02-01 08:00:00", "farmer_personal_details", True, "2026-02-01 08:00:00"),
+                       ("2026-03-05 22:01:10", "farmer_registration", True, "2026-03-05 22:01:10")], out
+    # the baseline (the record at its approval) is a snapshot, in the first section, with no change request
+    assert w.rows("SELECT e.section_id, e.change_request_id FROM g2p_register_history_farmers e JOIN "
+                  "migration.history_version v USING (history_record_id) WHERE v.version = 'baseline' AND "
+                  "e.internal_record_id = %s", farmer1) == [("farmer_header", None)]
+    request = w.rows("""SELECT c.register_id, c.section_id, c.section_register_id, c.internal_record_id, c.approval_status,
+                               c.created_by, c.approved_by, c.created_at::text, c.approved_at::text, c.source_partner_id,
+                               p.change_payload::text
+                          FROM g2p_register_change_requests c
+                          JOIN g2p_register_change_request_payloads p USING (change_request_id)
+                          JOIN g2p_register_history_farmers e USING (change_request_id)
+                         WHERE e.section_id = 'farmer_personal_details' AND e.internal_record_id = %s""", farmer1)[0]
+    assert request[:10] == ("r-f", "farmer_personal_details", "r-f", farmer1, "APPROVED", "staff1", "staff1",
+                            "2026-02-01 08:00:00", "2026-02-01 08:00:00", "farmer-profile-migration")
+    payload = json.loads(request[10])
+    # every field of the section, and the record: not only what changed
+    assert payload == [{"internal_record_id": farmer1, "first_name": "Abebe1"}]
+    # a list section: the changed records, each with what was done to it and the farmer it is of
+    land = w.one("SELECT gen2_id FROM migration.migrated_record WHERE kind = 'land' AND odoo_id = 11")
+    payload = json.loads(w.one("""SELECT p.change_payload::text FROM g2p_register_change_request_payloads p
+                                    JOIN g2p_register_history_lands e USING (change_request_id)
+                                   WHERE e.internal_record_id = %s""", land))
+    assert len(payload) == 1 and payload[0]["internal_record_id"] == land and payload[0]["edit_action"] == "UPDATE"
+    assert payload[0]["link_internal_record_id"] == farmer1 and float(payload[0]["land_size"]) == 1.5
+    code, out = history(w, "validate")
+    assert code == 0, out
+
+    # run again: the same rows, and the same change requests
+    n = w.one("SELECT count(*) FROM g2p_register_change_requests")
+    assert n >= 3 and history(w, "apply")[0] == 0
+    assert w.one("SELECT count(*) FROM g2p_register_change_requests") == n
+    # history written before it had change requests gets them on the next run
+    w.rows("UPDATE g2p_register_history_farmers SET change_request_id = NULL, section_id = 'farmer_header'")
+    w.rows("DELETE FROM g2p_register_change_request_payloads")
+    w.rows("DELETE FROM g2p_register_change_requests")
+    code, out = history(w, "validate")
+    assert code != 0 and "no_change_request" in out, out
+    assert history(w, "apply")[0] == 0
+    assert w.one("SELECT count(*) FROM g2p_register_change_requests") == n
+    code, out = history(w, "validate")
+    assert code == 0, out
+    # a change request that is not there is found
+    w.rows("DELETE FROM g2p_register_change_request_payloads")
+    code, out = history(w, "validate")
+    assert code != 0 and "change_request_payload_missing" in out, out

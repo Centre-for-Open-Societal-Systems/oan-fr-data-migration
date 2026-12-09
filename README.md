@@ -568,9 +568,25 @@ How a version is made:
   later), approved by `farmer-profile-migration`.
 - **What stays as it is.** Every version keeps the record's id, who created it
   and when, and the farmer number the registry gave it.
-- **Where it shows.** Each version is written under the section and tab that
-  show the record in the Staff Portal: the register's own section on a tab first.
-  `history.py plan` lists them.
+- **Where it shows.** The Staff Portal counts and draws a version from its
+  **change request**, so each change is written as one: an `APPROVED` change
+  request (who and when from farmer profile, `source_partner_id`
+  `farmer-profile-migration`) with its payload, and a history row that points to it.
+  A change is written under each section whose fields it changed (a farmer's
+  personal details, its socio-economic section, its Summary, and so on: the
+  fields each section draws are read from its UI schema); a change that touches
+  no field of any section goes under the register's first section. A single-record
+  section's payload holds all the section's fields; a list section (lands, phones,
+  members, ...) holds the records the change touched, each with `edit_action`
+  (`ADD` or `UPDATE`) and the farmer or household it belongs to. A version is
+  dated by when the change was made, so the portal lists it on that day. The
+  baseline and version1 are snapshots: no change request, written under the
+  register's first section. Running `history.py apply` again writes the changes
+  again, so history written before this reaches change requests on the next run.
+  The staff portal on `1.2.2-rc.625` needs the change request; newer platform
+  builds read the history row. `history.py validate` reports a version with no
+  change request, no payload, or a section that is not on the tab. `history.py
+  plan` lists the sections.
 
 Every history row the migration writes is in `migration.history_version`, with
 the farmer profile changes it comes from. The delta (`migrate.py --all`) and
