@@ -15,6 +15,11 @@ unless another household has them by then.
 
 Neither is done to a household the registry has edited since (tracking.edited):
 that is a conflict, for a person to decide.
+
+A draft farmer is in Gen2's farmer intake form, not its register (transform.route). A change to it
+rewrites its submission, when nobody has touched the submission in Gen2. Where a farmer is no longer
+where it was loaded (approved in farmer profile since, or back to draft), or its submission was
+changed or approved in Gen2, draft_problems() says so and the household is a conflict.
 """
 import functools
 import importlib
@@ -103,7 +108,7 @@ def write(cur, prepared: load.Prepared) -> list[tuple]:
     ARCHIVED: the new value says which)."""
     out = []
     for table, (names, rows) in prepared.items():
-        if not rows:
+        if not rows or table.startswith(load.INTAKE_PREFIX):
             continue
         cur.execute(load.staging_sql(table))
         cur.execute(f'TRUNCATE "mig_{table}"')
@@ -137,6 +142,93 @@ def write(cur, prepared: load.Prepared) -> list[tuple]:
                             None if new is None else "[redacted]"))
             elif field not in QUIET:
                 out.append(("UPDATED", gen2_id, field, old, new))
+    return out + write_intake(cur, prepared)
+
+
+def _intake_tables(models) -> list[str]:
+    """The intake form's tables, the children first (a submission is deleted after its rows)."""
+    tables = [getattr(models, f"G2PIntakeForm{r}").__tablename__ for r in reversed(F.REGISTERS)]
+    return tables + [load.SUBMISSIONS]
+
+
+def untouched(row) -> bool:
+    """A migrated submission nobody has worked on in Gen2: still a draft, not decided, and not saved
+    since the migration made it (the registry sets last_updated_at at every save)."""
+    draft_status, approval_status, first_created_at, last_updated_at = row
+    return draft_status == "DRAFT" and approval_status == "PENDING" and last_updated_at == first_created_at
+
+
+def draft_problems(cur, models, prepared, records) -> list[str]:
+    """Why an update cannot bring this household's draft farmers: they are not where the update puts them,
+    or their submission was worked on in Gen2. [] when it can. records: (kind, odoo_id, gen2_id) now in."""
+    farmers = [(odoo_id, gen2_id) for kind, odoo_id, gen2_id in records if kind == "farmer"]
+    if not farmers:
+        return []
+    register = models.G2PRegisterFarmer.__tablename__
+    intake = models.G2PIntakeFormFarmer.__tablename__
+    ids = [g for _, g in farmers]
+    where = {}
+    for name, table in (("register", register), ("intake", intake)):
+        cur.execute(f"SELECT internal_record_id FROM {_q(table)} WHERE internal_record_id = ANY(%s)", (ids,))
+        where[name] = {r[0] for r in cur.fetchall()}
+    to_register, to_intake = set(prepared.ids(register)), set(prepared.ids(intake))
+    out = []
+    for odoo_id, gen2_id in farmers:
+        now = "intake" if gen2_id in to_intake else "register" if gen2_id in to_register else None
+        in_register, in_intake = gen2_id in where["register"], gen2_id in where["intake"]
+        if now == "intake" and in_register and in_intake:
+            out.append(f"farmer {odoo_id} is a draft in farmer profile, and its submission was approved in Gen2")
+        elif now == "intake" and in_register:
+            out.append(f"farmer {odoo_id} was approved in farmer profile when it was loaded, and is a draft there now")
+        elif now == "register" and in_intake and not in_register:
+            out.append(f"farmer {odoo_id} was a draft when it was loaded, and is no longer one in farmer profile: "
+                       "its submission in Gen2 has to be approved or rejected there")
+        elif now == "intake" and in_intake:
+            cur.execute(f"SELECT draft_status, approval_status, first_created_at, last_updated_at FROM "
+                        f"{_q(load.SUBMISSIONS)} WHERE submission_id = %s FOR UPDATE", (_submission_id(odoo_id),))
+            row = cur.fetchone()
+            if row is not None and not untouched(row):
+                out.append(f"farmer {odoo_id}: its submission was worked on in Gen2 ({row[0]}, {row[1]})")
+    return out
+
+
+def _submission_id(farmer_odoo_id) -> str:
+    from .transform import submission_id
+    return submission_id(farmer_odoo_id)
+
+
+def write_intake(cur, prepared: load.Prepared) -> list[tuple]:
+    """The draft farmers' submissions: the ones the registry has are rewritten (their rows deleted and made
+    again; draft_problems said nobody has worked on them), the others added. Returns (action, gen2_id, field,
+    old, new) as write() does: ADDED for the records of a new submission, one UPDATED for each farmer of a
+    rewritten one."""
+    if load.SUBMISSIONS not in prepared.tables or not prepared.tables[load.SUBMISSIONS][1]:
+        return []
+    models = _models()
+    names, rows = prepared.tables[load.SUBMISSIONS]
+    sids = [str(r[names.index("submission_id")]) for r in rows]
+    cur.execute(f"SELECT submission_id::text FROM {_q(load.SUBMISSIONS)} WHERE submission_id::text = ANY(%s)", (sids,))
+    existing = [r[0] for r in cur.fetchall()]
+    for table in _intake_tables(models):
+        if existing:
+            cur.execute(f"DELETE FROM {_q(table)} WHERE submission_id::text = ANY(%s)", (existing,))
+    farmers = models.G2PIntakeFormFarmer.__tablename__
+    out = []
+    for table, (names, rows) in prepared.items():
+        if not rows or not table.startswith(load.INTAKE_PREFIX):
+            continue
+        cur.execute(load.staging_sql(table))
+        cur.execute(f'TRUNCATE "mig_{table}"')
+        cur.copy_expert(load.copy_sql(table, names), io.StringIO(load.copy_data(rows)))
+        if table == load.SUBMISSIONS:
+            cur.execute(load.insert_sql(table, names))
+            continue
+        cur.execute(load.insert_sql(table, names) + " RETURNING internal_record_id, submission_id::text")
+        for gen2_id, sid in cur.fetchall():
+            if sid not in existing:
+                out.append(("ADDED", gen2_id, "", None, None))
+            elif table == farmers:
+                out.append(("UPDATED", gen2_id, "submission", None, "rewritten from farmer profile"))
     return out
 
 

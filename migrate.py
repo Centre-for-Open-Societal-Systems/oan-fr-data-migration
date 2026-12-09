@@ -193,7 +193,7 @@ def _unit_outcome(unit, plan, data, error) -> dict:
     gen2_ids = {i for table, _ in prepared.items() for i in prepared.ids(table)}
     return {**out, "do": do, "what": what, "owners": sorted({*plan.get("owners", ()), unit.key}), "forced": forced,
             "prepared": prepared, "records": tracking.links(unit, data, gen2_ids),
-            "issues": [dataclasses.asdict(i) for i in result.issues]}
+            "issues": [dataclasses.asdict(i) for i in result.issues], "id_counts": dict(result.id_counts)}
 
 
 def _prepare_batch(job) -> dict:
@@ -427,7 +427,13 @@ class Loader:
             batch = tracking.Batch()
             for o in outcomes:
                 touched = edited & {r[2] for r in previous[o["unit"].key]}
-                if touched and not o.get("forced"):
+                # a draft farmer's place: the farmer intake form, unless it was approved there or in farmer profile
+                problems = delta.draft_problems(cur, models, o["prepared"], previous[o["unit"].key])
+                if problems:
+                    o.update(do="conflict", what=f"changed in farmer profile ({o['what']}), and: " + "; ".join(problems)
+                                                 + ": not touched")
+                    batch.conflict(o["unit"], o["fingerprint"], o["what"])
+                elif touched and not o.get("forced"):
                     o.update(do="conflict", what=f"changed in farmer profile ({o['what']}), and the registry has edited "
                                                  f"{len(touched)} of its records since: not touched")
                     batch.conflict(o["unit"], o["fingerprint"], o["what"])
@@ -556,6 +562,7 @@ class Run:
         self.changes = collections.Counter()     # action -> records, in records that were in
         self.removal = None                      # what the end of an --all run set inactive
         self.issues, self.issue_counts = [], collections.Counter()
+        self.id_counts = collections.Counter()   # what becomes of the Farmer IDs (transform.ID_KINDS)
         self.covered = set()
         self.written = {}         # what the batches wrote (or would have): for the report
         self.after_load = {}
@@ -754,6 +761,7 @@ class Run:
         for o in outcomes:
             self.households[o["do"]] += 1
             self.covered.update(o["unit"].farmers)
+            self.id_counts.update(o.get("id_counts", {}))
             for row in _issue_rows(o):
                 issue_csv.writerow(row)
                 self.issue_counts[(row["severity"], row["entity"], row["field"], row["reason"])] += 1
@@ -774,7 +782,7 @@ class Run:
             o.pop("records", None)
             o.pop("changes", None)
         done = collections.Counter(o["do"] for o in outcomes)
-        added = ", ".join(f"{t.replace('g2p_register_', '')} {c['added']}" for t, c in counts.items()) or "nothing"
+        added = ", ".join(f"{_short(t)} {c['added']}" for t, c in counts.items()) or "nothing"
         result = ", ".join(f"{n} {_WORDS[k]}" for k, n in done.items())
         farmers = [f for u, _ in work for f in u.farmers]
         self.batches.append({"batch": b, "households": len(work), "farmers": len(farmers), "first": work[0][0].key,
@@ -884,6 +892,12 @@ class Run:
                 try:
                     self.plan()
                     self.check_pool()
+                    if self.writes and not self.args.finalize_only:
+                        from farmer_profile import load
+                        try:
+                            load.check_intake_form(self.engine)
+                        except load.SchemaMismatch as exc:
+                            raise Fatal(str(exc)) from exc
                     if self.writes:
                         tracking.ensure(self.engine)
                         mode = "finalize" if self.args.finalize_only else "load"
@@ -1033,6 +1047,7 @@ class Run:
         data = {"info": info, "counts": self.totals, "after_load": self.after_load, "households": counts,
                 "overall": overall, "failed": failed, "changed": changed, "runs": runs, "conflicts": conflicts,
                 "changes": changes, "changes_counted": dict(self.changes),
+                "farmer_ids": dict(self.id_counts),
                 "health": self.health, "no_health": self.no_health}
         attempt("the workbook's data", lambda: report.migration_workbook(
             self.run_dir / "migration-report.xlsx", data, fields, columns, issues, issue_counts, self.batches), None)
@@ -1040,7 +1055,7 @@ class Run:
         for (severity, *_), n in issue_counts.items():
             severity_counts[severity] += n
         doc = {"info": info, "status": status, "households": counts, "overall": overall, "records": self.totals,
-               "after_load": self.after_load,
+               "after_load": self.after_load, "farmer_ids": dict(self.id_counts),
                "farmer_profile_fields": collections.Counter(f["status"] for f in fields),
                "gen2_columns": collections.Counter(c["status"] for c in columns), "issues": severity_counts,
                "failed_households": failed[:1000]}
@@ -1078,6 +1093,11 @@ class Run:
 _WORDS = {"load": "loaded", "same": "already in", "reverted": "back to what was migrated", "adopt": "adopted",
           "update": "updated from farmer profile", "conflict": "conflict: edited in the registry",
           "changed": "in, not comparable", "failed": "failed", "incomparable": "already in, not comparable"}
+
+
+def _short(table):
+    """A registry table as the logs name it: farmers; the farmer intake form's: intake farmers."""
+    return table.replace("g2p_register_", "").replace("g2p_intake_form_", "intake ")
 
 
 def resolve_conflicts(args, argv):
@@ -1123,6 +1143,10 @@ def check_ids(args, argv):
         log.info("Farmer IDs %s: %d", problem, counts[problem])
     for note in farmer_ids.NOTES:
         log.info("Farmer IDs %s: %d (listed, not holding the load back)", note, counts[note])
+    for problem in farmer_ids.PROBLEMS + farmer_ids.NOTES:
+        if counts[problem + farmer_ids.DRAFT]:
+            log.info("Farmer IDs %s%s: %d (listed, not holding the load back)", problem, farmer_ids.DRAFT,
+                     counts[problem + farmer_ids.DRAFT])
     if farmer_ids.configured():
         try:
             pool = farmer_ids.pool_connection()

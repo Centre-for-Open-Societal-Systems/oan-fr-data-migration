@@ -86,11 +86,11 @@ def change(w, log_id, model, res_id, method, user, at, request, lines, log_type=
 
 
 def two_farmers(w):
-    """Farmer 1 (approved in the log) and farmer 2 (draft) in household 900; farmer 1's changes."""
+    """Farmer 1 (approved in the log) and farmer 2 (rejected) in household 900; farmer 1's changes."""
     w.farmers(2)
     w.household(900, 1, 2)
     w.source("UPDATE res_partner SET state = 'approved', registration_date = '2024-05-01' WHERE id = 1")
-    w.source("UPDATE res_partner SET state = 'draft' WHERE id = 2")
+    w.source("UPDATE res_partner SET state = 'rejected' WHERE id = 2")
     change(w, 1, "res.partner", 1, "create", 5, "2026-01-05 09:00", 100, [("given_name", None, "Abeba"),
                                                                          ("state", None, "draft")])
     change(w, 2, "res.partner", 1, "write", 6, "2026-01-06 10:00", 101, [("given_name", "Abeba", "Abebee")])
@@ -153,6 +153,24 @@ def test_approved_farmer_gets_its_changes_from_approval_on(hist):
     assert code == 0 and set(w.progress().values()) == {"LOADED"}, out
     code, out = history(w, "validate")
     assert code == 0, out
+
+
+def test_the_number_the_registry_adds_to_a_household_name_is_not_a_difference(hist):
+    """#68: the registry gives a household its number after the version is written, and appends it to record_name:
+    the newest version is still the record."""
+    w = hist
+    two_farmers(w)
+    assert w.migrate()[0] == 0
+    assert history(w, "apply")[0] == 0
+    assert history(w, "validate")[0] == 0
+    w.rows("UPDATE g2p_register_households SET functional_record_id = 'HH-3437416979', "
+           "record_name = record_name || ' HH-3437416979'")
+    code, out = history(w, "validate")
+    assert code == 0, out
+    # a name that really differs is still found
+    w.rows("UPDATE g2p_register_households SET record_name = 'Someone else HH-3437416979'")
+    code, out = history(w, "validate")
+    assert code != 0 and "newest_version_is_not_the_record" in out, out
 
 
 def test_households_left_out(hist):

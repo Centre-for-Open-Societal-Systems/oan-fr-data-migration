@@ -150,6 +150,48 @@ def _share(count, total):
     return round(100 * count / total, 1) if total else None
 
 
+_GEN1_MEANS = {
+    "farmer": "Active registrants who are farmers, drafts, rejected and disabled ones included. Left out: archived farmers, "
+              "people who are not farmers (below), and farmers the migration has since set inactive.",
+    "household": "The households Gen1 has now with a registrant in them. Left out: households with nobody in them, or "
+                 "nobody a registrant (below), and ones the migration has since set inactive."}
+
+
+def _farmers_where(ws, measures):
+    """Where the migrated farmers are: the register, or the farmer intake form as drafts; and who is not a farmer."""
+    reg, drafts = _find(measures, H.FARMERS_IN_REGISTER, "farmer"), _find(measures, H.FARMER_DRAFTS, "farmer")
+    if reg and drafts:
+        number = _find(measures, H.DRAFTS_WITH_NUMBER, "farmer")
+        ws.append([])
+        ws.append(["Where the migrated farmers are"])
+        ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
+        rows = [[reg.metric, reg.count, _share(reg.count, reg.total),
+                 "Approved or update requested (ACTIVE), rejected or disabled (INACTIVE)."],
+                [drafts.metric, drafts.count, _share(drafts.count, drafts.total),
+                 "Not register records yet: staff approve each submission in Gen2, which issues the Farmer ID."]]
+        if number:
+            rows.append([number.metric, number.count, "",
+                         "The number stays reserved in the ID generator, and is in the submission's remarks."])
+        _table(ws, ["", "Count", "% of migrated", "What it means"], rows, [])
+    people = _find(measures, H.NOT_FARMERS, "farmer")
+    if people:
+        ws.append([])
+        _table(ws, ["", "Count", "", "What it means"],
+               [[people.metric, people.count, "",
+                 "In Gen2 as household members only, with no Farmer record. Checked on the sheet Reconciliation."]], [])
+
+
+def _households_left(ws, measures):
+    """The households the migration does not reach."""
+    rows = [[m.metric, m.count, "", meaning] for m, meaning in (
+        (_find(measures, H.HOUSEHOLDS_EMPTY, "household"), "Not migrated: there is nobody to carry."),
+        (_find(measures, H.HOUSEHOLDS_NO_REGISTRANT, "household"),
+         "Not migrated: it starts from registrants, and none of the people in them is one.")) if m]
+    if rows:
+        ws.append([])
+        _table(ws, ["", "Count", "", "What it means"], rows, [])
+
+
 def _summary(ws, data):
     """The first sheet: the migration in sentences and a few small tables, without the vocabulary of the checks."""
     measures = data["measures"]
@@ -169,6 +211,10 @@ def _summary(ws, data):
         ws.append([f"Gen1 has {total.count:,} {name}: {full.count:,} in Gen2 completely, {part.count:,} in Gen2 with "
                    f"something left out, {none.count:,} not in Gen2."])
         ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
+    reg, drafts = _find(measures, H.FARMERS_IN_REGISTER, "farmer"), _find(measures, H.FARMER_DRAFTS, "farmer")
+    if reg and drafts:
+        ws.append([f"Of the {reg.total:,} farmers in Gen2, {reg.count:,} are in the register and {drafts.count:,} are "
+                   "drafts in the farmer intake form."])
     ws.append([])
     for kind, name, what in (
             ("farmer", "Farmers", "the farmer or any of their phones, lands, crops, livestock, farm inputs or membership"),
@@ -178,7 +224,8 @@ def _summary(ws, data):
             continue
         ws.append([name])
         ws.cell(ws.max_row, 1).font = Font(bold=True, size=12)
-        rows = [[total.metric, total.count, "", "The ones Gen1 has now, without those out of scope (archived, or not a farmer)."]]
+        gen1_means = _GEN1_MEANS[kind]
+        rows = [[total.metric, total.count, "", gen1_means]]
         for how, meaning in (
                 ("migrated fully", f"Nothing was left out for {what}."),
                 ("migrated partially", f"Something was left out, for a recorded reason, for {what}."),
@@ -189,6 +236,10 @@ def _summary(ws, data):
                 rows += [[f"   {w.split_value}", w.count, _share(w.count, total.count), ""]
                          for w in measures if w.metric == m.metric and w.record_type == kind and w.split_value]
         _table(ws, ["", "Count", "% of Gen1", "What it means"], rows, [])
+        if kind == "farmer":
+            _farmers_where(ws, measures)
+        else:
+            _households_left(ws, measures)
         ws.append([])
     reasons = [m for m in measures if m.metric == "Why farmers are migrated partially" and m.split_value]
     if reasons:

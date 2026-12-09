@@ -28,12 +28,18 @@ from . import fieldmap as F
 from . import farmer_ids, source, tracking
 from . import history as H
 from .load import copy_data
-from .transform import FARM_INPUT_FIELDS, ID_TYPES, LARGE_PARCEL_HA, NOT_A_FARMER, WRITTEN_AS_OTHER, record_id
+from .transform import FARM_INPUT_FIELDS, ID_TYPES, LARGE_PARCEL_HA, NOT_A_FARMER, ADDED_AS_OTHER, record_id
 
 SCHEMA_SQL = Path(__file__).resolve().parents[1] / "deploy" / "migration-report-schema.sql"
 GREEN, AMBER, RED, INFO, NOT_CHECKED = "GREEN", "AMBER", "RED", "INFO", "NOT CHECKED"
 RECONCILIATION, RUNS, QUALITY, IDS, SPLITS, VERIFY = ("Reconciliation", "Run health", "Quality", "IDs", "Splits", "Verify")
 SUMMARY = "Summary"  # numbers to know, for the first sheet: they have no target
+FARMERS_IN_REGISTER = "Farmers migrated into the register"
+FARMER_DRAFTS = "Farmers migrated as drafts into the farmer intake form"
+DRAFTS_WITH_NUMBER = "Drafts that had a Gen1 Farmer ID, not carried over"
+NOT_FARMERS = "People who are not farmers: household members only"
+HOUSEHOLDS_EMPTY = "Households with no one in them"
+HOUSEHOLDS_NO_REGISTRANT = "Households with people in them, none a registrant"
 AREAS = (RECONCILIATION, RUNS, QUALITY, IDS)
 
 KINDS = {"farmer": "Farmer", "household": "Household", "member": "HouseholdMember", "phone": "FarmerPhone",
@@ -61,6 +67,10 @@ PEOPLE = ("People: in Gen2 once, as a Farmer or a household member",
 # Gen1's "Are you a farmer?" not answered yes (transform.is_farmer: only yes is a farmer), on res_partner p
 NOT_FARMER = "lower(btrim(coalesce(p.is_farmer, ''))) <> 'yes'"
 NOT_A_FARMER_WHY = "Not a farmer in Gen1: a household member only"
+# Gen2 keeps a land, crop, livestock, farm input or membership answer on a Farmer record; the load skips those of a
+# person who is not a farmer (and says so in the issues), so they are not expected in Gen2
+NOT_A_FARMER_KEPT_ON_FARMER = ("CASE WHEN " + NOT_FARMER + " THEN 'Not a farmer in Gen1: Gen2 keeps it on a Farmer "
+                               "record, and the person is a household member only' END")
 # A record whose person the migration does not read (not a registrant): archived people are read (loaded ARCHIVED)
 NOT_IN_SCOPE = "Its person is not a registrant in Gen1"
 _OUT_OF_SCOPE = {"farmer": (NOT_IN_SCOPE, ""),
@@ -243,7 +253,9 @@ class Health:
         self.raw, self.conn, self.models, self.log, self.status = raw, conn, models, log, status
         self.cur = raw.cursor()
         self.measures = []
-        self.tables = {k: getattr(models, f"G2PRegister{r}").__tablename__ for k, r in KINDS.items()}
+        # What the registry holds of each kind: its register, and the farmer intake form's rows that are not in
+        # it yet (a draft farmer's), as temporary views made when the measuring starts (make_views)
+        self.tables = {k: f"h_rows_{k}" for k in KINDS}
         self.history = {k: getattr(models, f"G2PRegisterHistory{r}").__tablename__ for k, r in KINDS.items()}
 
     def add(self, *args, **kw):
@@ -273,10 +285,23 @@ class Health:
         self.add(area, metric, count, total, GREEN if count == total else (RED if blocking else AMBER),
                  target="100%", blocking=blocking, **kw)
 
+    def make_views(self):
+        """h_rows_<kind>: the register's rows and, after them, the intake form's rows the register does not have
+        (not approved yet), with in_intake telling them apart. Only the columns both tables have."""
+        for kind, mnemonic in KINDS.items():
+            register = getattr(self.models, f"G2PRegister{mnemonic}").__table__
+            intake = getattr(self.models, f"G2PIntakeForm{mnemonic}").__table__
+            columns = ", ".join(f'"{c.name}"' for c in register.columns if c.name in intake.columns)
+            self.cur.execute(
+                f'CREATE OR REPLACE TEMP VIEW {self.tables[kind]} AS SELECT {columns}, false AS in_intake FROM "{register.name}" '
+                f'UNION ALL SELECT {columns}, true FROM "{intake.name}" i WHERE NOT EXISTS '
+                f'(SELECT 1 FROM "{register.name}" r WHERE r.internal_record_id = i.internal_record_id)')
+
     def measure(self):
         if not self.one("SELECT to_regclass('migration.household_progress') IS NOT NULL") \
                 or not self.one("SELECT EXISTS (SELECT 1 FROM migration.household_progress)"):
             raise NotMeasurable("nothing has been migrated yet (the migration's tables are missing or empty)")
+        self.make_views()
         self.copy_gen1()
         self.reconcile()
         self.people()
@@ -335,19 +360,22 @@ class Health:
                 ("phone", "g2p_phone_number", f"x.disabled IS NOT NULL OR {NOT_FARMER}",
                  f"CASE WHEN x.disabled IS NULL AND {NOT_FARMER} THEN 'Not a farmer in Gen1: the number is on the "
                  "household member record' END"),
-                ("land", "g2p_land_information", "false", "NULL"),
-                ("crop", "g2p_crop_information", "false", "NULL"),
-                ("livestock", "g2p_livestock_information", "false", "NULL")):
+                ("land", "g2p_land_information", NOT_FARMER, NOT_A_FARMER_KEPT_ON_FARMER),
+                ("crop", "g2p_crop_information", NOT_FARMER, NOT_A_FARMER_KEPT_ON_FARMER),
+                ("livestock", "g2p_livestock_information", NOT_FARMER, NOT_A_FARMER_KEPT_ON_FARMER)):
             self.copy("h_gen1", f"SELECT '{kind}', x.id, x.partner_id, NULL, {ruled_out}, {why} FROM {table} x "
                                 f"JOIN res_partner p ON p.id = x.partner_id WHERE {people}", (extra,), with_id)
-        # farm inputs: the answers of a farmer who gave any, kept on the farmer in Gen1
+        # farm inputs: the answers of a person who gave any, kept on the person in Gen1; Gen2 keeps them on a
+        # Farmer record, so those of someone who is not a farmer are not migrated
         answered = " OR ".join([f"nullif(trim(p.{c}::text), '') IS NOT NULL" for c in FARM_INPUT_FIELDS] + [
             f"EXISTS (SELECT 1 FROM {t} r WHERE r.{c} = p.id)" for t, c in FARM_INPUT_LISTS])
-        self.copy("h_gen1", f"SELECT 'farm_inputs', p.id, p.id, NULL, false, NULL FROM res_partner p "
+        self.copy("h_gen1", f"SELECT 'farm_inputs', p.id, p.id, NULL, {NOT_FARMER}, {NOT_A_FARMER_KEPT_ON_FARMER} "
+                            "FROM res_partner p "
                             f"WHERE ({people}) AND ({answered})", (extra,), with_id)
-        # membership details: the answers of a farmer who gave any of the seven, kept on the farmer in Gen1
+        # membership details: the answers of a person who gave any of the seven; Gen2 keeps them on a Farmer record
         answered = " OR ".join(f"nullif(trim(p.{c}::text), '') IS NOT NULL" for c in MEMBERSHIP_COLUMNS)
-        self.copy("h_gen1", f"SELECT 'membership', p.id, p.id, NULL, false, NULL FROM res_partner p "
+        self.copy("h_gen1", f"SELECT 'membership', p.id, p.id, NULL, {NOT_FARMER}, {NOT_A_FARMER_KEPT_ON_FARMER} "
+                            "FROM res_partner p "
                             f"WHERE ({people}) AND ({answered})", (extra,), with_id)
         first = lambda t: ("(SELECT r.value FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type "  # noqa: E731
                            f"WHERE r.partner_id = p.id AND t.name = '{t}' ORDER BY r.id LIMIT 1)")
@@ -549,10 +577,15 @@ class Health:
               ELSE 'not queued' END, count(*)
               FROM migration.migrated_record m JOIN {self.tables[kind]} r ON r.internal_record_id = m.gen2_id
               LEFT JOIN h_person p ON m.kind = 'farmer' AND p.farmer_id = m.odoo_id
-             WHERE m.kind = ANY(%s) GROUP BY 1""", (list(kinds),)))
+             WHERE m.kind = ANY(%s) AND NOT r.in_intake GROUP BY 1""", (list(kinds),)))
         total = sum(got.values())
         name = kind.capitalize()
         if kind == "farmer":
+            # a draft farmer in the farmer intake form has no number until its submission is approved in Gen2
+            waiting = self.one(f"SELECT count(*) FROM migration.migrated_record m JOIN {self.tables[kind]} r "
+                               "ON r.internal_record_id = m.gen2_id WHERE m.kind = 'farmer' AND r.in_intake")
+            self.add(RUNS, f"{name} drafts in the farmer intake form (no number until approved)", waiting, None,
+                     record_type=kind)
             self.add(RUNS, f"{name} numbers copied from Gen1", got.get("copied", 0), total, record_type=kind)
             self.add(RUNS, f"{name} numbers: none in Gen1, none given", got.get("none in Gen1", 0), total,
                      record_type=kind)
@@ -573,7 +606,8 @@ class Health:
         self.record_history()
         self.record_files()
         for value, n in self.rows(f"""
-                SELECT coalesce(p.state, '(none)') || ' -> ' || coalesce(r.record_status, '(none)'), count(*)
+                SELECT coalesce(p.state, '(none)') || ' -> ' || coalesce(r.record_status, '(none)')
+                       || CASE WHEN r.in_intake THEN ' (farmer intake form)' ELSE '' END, count(*)
                   FROM migration.migrated_record m JOIN {self.tables['farmer']} r ON r.internal_record_id = m.gen2_id
                   JOIN h_person p ON p.farmer_id = m.odoo_id WHERE m.kind = 'farmer' GROUP BY 1 ORDER BY 1"""):
             self.add(QUALITY, "Gen1 status to Gen2 status", n, record_type="farmer", split_by="Gen1 -> Gen2",
@@ -796,11 +830,12 @@ class Health:
                 "SELECT entity, field, count(*) FROM migration.issue WHERE status = 'OPEN' AND severity = 'dropped' "
                 "AND reason = 'no registry code for this value' GROUP BY 1, 2 ORDER BY 3 DESC") or [("", "(none)", 0)]:
             self.add(QUALITY, "Left empty: no Gen2 code for the value", n, record_type=entity, split_by="Field", split_value=field)
-        # one check over all of them, and how many of each field (0 once Gen1's values are in Master Data)
+        # one measure over all of them, and how many of each field: the values to add to Master Data. Added as
+        # Other on purpose, so it has no target and does not lower the result
         other = self.rows("SELECT entity, field, count(*) FROM migration.issue WHERE status = 'OPEN' AND reason LIKE %s "
-                          "GROUP BY 1, 2 ORDER BY 3 DESC", (WRITTEN_AS_OTHER + "%",))
-        metric = "Written as Other: Gen2 has no code for the value"
-        self.zero(QUALITY, metric, sum(n for _, _, n in other))
+                          "GROUP BY 1, 2 ORDER BY 3 DESC", (ADDED_AS_OTHER + "%",))
+        metric = "Added as Other: Gen2 has no code for the value"
+        self.add(QUALITY, metric, sum(n for _, _, n in other))
         for entity, field, n in other:
             self.add(QUALITY, metric, n, record_type=entity, split_by="Field", split_value=field)
         # the free-text answers of additional_g2p_info (what an enumerator typed beside "Other") that have no
@@ -874,7 +909,7 @@ class Health:
         self.zero(QUALITY, "Farmers sharing a Fayda ID with another migrated farmer", int(with_other), record_type="farmer")
         in_gen2 = self.one(f"""
             SELECT count(*) FROM {t} a WHERE {self.mine('a')} AND a.{live} AND {a} IN
-               (SELECT {b} FROM {t} b WHERE NOT {self.mine('b')} AND b.{live} AND {b} IS NOT NULL)""")
+               (SELECT {b} FROM {t} b WHERE NOT {self.mine('b')} AND NOT b.in_intake AND b.{live} AND {b} IS NOT NULL)""")
         self.zero(QUALITY, "Farmers sharing a Fayda ID with a farmer already in Gen2", in_gen2, record_type="farmer")
         for column, name in (("rid", "an RID"), ("odk_farmer_id", "an ODK farmer ID")):
             n = self.one(f"""
@@ -904,7 +939,9 @@ class Health:
                 ("Mavuno Farmer IDs that arrived", "p.mavuno", "= r.pula_id", False),
                 ("PSUT IDs that arrived", "p.psut", "= r.psut", True)):
             same = f"{gen1} {same_as}"
-            same, all_ = self.rows(f"SELECT count(*) FILTER (WHERE {same}), count({gen1}) {base}")[0]
+            # a draft farmer (in the farmer intake form) does not keep its Farmer ID: it is no part of this count
+            only = " AND NOT r.in_intake" if metric == "Gen1 Farmer IDs that arrived unchanged" else ""
+            same, all_ = self.rows(f"SELECT count(*) FILTER (WHERE {same}), count({gen1}) {base}{only}")[0]
             self.all_of(IDS, metric, same, all_, blocking=blocking, record_type="farmer")
         self.fayda_ids(base)
         lost = self.one(f"SELECT count(*) FILTER (WHERE p.uid IS NOT NULL AND p.fan IS NOT NULL) {base}")
@@ -917,7 +954,8 @@ class Health:
         self.add(IDS, "Gen1 IDs not carried: the person is not a farmer, and their member record has no column for the type",
                  lost, record_type="member")
         shape = f"^{farmer_ids.PREFIX}[0-9]{{{farmer_ids.DIGITS}}}$"
-        odd, all_ = self.rows(f"SELECT count(*) FILTER (WHERE p.legacy_number !~ %s), count(p.legacy_number) {base}",
+        odd, all_ = self.rows(f"SELECT count(*) FILTER (WHERE p.legacy_number !~ %s), count(p.legacy_number) {base} "
+                              "AND NOT r.in_intake",
                               (shape,))[0]
         self.add(IDS, "Gen1 Farmer IDs not FR- and 10 digits, carried over as they are", odd, all_, record_type="farmer")
         same, all_ = self.rows(f"""
@@ -1033,6 +1071,15 @@ class Health:
                   JOIN public.g2p_register_section_documents sd ON sd.internal_record_id = m.gen2_id
                   JOIN public.g2p_registry_documents d ON d.document_id = sd.document_id
                  WHERE m.kind = 'farmer' AND m.removed_run_id IS NULL AND m.odoo_id = ANY(%s)""", (wanted[i:i + 20000],))
+            # a draft farmer's are on its submission in the farmer intake form (until it is approved in Gen2)
+            got += self.one("""
+                SELECT count(*) FROM migration.migrated_record m
+                  JOIN public.g2p_intake_form_farmers f ON f.internal_record_id = m.gen2_id
+                  JOIN public.g2p_intake_section_documents sd ON sd.submission_id = f.submission_id
+                  JOIN public.g2p_registry_documents d ON d.document_id = sd.document_id
+                 WHERE m.kind = 'farmer' AND m.removed_run_id IS NULL AND m.odoo_id = ANY(%s)
+                   AND NOT EXISTS (SELECT 1 FROM public.g2p_register_farmers rf WHERE rf.internal_record_id = m.gen2_id)""",
+                             (wanted[i:i + 20000],))
         self.all_of(QUALITY, DOCUMENTS, got, total, blocking=True, record_type="farmer")
         self.add(QUALITY, DOCUMENTS_NOT_IMAGES, sum(1 for i, image in files if not image and i in owners), record_type="farmer")
 
@@ -1081,6 +1128,42 @@ class Health:
                 for reason, n in reasons:
                     self.add(SUMMARY, "Why farmers are migrated partially", n, with_reason, record_type=kind,
                              split_by="Reason", split_value=reason)
+        self.summary_where()
+
+    def summary_where(self):
+        """Where the migrated farmers are (the register, or the farmer intake form as drafts), who is not a farmer,
+        and the households the migration does not reach: for the Summary sheet."""
+        where = dict(self.rows(f"""
+            SELECT r.in_intake, count(*) FROM h_class c JOIN migration.migrated_record m
+                ON m.kind = 'farmer' AND m.odoo_id = c.odoo_id AND m.removed_run_id IS NULL
+              JOIN {self.tables['farmer']} r ON r.internal_record_id = m.gen2_id
+             WHERE c.kind = 'farmer' AND c.grp = 'loaded' GROUP BY 1"""))
+        in_register, drafts = where.get(False, 0), where.get(True, 0)
+        with_number = self.one(f"""
+            SELECT count(*) FROM h_class c JOIN migration.migrated_record m
+                ON m.kind = 'farmer' AND m.odoo_id = c.odoo_id AND m.removed_run_id IS NULL
+              JOIN {self.tables['farmer']} r ON r.internal_record_id = m.gen2_id AND r.in_intake
+              JOIN h_person p ON p.farmer_id = c.farmer_id AND p.legacy_number IS NOT NULL
+             WHERE c.kind = 'farmer' AND c.grp = 'loaded'""")
+        self.add(SUMMARY, FARMERS_IN_REGISTER, in_register, in_register + drafts, record_type="farmer")
+        self.add(SUMMARY, FARMER_DRAFTS, drafts, in_register + drafts, record_type="farmer")
+        self.add(SUMMARY, DRAFTS_WITH_NUMBER, with_number, drafts, record_type="farmer")
+        not_farmers = self.one("SELECT count(*) FROM h_class WHERE kind = 'farmer' AND grp = 'out_of_scope' AND why = %s",
+                               (NOT_A_FARMER_WHY,))
+        self.add(SUMMARY, NOT_FARMERS, not_farmers, record_type="farmer")
+        # households the migration does not reach (it starts from registrants): nobody in them, or nobody a registrant
+        with self.conn.cursor() as cur:
+            cur.execute("""
+                SELECT count(*) FILTER (WHERE people = 0), count(*) FILTER (WHERE people > 0 AND NOT any_registrant)
+                  FROM (SELECT g.id, count(p.id) AS people, coalesce(bool_or(p.is_registrant), false) AS any_registrant
+                          FROM res_partner g
+                          LEFT JOIN g2p_group_membership m ON m."group" = g.id AND NOT coalesce(m.is_ended, false)
+                          LEFT JOIN res_partner p ON p.id = m.individual AND NOT p.is_group AND p.active
+                         WHERE g.is_group AND g.active GROUP BY g.id) x""")
+            empty, no_registrant = cur.fetchone()
+        self.conn.rollback()
+        self.add(SUMMARY, HOUSEHOLDS_EMPTY, empty, record_type="household")
+        self.add(SUMMARY, HOUSEHOLDS_NO_REGISTRANT, no_registrant, record_type="household")
 
     def numbers_reserved(self):
         """Gen1's numbers and Gen2's ID generator (farmer_ids.py): none can be given to someone else."""
@@ -1117,7 +1200,8 @@ class Health:
                                 WHERE m.kind = 'farmer' AND m.gen2_id = r.internal_record_id
                                   AND o.number = substr(r.functional_record_id, {prefix}))""")
         self.zero(IDS, "Gen1 numbers that another farmer has in Gen2", other, blocking=True, record_type="farmer")
-        theirs = self.one(f"SELECT count(*) FROM {t} r WHERE NOT {self.mine('r')}")
+        # the register's, not the intake form's: a submission staff are working on in Gen2 is no farmer yet
+        theirs = self.one(f"SELECT count(*) FROM {t} r WHERE NOT {self.mine('r')} AND NOT r.in_intake")
         self.zero(IDS, "Farmers in Gen2 the migration did not load", theirs, bad=RED, record_type="farmer")
 
 

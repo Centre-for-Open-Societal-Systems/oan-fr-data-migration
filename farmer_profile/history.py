@@ -166,8 +166,19 @@ class Register:
         self.subject = expr
 
     def compare(self, alias, leave_out=()):
-        return ", ".join(f"{alias}.{c}::text" if c in self.json_columns else f"{alias}.{c}"
-                         for c in self.columns if c not in leave_out)
+        return ", ".join(self.compared(alias, c) for c in self.columns if c not in leave_out)
+
+    def compared(self, alias, column):
+        if column in self.json_columns:
+            return f"{alias}.{column}::text"
+        if column == "record_name" and "functional_record_id" in self.columns:
+            # the registry appends the record's number to its name when it gives the number out, after a history
+            # version was written: the name without the number is what is compared
+            number = f"{alias}.functional_record_id"
+            return (f"CASE WHEN {number} IS NOT NULL AND right({alias}.record_name, length({number}) + 1) = ' ' || {number} "
+                    f"THEN left({alias}.record_name, length({alias}.record_name) - length({number}) - 1) "
+                    f"ELSE {alias}.record_name END")
+        return f"{alias}.{column}"
 
 
 def registers(dst) -> dict:
@@ -497,6 +508,8 @@ def finished(transformer, data) -> dict:
     prepared = load.prepare(transformer(data))
     out = {}
     for table, (names, values) in prepared.items():
+        if table not in TABLES.values():  # a draft farmer's rows (the farmer intake form): no history, it is no record yet
+            continue
         register = next(m for m, t in TABLES.items() if t == table)
         for v in values:
             row = {n: _plain(x) for n, x in zip(names, v)}

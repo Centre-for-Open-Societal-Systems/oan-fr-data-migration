@@ -685,7 +685,11 @@ def missing_records(engine, models) -> dict:
             check, missing = raw.cursor(), 0
             while chunk := cur.fetchmany(10000):
                 ids = [record_id(kind, odoo_id) for (odoo_id,) in chunk]
-                check.execute(f'SELECT count(*) FROM "{table}" WHERE internal_record_id = ANY(%s)', (ids,))
+                # a draft farmer is in the farmer intake form (a household too, when it is the farmer's alone)
+                twin = "g2p_intake_form_" + table[len("g2p_register_"):]
+                check.execute(f'SELECT count(DISTINCT internal_record_id) FROM (SELECT internal_record_id FROM "{table}" '
+                              f'UNION ALL SELECT internal_record_id FROM "{twin}") t WHERE internal_record_id = ANY(%s)',
+                              (ids,))
                 missing += len(ids) - check.fetchone()[0]
             out[kind] = missing
             cur.close()

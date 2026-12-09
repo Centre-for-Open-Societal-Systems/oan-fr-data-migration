@@ -41,3 +41,49 @@ def test_sql_file_is_one_transaction(tmp_path):
     assert text.index("BEGIN;") < text.index("COPY") < text.index("INSERT INTO") < text.index("SELECT 1") < text.index("COMMIT;")
     assert "ON CONFLICT (internal_record_id) DO NOTHING" in text
     assert "x\tCROP_TEFF\n\\.\n" in text
+
+
+def test_a_draft_farmer_is_prepared_for_the_intake_form(models, pack_root):
+    """The submission and the intake tables, finished with the registry's hooks, parents first."""
+    from farmer_profile import load
+    from farmer_profile.codes import PackCodes
+    from farmer_profile.geo import Geo
+    from farmer_profile.transform import Transformer, submission_id
+    result = Transformer(PackCodes(pack_root), Geo(pack_root))(
+        data([farmer(1, state="draft", farmer_id="FR-0123456789")], lands=[land(1, 1)]))
+    prepared = load.prepare(result)
+    assert [t for t in prepared.tables if t.startswith("g2p_intake_form_")] == [
+        "g2p_intake_form_submissions", "g2p_intake_form_households", "g2p_intake_form_farmers",
+        "g2p_intake_form_household_members", "g2p_intake_form_lands"]   # no empty intake tables
+    assert not any(rows for t, (_, rows) in prepared.items() if t.startswith("g2p_register_"))  # none for the register
+    names, rows = prepared.tables["g2p_intake_form_submissions"]
+    sub = dict(zip(names, rows[0]))
+    assert (sub["submission_id"], sub["draft_status"], sub["approval_status"]) == (submission_id(1), "DRAFT", "PENDING")
+    assert sub["deduplication_status_vs_register"] == "PENDING"  # the model's default, filled in
+    names, rows = prepared.tables["g2p_intake_form_farmers"]
+    row = dict(zip(names, rows[0]))
+    assert row["submission_id"] == submission_id(1) and row["functional_record_id"] is None
+    assert row["record_name"] and "Abebe" in row["record_name"]  # the same hooks as for the register
+    # an intake table has no ids of the submissions; its own rows are found by internal_record_id
+    assert prepared.ids("g2p_intake_form_submissions") == []
+    assert len(prepared.ids("g2p_intake_form_farmers")) == 1
+
+
+def test_a_register_batch_has_no_intake_tables(models, pack_root):
+    from farmer_profile import load
+    from farmer_profile.codes import PackCodes
+    from farmer_profile.geo import Geo
+    from farmer_profile.transform import Transformer
+    prepared = load.prepare(Transformer(PackCodes(pack_root), Geo(pack_root))(data([farmer(1)])))
+    assert not [t for t in prepared.tables if t.startswith("g2p_intake_form_")]
+
+
+def test_the_intake_tables_conflict_on_their_own_keys():
+    from farmer_profile.load import conflict_columns, insert_sql, register_twin
+    assert conflict_columns("g2p_register_farmers") == ("internal_record_id",)
+    assert conflict_columns("g2p_intake_form_farmers") == ("submission_id", "internal_record_id")
+    assert conflict_columns("g2p_intake_form_submissions") == ("submission_id",)
+    assert "ON CONFLICT (submission_id, internal_record_id) DO NOTHING" in insert_sql("g2p_intake_form_lands", ["a"])
+    assert "ON CONFLICT (submission_id) DO NOTHING" in insert_sql("g2p_intake_form_submissions", ["a"])
+    assert register_twin("g2p_intake_form_lands") == "g2p_register_lands"
+    assert register_twin("g2p_intake_form_submissions") is None and register_twin("g2p_register_lands") is None

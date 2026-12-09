@@ -125,6 +125,13 @@ CREATE TABLE g2p_register_section_documents (internal_record_id varchar, documen
   section_id varchar NOT NULL, label varchar NOT NULL, PRIMARY KEY (internal_record_id, document_id));
 CREATE TABLE g2p_register_farmers (internal_record_id text PRIMARY KEY, functional_record_id text);
 CREATE TABLE g2p_register_lands (internal_record_id text PRIMARY KEY, certificate_storage_id text, certificate_provided boolean);
+-- the farmer intake form, where a draft farmer is until its submission is approved: no Farmer ID
+CREATE TABLE g2p_intake_section_documents (submission_id varchar, document_id varchar,
+  section_id varchar NOT NULL, label varchar NOT NULL, PRIMARY KEY (submission_id, document_id));
+CREATE TABLE g2p_intake_form_farmers (submission_id varchar, internal_record_id text, functional_record_id text,
+  PRIMARY KEY (submission_id, internal_record_id));
+CREATE TABLE g2p_intake_form_lands (submission_id varchar, internal_record_id text, certificate_storage_id text,
+  certificate_provided boolean, PRIMARY KEY (submission_id, internal_record_id));
 CREATE SCHEMA migration;
 CREATE TABLE migration.migrated_record (kind text, odoo_id bigint, gen2_id text UNIQUE, household_key text,
   PRIMARY KEY (kind, odoo_id));
@@ -316,6 +323,30 @@ echo "$OUT" | grep -q Traceback && bad "an empty untyped file stops plan: $(echo
 echo "$OUT" | grep -q "(none) 1" && ok "the files without a type are counted as (none)" || bad "no (none) in: $(echo "$OUT" | grep 'Not images')"
 grep "1754211610600-116.jpg" "$(last plan)/not-image-review.csv" | grep -q "over 5 MB" \
   && ok "a file over 5 MB is listed for review" || bad "5 MB file not in not-image-review.csv"
+
+# 11b. a draft farmer (in the farmer intake form, no Farmer ID): its documents go on the submission, its land certificate on the intake land
+mk 1754211610700-117.jpg 6000; mk 1754211610800-118.jpg 6000
+echo "INSERT INTO storage_file VALUES
+ (117, '1754211610700.jpg', '1754211610700-117.jpg', $(meta 1754211610700-117.jpg), 'image/jpeg', true, false, 5, '2025-09-24 10:15', 2, 1),
+ (118, '1754211610800.jpg', '1754211610800-118.jpg', $(meta 1754211610800-118.jpg), 'image/jpeg', true, false, 5, '2025-09-24 10:16', 2, 1);
+ INSERT INTO g2p_document_tag_storage_file_rel VALUES (118, 1);
+ INSERT INTO g2p_land_information VALUES (51, 5, 118, true);" | SQL gen1
+echo "INSERT INTO g2p_intake_form_farmers VALUES ('S5', 'F5', NULL); INSERT INTO g2p_intake_form_lands VALUES ('S5', 'L51', NULL, false);
+      INSERT INTO migration.migrated_record VALUES ('farmer', 5, 'F5', 'solo-5'), ('land', 51, 'L51', 'solo-5');" | SQL gen2
+rc copyto "$W/files/1754211610700-117.jpg" old:documents/1754211610700-117.jpg -q
+rc copyto "$W/files/1754211610800-118.jpg" old:documents/1754211610800-118.jpg -q
+RCLONE="$RCLONE" RCLONE_CONF="$W/rclone.conf" LOG_DIR="$W/logs" "$HERE/move_to_garage.sh" catchup 1 >/dev/null
+MAP apply >/dev/null || true
+[ "$(VAL "SELECT string_agg(label, ',' ORDER BY label) FROM g2p_intake_section_documents WHERE submission_id = 'S5'")" = "land_document_1,other_document_1" ] \
+  && ok "a draft farmer's files (the land certificate too) are on its submission, in slots" \
+  || bad "draft farmer's file: $(VAL "SELECT string_agg(label, ',' ORDER BY label) FROM g2p_intake_section_documents WHERE submission_id = 'S5'")"
+[ "$(VAL "SELECT certificate_provided::text || ' ' || (certificate_storage_id IS NOT NULL)::text FROM g2p_intake_form_lands WHERE internal_record_id = 'L51'")" = "true true" ] \
+  && ok "a draft farmer's land certificate is on the intake land" || bad "draft land certificate not linked"
+[ "$(VAL "SELECT count(*) FROM g2p_register_section_documents WHERE internal_record_id = 'F5'")" = 0 ] \
+  && ok "nothing of a draft farmer is written to the register" || bad "a draft farmer's file is in the register"
+MAP validate >/dev/null || true
+grep -E "1754211610700-117.jpg|1754211610800-118.jpg" "$(last validate)/validate.csv" | grep -vq FAIL \
+  && ok "validate passes the draft farmer's files" || bad "validate on the draft farmer's files"
 
 # 12. settings errors exit 2; no secret in the logs
 code=0; SOURCE_DSN= MAP plan >/dev/null 2>&1 || code=$?; [ $code -eq 2 ] && ok "missing setting: exit 2" || bad "missing setting: exit $code"

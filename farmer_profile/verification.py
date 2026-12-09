@@ -78,33 +78,48 @@ class Comparison:
 
     def run(self, session, models, result, odoo_of):
         for register, rows in result.tables():
-            cls = getattr(models, f"G2PRegister{register}")
-            if not rows:
+            self._compare(session, getattr(models, f"G2PRegister{register}"), register, rows, odoo_of)
+        # a draft farmer's rows are in the farmer intake form, unless the submission was approved in Gen2 (then
+        # they are in the register, with the same id)
+        for register, rows in result.intake_tables():
+            if register == "Submission":
+                continue  # compared by the checks on the submission's own columns
+            cls = getattr(models, f"G2PIntakeForm{register}")
+            self._compare(session, cls, f"{register} (intake)", rows, odoo_of,
+                          also=getattr(models, f"G2PRegister{register}"))
+
+    def _compare(self, session, cls, register, rows, odoo_of, also=None):
+        if not rows:
+            return
+        ids = [r["internal_record_id"] for r in rows]
+        found = {r.internal_record_id: r for r in session.scalars(select(cls).where(cls.internal_record_id.in_(ids)))}
+        if also is not None:
+            for r in session.scalars(select(also).where(also.internal_record_id.in_(ids))):
+                found.setdefault(r.internal_record_id, r)
+        self.expected[register] += len(rows)
+        for row in rows:
+            target = found.get(row["internal_record_id"])
+            if target is None:
+                self.missing[register] += 1
+                self.differences.append({"register": register, "record_id": row["internal_record_id"],
+                                         "odoo_id": odoo_of.get(row["internal_record_id"]), "column": "(record)",
+                                         "expected": "present", "found": "missing"})
                 continue
-            ids = [r["internal_record_id"] for r in rows]
-            found = {r.internal_record_id: r for r in session.scalars(select(cls).where(cls.internal_record_id.in_(ids)))}
-            self.expected[register] += len(rows)
-            for row in rows:
-                target = found.get(row["internal_record_id"])
-                if target is None:
-                    self.missing[register] += 1
-                    self.differences.append({"register": register, "record_id": row["internal_record_id"],
-                                             "odoo_id": odoo_of.get(row["internal_record_id"]), "column": "(record)",
-                                             "expected": "present", "found": "missing"})
+            for column, want in row.items():
+                if column in SKIP_COLUMNS or (column == "functional_record_id" and want is None):
                     continue
-                for column, want in row.items():
-                    if column in SKIP_COLUMNS or (column == "functional_record_id" and want is None):
-                        continue
-                    have = getattr(target, column)
-                    stat = self.columns.setdefault((register, column), {"compared": 0, "differ": 0, "example": ""})
-                    stat["compared"] += 1
-                    if norm(want) != norm(have):
-                        stat["differ"] += 1
-                        if not stat["example"]:
-                            stat["example"] = f"{row['internal_record_id']}: expected {norm(want)!r}, found {norm(have)!r}"[:300]
-                        self.differences.append({"register": register, "record_id": row["internal_record_id"],
-                                                 "odoo_id": odoo_of.get(row["internal_record_id"]), "column": column,
-                                                 "expected": norm(want), "found": norm(have)})
+                if not hasattr(target, column):  # an intake-only column, and the submission is in the register now
+                    continue
+                have = getattr(target, column)
+                stat = self.columns.setdefault((register, column), {"compared": 0, "differ": 0, "example": ""})
+                stat["compared"] += 1
+                if norm(want) != norm(have):
+                    stat["differ"] += 1
+                    if not stat["example"]:
+                        stat["example"] = f"{row['internal_record_id']}: expected {norm(want)!r}, found {norm(have)!r}"[:300]
+                    self.differences.append({"register": register, "record_id": row["internal_record_id"],
+                                             "odoo_id": odoo_of.get(row["internal_record_id"]), "column": column,
+                                             "expected": norm(want), "found": norm(have)})
 
     def column_rows(self):
         return [{"register": r, "column": c, **s} for (r, c), s in sorted(self.columns.items())]
@@ -126,36 +141,44 @@ class Direct:
     def run(self, conn, data):
         farmers = data["farmers"]
         fids = {f["id"]: record_id("farmer", f["id"]) for f in farmers}
-        q = lambda sql, **p: conn.execute(text(sql), p).mappings().all()
+        run = lambda sql, **p: conn.execute(text(sql), p).mappings().all()  # noqa: E731
+
+        def q(sql, key=None, **p):
+            """The rows of a register table, and of its intake form's table for the draft farmers' records not in the
+            register (a record approved in Gen2 is in both: the register's counts). Name the table as {t}, and the
+            column that identifies a row's owner as key."""
+            rows = run(sql.replace("{t}", "g2p_register_"), **p)
+            seen = {r[key] for r in rows} if key else set()
+            return rows + [r for r in run(sql.replace("{t}", "g2p_intake_form_"), **p) if not key or r[key] not in seen]
         got = {r["internal_record_id"]: r for r in q(
             "SELECT internal_record_id, first_name, middle_name, last_name, gender, birth_date, first_name_amharic, "
             "father_name_amharic, grandfather_name_amharic, first_name_local, middle_name_local, last_name_local, pula_id "
-            "FROM g2p_register_farmers WHERE internal_record_id = ANY(:ids)", ids=list(fids.values()))}
+            "FROM {t}farmers WHERE internal_record_id = ANY(:ids)", "internal_record_id", ids=list(fids.values()))}
         mavuno = {}  # the first Mavuno ID of each person
         for r in data["ids"]:
             if r["id_type"] == "Mavuno Farmer ID":
                 mavuno.setdefault(r["partner_id"], r["value"])
         lands = {r["farmer"]: r for r in q(
             "SELECT link_internal_record_id AS farmer, count(*) AS n, coalesce(sum(land_size), 0) AS area "
-            "FROM g2p_register_lands WHERE link_internal_record_id = ANY(:ids) GROUP BY 1", ids=list(fids.values()))}
+            "FROM {t}lands WHERE link_internal_record_id = ANY(:ids) GROUP BY 1", "farmer", ids=list(fids.values()))}
         crops = {r["farmer"]: r["n"] for r in q(
-            "SELECT link_internal_record_id AS farmer, count(*) AS n FROM g2p_register_crops "
-            "WHERE link_internal_record_id = ANY(:ids) GROUP BY 1", ids=list(fids.values()))}
+            "SELECT link_internal_record_id AS farmer, count(*) AS n FROM {t}crops "
+            "WHERE link_internal_record_id = ANY(:ids) GROUP BY 1", "farmer", ids=list(fids.values()))}
         livestock = {r["farmer"]: r["n"] for r in q(
-            "SELECT link_internal_record_id AS farmer, count(*) AS n FROM g2p_register_livestocks "
-            "WHERE link_internal_record_id = ANY(:ids) GROUP BY 1", ids=list(fids.values()))}
+            "SELECT link_internal_record_id AS farmer, count(*) AS n FROM {t}livestocks "
+            "WHERE link_internal_record_id = ANY(:ids) GROUP BY 1", "farmer", ids=list(fids.values()))}
         src_livestock = collections.Counter(r["partner_id"] for r in data["livestock"])
         # each livestock record and each farmer's farm inputs, by registry id
         own = lambda table, ids: {r["internal_record_id"]: r for r in q(  # noqa: E731
-            f"SELECT * FROM {table} WHERE internal_record_id = ANY(:ids)", ids=list(ids))}
-        stock = own("g2p_register_livestocks", (record_id("livestock", r["id"]) for r in data["livestock"]))
-        inputs = own("g2p_register_farm_inputs", (record_id("farm_inputs", f["id"]) for f in farmers))
+            f"SELECT * FROM {{t}}{table} WHERE internal_record_id = ANY(:ids)", "internal_record_id", ids=list(ids))}
+        stock = own("livestocks", (record_id("livestock", r["id"]) for r in data["livestock"]))
+        inputs = own("farm_inputs", (record_id("farm_inputs", f["id"]) for f in farmers))
         src_inputs = {r["partner_id"] for r in data["inputs"]}
-        memberships = own("g2p_register_membership_details", (record_id("membership", f["id"]) for f in farmers))
-        member_rows = own("g2p_register_household_members",
+        memberships = own("membership_details", (record_id("membership", f["id"]) for f in farmers))
+        member_rows = own("household_members",
                           (record_id("member", m["id"]) for m in data["memberships"] if m["farmer_id"] in fids))
         phones = collections.defaultdict(set)
-        for r in q("SELECT link_internal_record_id AS farmer, phone_number FROM g2p_register_farmer_phones "
+        for r in q("SELECT link_internal_record_id AS farmer, phone_number FROM {t}farmer_phones "
                    "WHERE link_internal_record_id = ANY(:ids)", ids=list(fids.values())):
             phones[r["farmer"]].add(_digits(r["phone_number"])[-9:])
         src_lands, src_crops, src_phones = collections.defaultdict(list), collections.Counter(), collections.defaultdict(set)
@@ -277,9 +300,9 @@ class Direct:
                                       if m["farmer_id"] in fids)
         # a member record a later run set inactive (the person left the household) is no membership any more
         found = {r["hh"]: r["n"] for r in q(
-            "SELECT link_internal_record_id AS hh, count(*) AS n FROM g2p_register_household_members "
+            "SELECT link_internal_record_id AS hh, count(*) AS n FROM {t}household_members "
             "WHERE link_internal_record_id = ANY(:ids) AND record_status_reason IS DISTINCT FROM :removed GROUP BY 1",
-            ids=list(members), removed=REMOVED_REASON)}
+            "hh", ids=list(members), removed=REMOVED_REASON)}
         for hh, n in members.items():
             self._count("household members = active memberships", n == found.get(hh, 0), f"{hh}: {n} / {found.get(hh, 0)}")
 

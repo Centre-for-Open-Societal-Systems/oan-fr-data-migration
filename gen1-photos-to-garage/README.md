@@ -196,7 +196,7 @@ For each row of the run's `manifest.csv` that has a Gen2 photo, it writes in Gen
 | Gen2 | Value |
 |---|---|
 | `g2p_registry_documents` | `document_id` = the manifest's `document_id`, `document_store_id` = the Gen2 photo's object key, bucket `documents`, `source_filename` = `<odoo id>.jpg`, `created_by` = `farmer-profile-migration`, `created_at` = when Gen1 last wrote the photo (`odoo_write_date`) |
-| `g2p_register_farmers.record_image_document_id` | that `document_id`, on the farmer whose `internal_record_id` is the manifest's `gen2_farmer_id` |
+| `g2p_register_farmers.record_image_document_id` (a draft farmer: `g2p_intake_form_farmers`) | that `document_id`, on the farmer whose `internal_record_id` is the manifest's `gen2_farmer_id` |
 | `migration.photo_map` | one row per photo: the Gen1 attachment, the Gen2 farmer and document, the Gen2 photo and the original in Garage, and a status |
 
 That is how Gen2 itself keeps a photo, whichever way it comes in: a photo
@@ -237,7 +237,7 @@ Statuses in `migration.photo_map` and in the run's `link-<date-time>.csv`:
 | `no_gen2_photo` | `cannot_shrink`: only the original is archived, the farmer has no photo | No, by decision |
 | `not_exported` | The export could not read the photo (`issues.csv`): nothing in Garage | No, by decision |
 | `kept_gen2` | The Gen2 farmer already has another photo, set in Gen2: kept, whatever state the migrated photo is in | No, by decision |
-| `not_migrated` | The farmer is not in `migration.migrated_record` or `g2p_register_farmers` | No: migrate it, then `link` again |
+| `not_migrated` | The farmer is not in `migration.migrated_record`, `g2p_register_farmers` or (a draft farmer) `g2p_intake_form_farmers` | No: migrate it, then `link` again |
 | `id_mismatch` | `migrated_record` gives another Gen2 id than the manifest | No: to look into |
 | `missing` | The Gen2 photo is not in Garage | No: `upload`, then `link` again |
 | `differs` | The object in Garage is not the manifest's (size or MD5) | No: export and upload again |
