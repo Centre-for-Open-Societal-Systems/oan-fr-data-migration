@@ -596,8 +596,6 @@ def versions(u: Unit, transformer, live: dict, users_: dict, log_start) -> list[
             values[c] = state[c]
         if "last_approved_by" in values:
             values["last_approved_by"], values["last_approved_at"] = by, at
-        if version == "change":  # a version is dated by when it was made: the portal lists them by day
-            values["created_at"], values["created_by"] = at, by
         out.append({"register": register, "record": rid, "version": version, "values": values, "approved_by": by,
                     "approved_at": at, "source": source, "log_ids": log_ids, "changed": changed, "action": action,
                     "history_record_id": history_id(register, rid, version if version != "change" else f"g{log_ids[0]}")})
@@ -767,9 +765,14 @@ def write(dst, regs, household_key, out, used, run_id):
                         entry["records"].append(record)
                     else:
                         hid = v["history_record_id"]
+                    # The history row of a change is dated by when it was made (the portal lists versions by day), as
+                    # the registry's own are. The payload, which the Summary draws, keeps the record's own
+                    # creation date and user.
+                    row = {**v["values"], "created_at": v["approved_at"], "created_by": v["approved_by"]} \
+                        if v["version"] == "change" else v["values"]
                     history.append((hid, sec["tab_id"], sec["section_id"], cr, None, v["source"], sec["is_primary"],
                                     subject.get(v["record"]), v["approved_by"], v["approved_at"],
-                                    *[_adapt(v["values"].get(c), c in reg.json_columns) for c in cols]))
+                                    *[_adapt(row.get(c), c in reg.json_columns) for c in cols]))
                     written.append((hid, register, v["record"], household_key, v["version"], v["log_ids"],
                                     v["approved_by"], v["approved_at"], run_id))
             psycopg2.extras.execute_values(cur, f"""

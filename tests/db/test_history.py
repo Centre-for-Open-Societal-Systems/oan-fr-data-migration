@@ -282,7 +282,7 @@ def test_health_counts_the_history_itself(hist):
 def sections(w):
     """The farmer register's sections as the registry has them: each draws its own fields (<register id>.<field>)."""
     cur = w.gen2.cursor()
-    for section, fields in (("farmer_header", ["record_status"]), ("farmer_personal_details", ["first_name"]),
+    for section, fields in (("farmer_header", ["record_status"]), ("farmer_personal_details", ["first_name", "created_at", "created_by"]),
                             ("farmer_registration", ["registration_date"])):
         _fill(cur, "g2p_register_sections", {"section_id": section, "register_id": "r-f", "section_register_id": "r-f",
                                               "section_mnemonic": section})
@@ -326,7 +326,14 @@ def test_a_change_is_a_change_request_in_each_section_it_changed(hist):
                             "2026-02-01 08:00:00", "2026-02-01 08:00:00", "farmer-profile-migration")
     payload = json.loads(request[10])
     # every field of the section, and the record: not only what changed
+    live = w.rows("SELECT created_at::text, created_by FROM g2p_register_farmers WHERE internal_record_id = %s", farmer1)[0]
+    created_at, created_by = payload[0].pop("created_at"), payload[0].pop("created_by")
     assert payload == [{"internal_record_id": farmer1, "first_name": "Abebe1"}]
+    # what the page draws (the Summary shows created on and by) is the record's own: not the day it was changed
+    assert created_at[:10] == live[0][:10] != "2026-02-01" and created_by == live[1] != "staff1"
+    # the history row is dated by the change, which the portal lists versions by
+    assert w.one("SELECT created_at::text FROM g2p_register_history_farmers e WHERE e.internal_record_id = %s "
+                 "AND e.section_id = 'farmer_personal_details'", farmer1) == "2026-02-01 08:00:00"
     # a list section: the changed records, each with what was done to it and the farmer it is of
     land = w.one("SELECT gen2_id FROM migration.migrated_record WHERE kind = 'land' AND odoo_id = 11")
     payload = json.loads(w.one("""SELECT p.change_payload::text FROM g2p_register_change_request_payloads p
