@@ -253,10 +253,11 @@ class State:
         status, fingerprint, version = self.progress.get(unit.key, (None, None, None))
         if not owners:
             return {"do": "load"}
-        # the same households, and no Farmer record of someone who is not in it any more. Someone in it without
-        # a Farmer record is not a farmer (a household member only): not a change of the unit (issue 54)
+        # the same households, and no Farmer record or household of their own of someone who is not in it any more.
+        # Someone in it without a Farmer record is not a farmer (a household member only), and someone alone without
+        # a household of their own is not marked household head: neither is a change of the unit (issue 54)
         recorded = self.records.get(unit.key, set())
-        households = lambda records: {r for r in records if r[0] != "farmer"}  # noqa: E731
+        households = lambda records: {r for r in records if r[0] == "household"}  # noqa: E731
         if owners != {unit.key} or households(recorded) != households(wanted) or not recorded <= wanted:
             return {"do": "recomposed", "owners": sorted(owners)}
         return {"do": "compare", "fingerprint": fingerprint, "version": version, "status": status}

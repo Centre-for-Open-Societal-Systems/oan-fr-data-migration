@@ -435,7 +435,7 @@ household the registry has edited (a warning, not a failure).
 ## Stopping, resuming and fixing
 
 **The household is migrated whole or not at all:** the household, its members, and
-their phones, lands and crops. A farmer in no household is one of their own.
+their phones, lands and crops. A person in no household is one of their own.
 Households that share a member go together. Batches are a matter of speed only.
 
 **To go on after a stop, a crash or a fix, run the same command again.** What is
@@ -820,8 +820,14 @@ These are reported per record, so each can be revisited:
   commodity is Gen1's code, which is the `CROP_COMMODITY` code, except `malt`,
   which is `malt_barley`. A person who is not a farmer has no Farmer record
   to hang them on: their answers are reported and not migrated.
-- **Households.** A farmer in no household gets a household of their own, as
-  its head.
+- **Households (decided 9 Dec 2026).** Only a farmer who is in a household in
+  farmer profile, or is marked household head, has one in Gen2: a farmer in no
+  household who is marked head gets a household of their own, as its head; one
+  who is not marked head (no, or no answer) gets none, a Farmer record without
+  a household (Gen2 asks for one when such a farmer is next registered, and a
+  draft's submission needs one before it is approved). Someone who is not a
+  farmer and in no household has nothing to be a member of: not migrated, and
+  reported.
 - **Household head.** The head is taken from the `Head` membership. If there
   isn't exactly one, it is the member marked household head, else the first
   member.

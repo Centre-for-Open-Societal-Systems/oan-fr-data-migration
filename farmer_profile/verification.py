@@ -365,7 +365,10 @@ def structure_checks(one, models, checks, mine):
     mine(alias): the condition that a row is the migration's."""
     t = lambda reg: getattr(models, f"G2PRegister{reg}").__tablename__
     for child, parent in _LINKS:
-        n = one(f"SELECT count(*) FROM {t(child)} c WHERE {mine('c')} AND NOT EXISTS "
+        # a farmer in no household in farmer profile, not marked household head, has none (decided 9 Dec 2026):
+        # an empty link is no broken one
+        optional = " AND c.link_internal_record_id IS NOT NULL" if (child, parent) == ("Farmer", "Household") else ""
+        n = one(f"SELECT count(*) FROM {t(child)} c WHERE {mine('c')}{optional} AND NOT EXISTS "
                 f"(SELECT 1 FROM {t(parent)} p WHERE p.internal_record_id = c.link_internal_record_id)")
         checks.add("Registry", f"every {child} links to a {parent}", 0, n)
 

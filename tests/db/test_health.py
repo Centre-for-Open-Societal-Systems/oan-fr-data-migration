@@ -238,7 +238,7 @@ def test_people_who_are_not_farmers_are_household_members_only(world):
     world.farmers(4)
     world.household(900, 1, 2)
     world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 2")  # in a household
-    world.source("UPDATE res_partner SET is_farmer = NULL WHERE id = 4")  # alone, not answered
+    world.source("UPDATE res_partner SET is_farmer = NULL WHERE id = 4")  # alone, not answered: not migrated
     world.source("UPDATE res_partner SET is_farmer = 'yes', martial_status = 'married' WHERE id = 1")
     world.source("UPDATE res_partner SET martial_status = 'married' WHERE id = 2")
     world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 2, 1, '1234 5678 9012')")
@@ -256,9 +256,10 @@ def test_people_who_are_not_farmers_are_household_members_only(world):
     code, out = world.verify()
     assert code == 0, out[-4000:]
     world.health()
-    assert world.measured("People: in Gen2 once, as a Farmer or a household member", "person") == (4, 4, "GREEN")
+    # 4 is not a farmer and in no household: nothing to be a member of, so not migrated and not counted
+    assert world.measured("People: in Gen2 once, as a Farmer or a household member", "person") == (3, 3, "GREEN")
     assert world.measured("Farmers (a farmer: yes): Farmer records", "person") == (2, 2, "GREEN")
-    assert world.measured("Not farmers (a farmer: no or not answered): household members only", "person") == (2, 2, "GREEN")
+    assert world.measured("Not farmers (a farmer: no or not answered): household members only", "person") == (1, 1, "GREEN")
     assert world.measured("Farmer records of people who are not farmers", "farmer")[::2] == (0, "GREEN")
     assert groups(world, "farmer") == {"loaded": 2, "out_of_scope": 2}
     assert groups(world, "phone") == {"loaded": 2, "out_of_scope": 2}

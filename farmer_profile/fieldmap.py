@@ -74,7 +74,7 @@ res.partner | is_disabled | M | Farmer.disabled, HouseholdMember.is_disabled | y
 res.partner | farming_type | M | Farmer.farming_type | FARMING_TYPE code list
 res.partner | has_personal_phone | M | Farmer.has_personal_phone | yes/no
 res.partner | has_national_id | M | Farmer.has_national_id | yes/no; empty: whether a FIN or FAN is there
-res.partner | hh_is_household_head | M | Farmer.is_household_head | yes/no; also picks the head when the membership does not say
+res.partner | hh_is_household_head | M | Farmer.is_household_head | yes/no; also picks the head when the membership does not say; a farmer in no household gets one of their own only when yes (decided 9 Dec 2026)
 res.partner | is_psnp_user | M | Farmer.is_psnp_user |
 res.partner | is_farmer | M | Farmer.is_farmer | yes/no; only yes is a farmer (decided 8 Dec 2026). No, or no answer: no Farmer record, a household member only (their lands and crops reported, skipped)
 res.partner | occupation | M | Farmer.occupation |

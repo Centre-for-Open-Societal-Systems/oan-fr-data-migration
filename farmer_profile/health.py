@@ -469,7 +469,7 @@ class Health:
 
     def people(self):
         """Every person in Gen1 is in Gen2 once: a farmer as a Farmer record, someone who is not a
-        farmer as a household member only."""
+        farmer as a household member only (one in no household is not migrated)."""
         gen1 = dict(self.rows("""
             SELECT g.ruled_out, count(DISTINCT g.odoo_id) FROM h_gen1 g JOIN h_farmer_unit u ON u.farmer_id = g.odoo_id
              WHERE g.kind = 'farmer' GROUP BY 1"""))
@@ -481,7 +481,11 @@ class Health:
                             AND s.odoo_id = m.odoo_id AND m.kind = 'member'
                             WHERE m.removed_run_id IS NULL AND ((m.kind = 'member' AND s.farmer_id = g.odoo_id)
                                OR (m.kind = 'solo_member' AND m.odoo_id = g.odoo_id)))""")
-        n_farmers, n_others = gen1.get(False, 0), gen1.get(True, 0)
+        # someone who is not a farmer and in no household has nothing to be a member of: not migrated (9 Dec 2026)
+        alone = self.one("""
+            SELECT count(DISTINCT g.odoo_id) FROM h_gen1 g JOIN h_farmer_unit u ON u.farmer_id = g.odoo_id
+             WHERE g.kind = 'farmer' AND g.ruled_out AND NOT EXISTS (SELECT 1 FROM h_household_unit h WHERE h.key = u.key)""")
+        n_farmers, n_others = gen1.get(False, 0), gen1.get(True, 0) - alone
         self.all_of(RECONCILIATION, PEOPLE[0], farmers + members, n_farmers + n_others, record_type="person")
         self.all_of(RECONCILIATION, PEOPLE[1], farmers, n_farmers, record_type="person")
         self.all_of(RECONCILIATION, PEOPLE[2], members, n_others, record_type="person")

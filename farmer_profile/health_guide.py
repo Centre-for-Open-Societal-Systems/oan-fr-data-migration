@@ -76,18 +76,20 @@ GUIDE = {
         "Run migrate with --all: at its end it sets them inactive. If they stay, see 'Conflicts not settled' on the sheet Run "
         "health."),
     "Made for lone farmers": (
-        "In Gen2 every farmer needs a household. The migration makes one for a farmer who has none in Gen1.", ""),
+        "The households the migration makes: one for a farmer who has none in Gen1 and is marked household head. A farmer "
+        "in none who is not marked head gets no household (decided 9 Dec 2026).", ""),
     "People: in Gen2 once, as a Farmer or a household member": (
         "Every active person in Gen1, against Gen2's Farmer records and the household member records of the people who "
         "are not farmers. It is not Farmers plus Members: most farmers have both records. It shows that every person "
-        "arrived, whichever record they became.",
+        "arrived, whichever record they became. Someone who is not a farmer and in no household is not counted: they "
+        "are not migrated.",
         "Look at the two lines below it, and at the sheet Reconciliation for farmers and members."),
     "Farmers (a farmer: yes): Farmer records": (
         "The people whose answer to 'Are you a farmer?' is yes in Gen1 (an empty answer is not a yes), against the Farmer records in Gen2.",
         "Look at the farmer rows of the sheet Reconciliation: they show where the rest are."),
     "Not farmers (a farmer: no or not answered): household members only": (
         "The people who answered no to 'Are you a farmer?' in Gen1, or did not answer. They have a household member record in Gen2 and no "
-        "Farmer record.", "Look at the member rows of the sheet Reconciliation: they show where the rest are."),
+        "Farmer record. Those in no household are not counted: they have nothing to be a member of, and are not migrated.", "Look at the member rows of the sheet Reconciliation: they show where the rest are."),
     "Farmer records of people who are not farmers": (
         "Farmer records in Gen2 whose 'Is a farmer' is no. The migration makes none: someone who is not a farmer is a "
         "household member only.", "Find out how they got there before signing off."),

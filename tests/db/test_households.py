@@ -57,3 +57,30 @@ def test_a_household_with_someone_who_is_not_a_farmer_is_compared_and_not_loaded
     assert world.counts() == n
     assert world.one("SELECT count(*) FROM migration.change WHERE run_id = (SELECT max(run_id) FROM migration.run)") == 0
     assert set(world.progress().values()) == {"LOADED"}
+
+
+def test_only_a_lone_farmer_marked_household_head_gets_a_household(world):
+    """Decided 9 Dec 2026: a farmer in no household who is not marked household head has none in Gen2; someone alone
+    who is not a farmer is not migrated. verify passes, and a rerun changes nothing."""
+    world.farmers(4)
+    world.source("UPDATE res_partner SET hh_is_household_head = 'no' WHERE id = 2")
+    world.source("UPDATE res_partner SET hh_is_household_head = NULL WHERE id = 3")
+    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 4")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.one("SELECT count(*) FROM g2p_register_households") == 1  # farmer 1's
+    assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE link_internal_record_id IS NULL") == 2
+    assert world.one("SELECT count(*) FROM g2p_register_household_members") == 1
+    assert world.one("SELECT count(*) FROM g2p_register_lands") == 6  # farmers 1, 2 and 3: two each
+    n = world.counts()
+    code, out = world.verify()
+    assert code == 0, out[-3000:]
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.counts() == n
+    assert world.one("SELECT count(*) FROM migration.change WHERE run_id = (SELECT max(run_id) FROM migration.run)") == 0
+    # marked head since: the next run gives the household
+    world.source("UPDATE res_partner SET hh_is_household_head = 'yes' WHERE id = 2")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE link_internal_record_id IS NULL") == 1

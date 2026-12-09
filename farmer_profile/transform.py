@@ -33,6 +33,11 @@ FAYDA = re.compile(r"^([0-9]{12}|[0-9]{16})$")
 MASK = "*" * 12
 # Farmer profile's states whose farmer is ACTIVE in Gen2: approved, or approved with a change asked for since
 ACTIVE_STATES = {"approved", "update_requested"}
+# In no household in farmer profile (decided 9 Dec 2026): only a farmer marked household head gets one of their own
+NO_HOUSEHOLD = ("in no household in farmer profile, and not marked household head: no household in Gen2 (a Farmer "
+                "record without one; Gen2 asks for one when the farmer is next registered or approved)")
+ALONE_NOT_A_FARMER = ("not a farmer, and in no household in farmer profile: not migrated (a household member needs a "
+                      "household)")
 # Archived in farmer profile: Gen2's own status for it (decided 8 Dec 2026)
 ARCHIVED = ("ARCHIVED", "Archived in farmer profile")
 # A farmer in this state (not disabled) is a draft: Gen2's register has no draft status, so a draft farmer is
@@ -354,21 +359,31 @@ class Transformer:
                 self.issue("check", _entity(fid, farmers), fid, "household", ", ".join(map(str, gids)),
                            "in several households in farmer profile: linked to the lowest household id")
         for fid, person in people.items():
-            if fid not in farmers:
+            alone = fid not in household_of
+            if fid not in farmers and not alone:
                 self.issue("check", "household_member", fid, "is_farmer", person["is_farmer"],
                            "not a farmer in farmer profile: a household member only, no Farmer record")
-                if clean_farmer_id(person["farmer_id"]):
-                    self.issue("dropped", "household_member", fid, "farmer_id", None, "not a farmer: no Farmer record "
-                               "to carry the Farmer ID (its number stays reserved in Gen2's ID generator)")
-            if fid not in household_of:
+            if fid not in farmers and clean_farmer_id(person["farmer_id"]):
+                self.issue("dropped", "household_member", fid, "farmer_id", None, "not a farmer: no Farmer record "
+                           "to carry the Farmer ID (its number stays reserved in Gen2's ID generator)")
+            if not alone:
+                continue
+            # In no household in farmer profile (decided 9 Dec 2026): a farmer marked household head gets a household
+            # of their own, as its head; a farmer who is not gets none (a Farmer record without a household); someone
+            # who is not a farmer has nothing to be a member of, and is not migrated
+            if fid in farmers and C.yes_no(person["hh_is_household_head"]) is True:
                 household_of[fid] = record_id("household", f"solo-{fid}")
                 members_of[f"solo-{fid}"] = [{"id": f"solo-{fid}", "household_id": f"solo-{fid}", "farmer_id": fid,
                                               "kinds": "Head"}]
-                self.issue("check", _entity(fid, farmers), fid, "household", None,
-                           "in no household in farmer profile: given a household of their own, as its head")
-                if C.yes_no(person["hh_is_household_head"]) is False:
-                    self.issue("check", _entity(fid, farmers), fid, "hh_is_household_head", person["hh_is_household_head"],
-                               "marked as not the household head, but in no household: is the head of the one given")
+                self.issue("check", "farmer", fid, "household", None,
+                           "in no household in farmer profile, and marked household head: given a household of their "
+                           "own, as its head")
+            elif fid in farmers:
+                household_of[fid] = None
+                self.issue("check", "farmer", fid, "household", person["hh_is_household_head"],
+                           NO_HOUSEHOLD)
+            else:
+                self.issue("skipped", "household_member", fid, "household", None, ALONE_NOT_A_FARMER)
 
         for gid, memberships in members_of.items():
             self.household(gid, groups.get(gid), memberships, people, ids, details)

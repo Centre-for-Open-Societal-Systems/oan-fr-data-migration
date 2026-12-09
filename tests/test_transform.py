@@ -30,7 +30,7 @@ def farmer(id_, **kw):
         "access_to_machinery irrigation_types has_finance_access is_member_of_primary_cooperative primary_cooperative "
         "is_member_of_cooperative_union cooperative_union is_member_in_farmer_cluster role_in_farmer_cluster "
         "primary_commodity".split())
-    row.update(id=id_, is_farmer="yes", given_name="Abebe", family_name="Kebede", gf_name_eng="Tola", gender="male",
+    row.update(id=id_, is_farmer="yes", hh_is_household_head="yes", given_name="Abebe", family_name="Kebede", gf_name_eng="Tola", gender="male",
                birthdate=date(1980, 1, 1), state="approved", create_date=datetime(2025, 1, 1),
                write_date=datetime(2025, 2, 1))
     row.update(kw)
@@ -834,3 +834,35 @@ def test_every_pack_unit_maps_to_itself(models, pack_root):
     for code, node in geo.nodes.items():
         if node["level_mnemonic"] in ("region", "zone", "woreda", "kebele"):
             assert geo.pcode(node["level_mnemonic"], code) == code
+
+
+def test_only_a_farmer_marked_household_head_gets_a_household_of_their_own(transformer):
+    """Decided 9 Dec 2026: in no household in farmer profile, a farmer marked household head gets a household of
+    their own; a farmer who is not gets none (a Farmer record without one); someone who is not a farmer is not
+    migrated."""
+    from farmer_profile.transform import ALONE_NOT_A_FARMER, NO_HOUSEHOLD, record_id
+    out = transformer(data([farmer(1), farmer(2, hh_is_household_head="no"), farmer(3, hh_is_household_head=None),
+                            farmer(4, is_farmer="no")], phones=[phone(1, 2, "0911000002", "primary")],
+                           lands=[land(1, 2)], crops=[crop(1, 2, "Teff")]))
+    assert [h["internal_record_id"] for h in out.households] == [record_id("household", "solo-1")]
+    assert [m["internal_record_id"] for m in out.members] == [record_id("member", "solo-1")]
+    links = {f["internal_record_id"]: f["link_internal_record_id"] for f in out.farmers}
+    assert links == {record_id("farmer", 1): record_id("household", "solo-1"), record_id("farmer", 2): None,
+                     record_id("farmer", 3): None}
+    # the farmer without a household keeps their records
+    assert [r["link_internal_record_id"] for r in out.phones + out.lands + out.crops] == [record_id("farmer", 2)] * 3
+    got = {(i.severity, i.entity, i.odoo_id, i.reason) for i in out.issues if i.field == "household"}
+    assert ("check", "farmer", 2, NO_HOUSEHOLD) in got and ("check", "farmer", 3, NO_HOUSEHOLD) in got
+    assert ("skipped", "household_member", 4, ALONE_NOT_A_FARMER) in got
+
+
+def test_a_farmer_in_a_household_keeps_it_whatever_the_head_mark(transformer):
+    memberships = [{"id": 11, "household_id": 9, "farmer_id": 1, "kinds": "Head"},
+                   {"id": 12, "household_id": 9, "farmer_id": 2, "kinds": "Son"}]
+    households = [{"id": 9, "name": "hh", "create_date": datetime(2025, 1, 1), "write_date": datetime(2025, 1, 1),
+                   "creator": "clerk"}]
+    out = transformer(data([farmer(1), farmer(2, hh_is_household_head="no")], households=households,
+                           memberships=memberships))
+    from farmer_profile.transform import record_id
+    assert {f["link_internal_record_id"] for f in out.farmers} == {record_id("household", 9)}
+    assert len(out.members) == 2
