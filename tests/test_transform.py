@@ -287,7 +287,7 @@ def test_crop_disease_codes(transformer):
     assert [c["disease_type"] for c in out.crops] == \
         [["stem_rust"], ["grey_leaf_spot", "mlnd"], ["smudge"], ["leaf_rust"], ["AGENT_OTHER"]]
     assert [(i.severity, i.value, i.reason) for i in out.issues if i.field == "illness_type"] == [
-        ("check", "Something new", "no Gen2 code for the value: written as Other (AGENT_OTHER)")]
+        ("check", "Something new", "no Gen2 code for the value: added as Other (AGENT_OTHER)")]
 
 
 def test_the_main_income_is_the_first_by_the_mapping_sheets_priority(transformer):
@@ -321,8 +321,8 @@ def test_means_of_acquisition_allocation_is_not_guessed(transformer):
         [("dropped", "land", 1, "allocation"), ("dropped", "land", 2, "land_redistribution")]
 
 
-def test_values_written_as_other_are_reported(transformer):
-    from farmer_profile.transform import WRITTEN_AS_OTHER
+def test_values_added_as_other_are_reported(transformer):
+    from farmer_profile.transform import ADDED_AS_OTHER
     out = transformer(data([farmer(1)], lands=[land(1, 1)], crops=[crop(1, 1, "Teff", "Something new"),
                                                                    crop(2, 1, "Maize", "Smudge")],
                            incomes=[{"partner_id": 1, "name": "Crop Production"}, {"partner_id": 1, "name": "Shop"},
@@ -331,7 +331,7 @@ def test_values_written_as_other_are_reported(transformer):
     # Shop is in Master Data since openg2p-data PR 94; Bee keeping is not
     assert f["income_sources"] == ["crop", "shop", "other"] and f["source_of_income_other"] == "Bee keeping"
     assert f["source_of_income"] == "crop"
-    other = [(i.severity, i.entity, i.field, i.value) for i in out.issues if i.reason.startswith(WRITTEN_AS_OTHER)]
+    other = [(i.severity, i.entity, i.field, i.value) for i in out.issues if i.reason.startswith(ADDED_AS_OTHER)]
     # Others is a Gen1 answer of its own, and Smudge has a code of its own: not counted
     assert other == [("check", "farmer", "hh_income", "Bee keeping"), ("check", "crop", "illness_type", "Something new")]
     assert not [i for i in out.issues if i.reason == "no registry code for this value"]

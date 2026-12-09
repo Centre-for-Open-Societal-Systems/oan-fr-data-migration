@@ -215,7 +215,7 @@ def test_required_fields(world):
     assert world.rows("SELECT 1 FROM migration_report.measure WHERE split_value = 'gender' AND metric LIKE 'Required%'") == []
 
 
-def test_values_written_as_other(world):
+def test_values_added_as_other(world):
     world.farmers(2)
     world.source("INSERT INTO g2p_hh_income VALUES (1, 'Crop Production'), (2, 'Bee keeping')")
     world.source("INSERT INTO g2p_hh_income_res_partner_rel VALUES (1, 1), (1, 2)")
@@ -225,8 +225,8 @@ def test_values_written_as_other(world):
     world.source("INSERT INTO g2p_crop_information_g2p_illness_type_rel VALUES (1, 1)")
     world.migrate()
     world.health()
-    metric = "Written as Other: Gen2 has no code for the value"
-    assert world.measured(metric, "", None) == (2, None, "AMBER")
+    metric = "Added as Other: Gen2 has no code for the value"
+    assert world.measured(metric, "", None)[0] == 2 and world.measured(metric, "", None)[2] == "INFO"
     assert world.measured(metric, "farmer", "hh_income")[0] == 1
     assert world.measured(metric, "crop", "illness_type")[0] == 1
     assert world.rows("SELECT 1 FROM migration_report.measure WHERE metric LIKE 'Left empty: no Gen2 code%%' "
@@ -263,13 +263,42 @@ def test_people_who_are_not_farmers_are_household_members_only(world):
     assert world.measured("Farmer records of people who are not farmers", "farmer")[::2] == (0, "GREEN")
     assert groups(world, "farmer") == {"loaded": 2, "out_of_scope": 2}
     assert groups(world, "phone") == {"loaded": 2, "out_of_scope": 2}
-    assert groups(world, "land") == {"loaded": 4, "left_out": 4}
+    # what Gen2 keeps on a Farmer record is not expected for someone who is not a farmer (#69): the load skips it
+    # and says so, and the health report does not count it as left out
+    assert groups(world, "land") == {"loaded": 4, "out_of_scope": 4}
     assert world.measured("Lands and crops left out: not a farmer")[0] == 4
     assert world.measured("Values lost without a reason", "member")[::2] == (0, "GREEN")
     # a Farmer record of someone who is not a farmer blocks sign-off
     world.rows("UPDATE g2p_register_farmers SET is_farmer = false WHERE internal_record_id = %s", record_id("farmer", 3))
     world.health()
     assert world.measured("Farmer records of people who are not farmers", "farmer")[::2] == (1, "RED")
+
+
+def test_what_gen2_keeps_on_a_farmer_is_not_expected_for_someone_who_is_not_one(world):
+    """#69: the load skips the lands, crops, livestock, farm inputs and membership answers of a person who is not a
+    farmer, and says so. The health report does not count those as left out: they are out of scope, with the reason."""
+    world.farmers(3)
+    world.household(900, 1, 2, 3)
+    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 3")
+    world.source("INSERT INTO g2p_crop VALUES (621, 'Maize') ON CONFLICT DO NOTHING")  # another test may have it
+    for person in (1, 3):  # a farmer and someone who is not one, each with one of everything
+        world.source("INSERT INTO g2p_crop_information (id, partner_id, crop) VALUES (%s, %s, 621)" % (700 + person, person))
+        world.source("INSERT INTO g2p_livestock_information (id, partner_id, livestock_type) VALUES (%s, %s, 1)" % (700 + person, person))
+        world.source("UPDATE res_partner SET do_you_use_fertilizer = 'yes', amount_fertilizer_utilized = 2.5, "
+                     "is_member_of_primary_cooperative = 'yes', primary_cooperatives = 1 WHERE id = %s" % person)
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    # the load skipped the person's records and reported each skip
+    skipped = {e for (e,) in world.rows("SELECT DISTINCT entity FROM migration.issue WHERE severity = 'skipped'")}
+    assert {"crop", "livestock", "membership"} <= skipped, skipped
+    world.health()
+    for kind in ("land", "crop", "livestock", "farm_inputs", "membership"):
+        found = groups(world, kind)
+        assert found.get("out_of_scope") and found.get("loaded") and "left_out" not in found, (kind, found)
+    reasons = {(k, r) for k, r in world.rows("SELECT record_type, split_value FROM migration_report.measure WHERE "
+                                             "metric = 'Out of scope, by reason' AND split_by = 'Why'")}
+    for kind in ("land", "crop", "livestock", "farm_inputs", "membership"):
+        assert any(k == kind and "Not a farmer in Gen1" in r for k, r in reasons), (kind, reasons)
 
 
 def test_no_personal_data(world):
@@ -446,7 +475,7 @@ def test_the_overview_counts_checks(world):
     ws = workbook(world)["Overview"]
     rows = {r[0].value: [c.value for c in r] for r in ws.iter_rows() if r[0].value in (
         "Reconciliation", "Run health", "Quality", "IDs", "Total")}
-    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 49, "Run health": 10, "Quality": 35, "IDs": 23, "Total": 117}
+    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 49, "Run health": 10, "Quality": 34, "IDs": 23, "Total": 116}
     for v in rows.values():
         assert sum(v[2:6]) == v[6]
 
