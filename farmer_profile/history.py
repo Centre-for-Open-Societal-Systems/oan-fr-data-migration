@@ -497,6 +497,8 @@ def finished(transformer, data) -> dict:
     prepared = load.prepare(transformer(data))
     out = {}
     for table, (names, values) in prepared.items():
+        if table not in TABLES.values():  # a draft farmer's rows (the farmer intake form): no history, it is no record yet
+            continue
         register = next(m for m, t in TABLES.items() if t == table)
         for v in values:
             row = {n: _plain(x) for n, x in zip(names, v)}

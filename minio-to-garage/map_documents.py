@@ -292,6 +292,9 @@ def gen2_ids(dst):
                                    "WHERE kind IN ('farmer', 'land')")}
     fr = {r["internal_record_id"]: r["functional_record_id"]
           for r in rows(dst, "SELECT internal_record_id, functional_record_id FROM g2p_register_farmers")}
+    # a draft farmer is in the farmer intake form (no Farmer ID) until its submission is approved in Gen2
+    for r in rows(dst, "SELECT internal_record_id, functional_record_id FROM g2p_intake_form_farmers"):
+        fr.setdefault(r["internal_record_id"], r["functional_record_id"])
     return migrated, fr
 
 
@@ -301,6 +304,12 @@ def gen2_slots(dst):
     for r in rows(dst, "SELECT internal_record_id, document_id, label FROM g2p_register_section_documents "
                        "WHERE section_id = %s", (SECTION,)):
         have[(r["internal_record_id"], r["document_id"])] = r["label"]
+        used[r["internal_record_id"]].add(r["label"])
+    # a draft farmer's documents are on its submission: the farmer is the one in that submission
+    for r in rows(dst, "SELECT f.internal_record_id, d.document_id, d.label FROM g2p_intake_section_documents d "
+                       "JOIN g2p_intake_form_farmers f ON f.submission_id = d.submission_id WHERE d.section_id = %s",
+                  (SECTION,)):
+        have.setdefault((r["internal_record_id"], r["document_id"]), r["label"])
         used[r["internal_record_id"]].add(r["label"])
     return have, used
 
@@ -496,13 +505,19 @@ def link(cur, r):
                    ON CONFLICT (document_id) DO NOTHING""",
                 (doc, r["garage_key"], r["garage_bucket"], r["file_name"] or r["garage_key"],
                  r.get("_created_by") or MIGRATION_USER, r.get("_created_at")))
+    # a draft farmer, and its lands, are in the farmer intake form: the record is where the registry has it
+    # (the register, once its submission was approved in Gen2)
+    entity_table = "g2p_register_lands" if r["entity"] == "land" else "g2p_register_farmers"
+    cur.execute(f"SELECT 1 FROM {entity_table} WHERE internal_record_id = %s", (r["gen2_internal_record_id"],))
+    in_register = cur.fetchone() is not None
     if r["entity"] == "land":
-        cur.execute("""UPDATE g2p_register_lands SET certificate_storage_id = %s, certificate_provided = true
+        table = "g2p_register_lands" if in_register else "g2p_intake_form_lands"
+        cur.execute(f"""UPDATE {table} SET certificate_storage_id = %s, certificate_provided = true
                         WHERE internal_record_id = %s AND (certificate_storage_id IS NULL OR certificate_storage_id = %s)""",
                     (doc, r["gen2_internal_record_id"], doc))
         if cur.rowcount == 0:
             r.update(status="kept_gen2", note="the Gen2 land already has another certificate: kept, not replaced")
-    else:
+    elif in_register:
         cur.execute("""SELECT document_id FROM g2p_register_section_documents
                         WHERE internal_record_id = %s AND section_id = %s AND label = %s""",
                     (r["gen2_internal_record_id"], SECTION, r["label"]))
@@ -513,6 +528,23 @@ def link(cur, r):
         cur.execute("""INSERT INTO g2p_register_section_documents (internal_record_id, document_id, section_id, label)
                        VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING""",
                     (r["gen2_internal_record_id"], doc, SECTION, r["label"]))
+    else:  # on the draft farmer's submission, which Gen2 copies to the farmer when it is approved
+        cur.execute("SELECT submission_id FROM g2p_intake_form_farmers WHERE internal_record_id = %s",
+                    (r["gen2_internal_record_id"],))
+        submission = cur.fetchone()
+        if submission is None:
+            r.update(status="not_migrated", note="the farmer is in neither the register nor the farmer intake form")
+            return
+        cur.execute("""SELECT document_id FROM g2p_intake_section_documents
+                        WHERE submission_id = %s AND section_id = %s AND label = %s""",
+                    (submission[0], SECTION, r["label"]))
+        taken = cur.fetchone()
+        if taken and taken[0] != doc:
+            r.update(status="slot_taken", note=f"slot {r['label']} already holds Gen2 document {taken[0]}")
+            return
+        cur.execute("""INSERT INTO g2p_intake_section_documents (submission_id, document_id, section_id, label)
+                       VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                    (submission[0], doc, SECTION, r["label"]))
 
 
 def cmd_apply(args):
@@ -580,6 +612,16 @@ def cmd_validate(args):
         dst, "SELECT internal_record_id, document_id, label FROM g2p_register_section_documents "
              "WHERE section_id = %s AND internal_record_id = ANY(%s)",
         (SECTION, [r["gen2_internal_record_id"] for r in sample if r["entity"] == "farmer"]))}
+    # the draft farmers' (the farmer intake form): lands in its lands table, documents on its submission
+    for r in rows(dst, "SELECT internal_record_id, certificate_storage_id FROM g2p_intake_form_lands "
+                       "WHERE internal_record_id = ANY(%s)",
+                  ([r["gen2_internal_record_id"] for r in sample if r["entity"] == "land"],)):
+        lands.setdefault(r["internal_record_id"], r["certificate_storage_id"])
+    for r in rows(dst, "SELECT f.internal_record_id, d.document_id, d.label FROM g2p_intake_section_documents d "
+                       "JOIN g2p_intake_form_farmers f ON f.submission_id = d.submission_id "
+                       "WHERE d.section_id = %s AND f.internal_record_id = ANY(%s)",
+                  (SECTION, [r["gen2_internal_record_id"] for r in sample if r["entity"] == "farmer"])):
+        sections.setdefault((r["internal_record_id"], r["document_id"]), r["label"])
 
     def check(r):
         problems = []

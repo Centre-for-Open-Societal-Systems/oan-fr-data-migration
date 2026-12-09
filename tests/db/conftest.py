@@ -21,6 +21,8 @@ TEST_PG = os.environ.get("TEST_PG")
 TABLES = ["households", "farmers", "household_members", "farmer_phones", "lands", "crops", "livestocks", "farm_inputs",
           "membership_details"]
 QUEUES = ["g2p_functional_id_generation_queue", "g2p_completion_score_computation_queue"]
+# The farmer intake form's tables: where a draft farmer goes
+INTAKE = [f"g2p_intake_form_{t}" for t in TABLES] + ["g2p_intake_form_submissions"]
 
 
 def pytest_collection_modifyitems(items):
@@ -58,6 +60,12 @@ def databases(models):
           dedup_threshold_score, completion_score_required, outgest_applicable, requires_registrant_authentication)
         VALUES ('r-f', 'Farmer', 'Farmers', '', 1, true, 'REGISTER', false, false, 0, false, false, false),
                ('r-h', 'Household', 'Households', '', 2, true, 'REGISTER', false, false, 0, false, false, false)""")
+    # the farmer intake form the draft farmers' submissions name (the registry's metadata brings it)
+    from farmer_profile.transform import INTAKE_FORM_ID, INTAKE_REGISTER_ID
+    reg.cursor().execute(
+        "INSERT INTO g2p_intake_form_definitions (form_id, register_id, form_mnemonic, form_description, "
+        "number_of_verifications, used_only_in_ingestion_pipeline) VALUES (%s, %s, 'farmer_ingestion_intake', "
+        "'Farmer Ingestion Intake', 1, true)", (INTAKE_FORM_ID, INTAKE_REGISTER_ID))
     connect("gen1_test").cursor().execute((HERE / "gen1.sql").read_text())
     # the ID generator's pool, as the generator makes it (id_generator/models.py)
     connect("idgen_test").cursor().execute("""
@@ -95,7 +103,7 @@ class World:
         cur.execute("INSERT INTO ir_config_parameter (key, value) VALUES ('database.uuid', 'gen1-uuid')")
         cur = self.gen2.cursor()
         cur.execute("TRUNCATE " + ", ".join([f"g2p_register_{t}" for t in TABLES]
-                                            + [f"g2p_register_history_{t}" for t in TABLES] + QUEUES))
+                                            + [f"g2p_register_history_{t}" for t in TABLES] + INTAKE + QUEUES))
         cur.execute("DROP SCHEMA IF EXISTS migration CASCADE; DROP SCHEMA IF EXISTS migration_report CASCADE")
         cur.execute("DELETE FROM g2p_register_sections")
         self.idgen.cursor().execute("TRUNCATE id_pool_farmer")
@@ -225,7 +233,8 @@ class World:
 
     def unlinked(self):
         """Registry records without their migrated_record row, and the other way round."""
-        every = " UNION ALL ".join(f"SELECT internal_record_id AS id FROM g2p_register_{t}" for t in TABLES)
+        every = " UNION ALL ".join(f"SELECT internal_record_id AS id FROM g2p_{where}_{t}"  # a draft farmer is in the intake form
+                                   for t in TABLES for where in ("register", "intake_form"))
         return (self.rows(f"SELECT id FROM ({every}) r WHERE id NOT IN (SELECT gen2_id FROM migration.migrated_record)"),
                 self.rows(f"SELECT kind, odoo_id FROM migration.migrated_record WHERE gen2_id NOT IN ({every})"))
 

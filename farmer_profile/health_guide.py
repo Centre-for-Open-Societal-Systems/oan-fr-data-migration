@@ -127,6 +127,9 @@ GUIDE = {
         "How many records later loads added to households already in Gen2, such as a new phone or land.", ""),
     "Records kept in Gen2 by a person's decision": (
         "Records that are no longer in Gen1, which a person decided to keep as they are in Gen2 (migrate --resolve).", ""),
+    "Farmer drafts in the farmer intake form (no number until approved)": (
+        "Farmers who were drafts in Gen1. They are submissions in Gen2's farmer intake form, not register records, and "
+        "have no Farmer ID: Gen2 gives one when the submission is approved.", ""),
     "Farmer numbers copied from Gen1": ("These farmers had a number (FR-...) in Gen1 and have the same one in Gen2.", ""),
     "Farmer numbers: none in Gen1, none given": (
         "These farmers had no number in Gen1. The migration does not ask Gen2 for one, so they have none in Gen2 either.",
@@ -330,8 +333,9 @@ GUIDE = {
         "If one group is far below the others, look for a cause they share, such as a region missing from Master Data."),
     # -- Summary
     "Farmers in Gen1": (
-        "How many farmers Gen1 has now, without those out of scope (archived, or someone who is not a farmer). "
-        "This is the number the next three add up to.", ""),
+        "How many farmers Gen1 has now: active registrants who are farmers, with drafts, rejected and disabled ones. Left out: "
+        "archived farmers, people who are not farmers, and farmers the migration has since set inactive. This is the number "
+        "the next three add up to.", ""),
     "Farmers migrated fully": (
         "Farmers in Gen2 with nothing left out: no value of the farmer, or of their phones, lands, crops, livestock, "
         "farm inputs or membership, was left out.", ""),
@@ -343,8 +347,8 @@ GUIDE = {
     "Farmers not migrated": (
         "Farmers who are not in Gen2: their household failed to load, is a conflict, changed in Gen1 since, was not reached "
         "yet, or is not explained. The split says which.", "See the sheet Reconciliation and 'Households that failed to load'."),
-    "Households in Gen1": ("How many households Gen1 has now, without those out of scope. Farmers on their own are not "
-                           "households in Gen1: Gen2 makes one for each.", ""),
+    "Households in Gen1": ("How many households Gen1 has now with a registrant in them, without those the migration has since "
+                           "set inactive. Farmers on their own are not households in Gen1: Gen2 makes one for each.", ""),
     "Households migrated fully": ("Households in Gen2 with nothing left out, for the household or for any of its farmers.", ""),
     "Households migrated partially": (
         "Households in Gen2 where a value was left out for the household or for one of its farmers, for a recorded reason.", ""),
@@ -354,6 +358,23 @@ GUIDE = {
     "Why farmers are migrated partially": (
         "The most common reasons a value was left out, with how many farmers have it: the record, the field, and the reason. "
         "A farmer with two values left out for one reason counts once.", ""),
+    "Farmers migrated into the register": (
+        "Of the farmers in Gen2: the ones that are register records. Approved farmers are ACTIVE; rejected and disabled "
+        "ones are INACTIVE.", ""),
+    "Farmers migrated as drafts into the farmer intake form": (
+        "Of the farmers in Gen2: Gen1 drafts. They are submissions of the farmer intake form, not register records: staff "
+        "approve each one in Gen2, which issues its Farmer ID.", ""),
+    "Drafts that had a Gen1 Farmer ID, not carried over": (
+        "Of those drafts, how many had a Farmer ID in Gen1. Gen2 issues a new one on approval; the Gen1 number stays "
+        "reserved and is in the submission's remarks.", ""),
+    "People who are not farmers: household members only": (
+        "People Gen1 has as not a farmer (answered no). They are in Gen2 as household members, with no Farmer record, and "
+        "are not among the farmers above.", "They are checked on the sheet Reconciliation: 'Not farmers'."),
+    "Households with no one in them": (
+        "Active households in Gen1 with no current member. The migration does not load them: there is nobody to carry.", ""),
+    "Households with people in them, none a registrant": (
+        "Active households whose people are none of them registrants. The migration starts from registrants, so it does "
+        "not reach them.", "Ask the Gen1 team whether these people should be in Gen2."),
 }
 
 # The first metric of each area, in the order above

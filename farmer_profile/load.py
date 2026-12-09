@@ -8,7 +8,8 @@ record. The finished row is read back off the object. Nothing touches the
 database.
 
 The rows then go in with SQL: COPY into a temporary table, then one
-INSERT ... SELECT ... ON CONFLICT (internal_record_id) DO NOTHING per table.
+INSERT ... SELECT ... ON CONFLICT (the table's key) DO NOTHING per table: internal_record_id for a register
+table, (submission_id, internal_record_id) for an intake form's, submission_id for the submissions.
 That is fast, and a record already there is left alone, so a rerun only adds
 what is missing. write() runs it on the target in one transaction per batch;
 SqlFile writes the same statements to a file, to be reviewed and run with psql.
@@ -44,7 +45,11 @@ class Prepared:
         return self.tables.items()
 
     def ids(self, table):
+        if table not in self.tables:  # a batch has no draft farmer's rows, or no register rows
+            return []
         columns, rows = self.tables[table]
+        if "internal_record_id" not in columns:  # the intake form's submissions have only a submission_id
+            return []
         i = columns.index("internal_record_id")
         return [r[i] for r in rows]
 
@@ -53,11 +58,37 @@ class SchemaMismatch(Exception):
     """The migration and the registry disagree on a table's columns: no record's fault."""
 
 
+SUBMISSIONS = "g2p_intake_form_submissions"
+INTAKE_PREFIX = "g2p_intake_form_"
+
+
+def _model(mnemonic, intake):
+    if mnemonic == "Submission":
+        return importlib.import_module("openg2p_registry_core.models.g2p_intake_form").G2PIntakeFormSubmission
+    return getattr(_models(), f"G2P{'IntakeForm' if intake else 'Register'}{mnemonic}")
+
+
+def conflict_columns(table) -> tuple:
+    """The columns that identify a row of the table: what ON CONFLICT names."""
+    if table == SUBMISSIONS:
+        return ("submission_id",)
+    if table.startswith(INTAKE_PREFIX):
+        return ("submission_id", "internal_record_id")
+    return ("internal_record_id",)
+
+
+def register_twin(table):
+    """The register table an intake table feeds (a record approved in Gen2 is in it, with the same id)."""
+    if table != SUBMISSIONS and table.startswith(INTAKE_PREFIX):
+        return "g2p_register_" + table[len(INTAKE_PREFIX):]
+    return None
+
+
 @functools.lru_cache(maxsize=None)
-def _plan(mnemonic):
-    """How to finish a register's rows: worked out once per process."""
+def _plan(mnemonic, intake=False):
+    """How to finish a register's (or an intake form's) rows: worked out once per process."""
     configure_mappers()  # core registers its hooks when the mappers are configured
-    cls = getattr(_models(), f"G2PRegister{mnemonic}")
+    cls = _model(mnemonic, intake)
     mapper = sa_inspect(cls)
     table = cls.__table__
     key_of = {prop.columns[0].name: prop.key for prop in mapper.column_attrs if prop.columns[0].table is table}
@@ -69,8 +100,11 @@ def _plan(mnemonic):
 
 def prepare(result) -> Prepared:
     out = Prepared()
-    for mnemonic, rows in result.tables():
-        cls, mapper, table, key_of, names, defaults = _plan(mnemonic)
+    for mnemonic, rows, intake in ([(m, r, False) for m, r in result.tables()]
+                                   + [(m, r, True) for m, r in result.intake_tables()]):
+        if intake and not rows:  # most batches have no draft farmer
+            continue
+        cls, mapper, table, key_of, names, defaults = _plan(mnemonic, intake)
         finished = []
         for row in rows:
             unknown = set(row) - set(names)
@@ -100,15 +134,30 @@ def merge(several) -> Prepared:
     return out
 
 
+def check_intake_form(engine):
+    """The farmer intake form the draft farmers' submissions name must be in the registry: raises
+    SchemaMismatch when it is not (the registry's metadata is not loaded, or is another version)."""
+    from .transform import INTAKE_FORM_ID, INTAKE_REGISTER_ID
+    with engine.connect() as conn:
+        found = conn.exec_driver_sql(
+            "SELECT 1 FROM g2p_intake_form_definitions WHERE form_id = %s AND register_id = %s",
+            (INTAKE_FORM_ID, INTAKE_REGISTER_ID)).first()
+    if not found:
+        raise SchemaMismatch(f"the registry has no intake form {INTAKE_FORM_ID} for register {INTAKE_REGISTER_ID}: "
+                             "the draft farmers have nowhere to go")
+
+
 def existing_ids(engine, prepared: Prepared) -> set:
     """The ids of the batch's records the registry has already (read only)."""
     found = set()
     with engine.connect() as conn:
         for table, _ in prepared.items():
             ids = prepared.ids(table)
-            if ids:
-                found.update(conn.exec_driver_sql(
-                    f'SELECT internal_record_id FROM "{table}" WHERE internal_record_id = ANY(%s)', (ids,)).scalars())
+            # an intake row may be in the register as well: the submission was approved in Gen2
+            for where in (table, register_twin(table)):
+                if ids and where:
+                    found.update(conn.exec_driver_sql(
+                        f'SELECT internal_record_id FROM "{where}" WHERE internal_record_id = ANY(%s)', (ids,)).scalars())
     return found
 
 
@@ -149,7 +198,7 @@ def copy_sql(table, names):
 
 def insert_sql(table, names):
     return (f'INSERT INTO "{table}" ({_quoted(names)})\n  SELECT {_quoted(names)} FROM "mig_{table}"\n'
-            f'  ON CONFLICT (internal_record_id) DO NOTHING')
+            f'  ON CONFLICT ({', '.join(conflict_columns(table))}) DO NOTHING')
 
 
 def write(engine, prepared: Prepared, dry_run=False, before=None, after=None) -> dict:
