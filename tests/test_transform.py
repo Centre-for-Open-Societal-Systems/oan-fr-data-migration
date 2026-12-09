@@ -181,8 +181,8 @@ def test_only_farmers_get_a_farmer_record(transformer):
         lands=[land(31, 2)], crops=[crop(41, 2, "Teff")]))
     from farmer_profile.transform import record_id
     assert {f["internal_record_id"] for f in out.farmers} == {record_id("farmer", 1)}
-    # every person is a member: the wife in household 900, the one alone in a household of their own
-    assert len(out.households) == 2 and len(out.members) == 4
+    # everyone in household 900 is a member; the one alone, not a farmer, has nothing to be a member of (9 Dec 2026)
+    assert len(out.households) == 1 and len(out.members) == 3
     wife_row = next(m for m in out.members if m["internal_record_id"] == record_id("member", 12))
     assert wife_row["foundational_id"] == "123456789012" and wife_row["marital_status"] == "married"
     assert wife_row["education_level"] == "PRIMARY" and wife_row["geo_lowest_level_value_id"] == \
@@ -193,7 +193,9 @@ def test_only_farmers_get_a_farmer_record(transformer):
     got = {(i.severity, i.entity, i.odoo_id, i.field, i.reason) for i in out.issues}
     assert ("skipped", "land", 31, "partner_id", NOT_A_FARMER) in got and ("skipped", "crop", 41, "partner_id", NOT_A_FARMER) in got
     assert {(i.entity, i.odoo_id) for i in out.issues if i.field == "is_farmer"} == \
-        {("household_member", 2), ("household_member", 3), ("household_member", 4)}
+        {("household_member", 2), ("household_member", 3)}
+    from farmer_profile.transform import ALONE_NOT_A_FARMER
+    assert ("skipped", "household_member", 4, "household", ALONE_NOT_A_FARMER) in got
     assert [(i.entity, i.odoo_id, i.value) for i in out.issues if i.field == "farmer_id"] == [("household_member", 2, None)]
     # the unreadable number is reported once, as a phone
     assert [i.odoo_id for i in out.issues if i.field == "phone_no"] == [22]

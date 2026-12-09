@@ -258,7 +258,8 @@ class State:
         # a household of their own is not marked household head: neither is a change of the unit (issue 54)
         recorded = self.records.get(unit.key, set())
         households = lambda records: {r for r in records if r[0] == "household"}  # noqa: E731
-        if owners != {unit.key} or households(recorded) != households(wanted) or not recorded <= wanted:
+        # nothing of it is live any more (it was set inactive, and is back in farmer profile): it comes in again
+        if owners != {unit.key} or not recorded or households(recorded) != households(wanted) or not recorded <= wanted:
             return {"do": "recomposed", "owners": sorted(owners)}
         return {"do": "compare", "fingerprint": fingerprint, "version": version, "status": status}
 
