@@ -155,6 +155,24 @@ def test_approved_farmer_gets_its_changes_from_approval_on(hist):
     assert code == 0, out
 
 
+def test_the_number_the_registry_adds_to_a_household_name_is_not_a_difference(hist):
+    """#68: the registry gives a household its number after the version is written, and appends it to record_name:
+    the newest version is still the record."""
+    w = hist
+    two_farmers(w)
+    assert w.migrate()[0] == 0
+    assert history(w, "apply")[0] == 0
+    assert history(w, "validate")[0] == 0
+    w.rows("UPDATE g2p_register_households SET functional_record_id = 'HH-3437416979', "
+           "record_name = record_name || ' HH-3437416979'")
+    code, out = history(w, "validate")
+    assert code == 0, out
+    # a name that really differs is still found
+    w.rows("UPDATE g2p_register_households SET record_name = 'Someone else HH-3437416979'")
+    code, out = history(w, "validate")
+    assert code != 0 and "newest_version_is_not_the_record" in out, out
+
+
 def test_households_left_out(hist):
     w = hist
     w.farmers(3)
