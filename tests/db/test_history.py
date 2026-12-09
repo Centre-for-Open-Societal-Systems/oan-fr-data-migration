@@ -282,7 +282,7 @@ def test_health_counts_the_history_itself(hist):
 def sections(w):
     """The farmer register's sections as the registry has them: each draws its own fields (<register id>.<field>)."""
     cur = w.gen2.cursor()
-    for section, fields in (("farmer_header", ["record_status"]), ("farmer_personal_details", ["first_name", "created_at", "created_by"]),
+    for section, fields in (("farmer_header", ["record_name", "record_status", "last_approved_at"]), ("farmer_personal_details", ["first_name", "created_at", "created_by"]),
                             ("farmer_registration", ["registration_date"])):
         _fill(cur, "g2p_register_sections", {"section_id": section, "register_id": "r-f", "section_register_id": "r-f",
                                               "section_mnemonic": section})
@@ -299,16 +299,19 @@ def test_a_change_is_a_change_request_in_each_section_it_changed(hist):
     w = hist
     sections(w)
     two_farmers(w)
+    # the gender is on no section of the test: a change to it is not a version
+    change(w, 9, "res.partner", 1, "write", 6, "2026-03-20 10:00", 105, [("gender", "female", "male")])
     assert w.migrate()[0] == 0
     code, out = history(w, "apply")
     assert code == 0, out
+    assert w.one("SELECT used FROM migration.gen1_change_log_line WHERE gen1_log_id = 9") == "no_section"
     farmer1 = w.one("SELECT gen2_id FROM migration.migrated_record WHERE kind = 'farmer' AND odoo_id = 1")
     changes = w.rows("""SELECT e.approved_at::text, e.section_id, e.change_request_id IS NOT NULL, e.created_at::text
                           FROM g2p_register_history_farmers e JOIN migration.history_version v USING (history_record_id)
                          WHERE e.internal_record_id = %s AND v.version = 'change' ORDER BY e.approved_at, e.section_id""",
                      farmer1)
     # the name changed in one version, the registration date in the next; each is in the section that draws it, and
-    # dated by when it was made
+    # dated by when it was made. The Summary draws the name too, but the registry writes no version of it for an edit
     assert changes == [("2026-02-01 08:00:00", "farmer_personal_details", True, "2026-02-01 08:00:00"),
                        ("2026-03-05 22:01:10", "farmer_registration", True, "2026-03-05 22:01:10")], out
     # the baseline (the record at its approval) is a snapshot, in the first section, with no change request
@@ -334,6 +337,14 @@ def test_a_change_is_a_change_request_in_each_section_it_changed(hist):
     # the history row is dated by the change, which the portal lists versions by
     assert w.one("SELECT created_at::text FROM g2p_register_history_farmers e WHERE e.internal_record_id = %s "
                  "AND e.section_id = 'farmer_personal_details'", farmer1) == "2026-02-01 08:00:00"
+    # the change request is named for the farmer, and its search text is that name then the section's values
+    name, text = w.rows("""SELECT c.record_name, p.search_text FROM g2p_register_change_requests c
+                             JOIN g2p_register_change_request_payloads p USING (change_request_id)
+                             JOIN g2p_register_history_farmers e USING (change_request_id)
+                            WHERE e.section_id = 'farmer_personal_details' AND e.internal_record_id = %s""", farmer1)[0]
+    first, last = w.rows("SELECT first_name, last_name FROM g2p_register_history_farmers WHERE internal_record_id = %s "
+                         "AND section_id = 'farmer_personal_details'", farmer1)[0]
+    assert name == f"{first} {last}" and text.startswith(name) and "Abebe1" in text
     # a list section: the changed records, each with what was done to it and the farmer it is of
     land = w.one("SELECT gen2_id FROM migration.migrated_record WHERE kind = 'land' AND odoo_id = 11")
     payload = json.loads(w.one("""SELECT p.change_payload::text FROM g2p_register_change_request_payloads p
@@ -341,6 +352,12 @@ def test_a_change_is_a_change_request_in_each_section_it_changed(hist):
                                    WHERE e.internal_record_id = %s""", land))
     assert len(payload) == 1 and payload[0]["internal_record_id"] == land and payload[0]["edit_action"] == "UPDATE"
     assert payload[0]["link_internal_record_id"] == farmer1 and float(payload[0]["land_size"]) == 1.5
+    # a list's change request is named for the farmer the records are of, its text adds the records' values
+    name, text = w.rows("""SELECT c.record_name, p.search_text FROM g2p_register_change_requests c
+                             JOIN g2p_register_change_request_payloads p USING (change_request_id)
+                             JOIN g2p_register_history_lands e USING (change_request_id)
+                            WHERE e.internal_record_id = %s""", land)[0]
+    assert name == f"{first} {last}" and text.startswith(name + " owner 1.5"), text
     code, out = history(w, "validate")
     assert code == 0, out
 

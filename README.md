@@ -573,15 +573,26 @@ How a version is made:
   request (who and when from farmer profile, `source_partner_id`
   `farmer-profile-migration`) with its payload, and a history row that points to it.
   A change is written under each section whose fields it changed (a farmer's
-  personal details, its socio-economic section, its Summary, and so on: the
-  fields each section draws are read from its UI schema); a change that touches
-  no field of any section goes under the register's first section. A single-record
+  personal details, its socio-economic section, and so on: the fields each
+  section draws are read from its UI schema). The **Summary** (the header card:
+  the section that draws the record's name and its approval) never gets one, as
+  with the registry's own edits, which write a version only of the section that
+  changed; it shows the record's own creation and the version's approval. A
+  change that touches no field of any section is not a version (nothing in the
+  portal could show it): its lines are marked `no_section`, and the newest
+  version is not compared with the record in the columns no section draws. A single-record
   section's payload holds all the section's fields; a list section (lands, phones,
   members, ...) holds the records the change touched, each with `edit_action`
   (`ADD` or `UPDATE`) and the farmer or household it belongs to. A version is
-  dated by when the change was made, so the portal lists it on that day. The
+  dated by when the change was made, so the portal lists it on that day (the
+  history row's date: the payload keeps the record's own creation date and user,
+  which the Summary shows). The change request is named for the record
+  (a farmer's first and last name, a household's head and number; the parent's
+  for the records of a list) and its search text is that name, then the values
+  the registry puts in it for the register (`SEARCH_KEYS` in `history.py`). The
   baseline and version1 are snapshots: no change request, written under the
-  register's first section. Running `history.py apply` again writes the changes
+  register's first section. Their date is listed in the portal's date dropdown,
+  but choosing it shows no section or version: only the changes are versions. Running `history.py apply` again writes the changes
   again, so history written before this reaches change requests on the next run.
   The staff portal on `1.2.2-rc.625` needs the change request; newer platform
   builds read the history row. `history.py validate` reports a version with no
@@ -598,6 +609,7 @@ What each farmer profile field line became is in `gen1_change_log_line.used`:
 |---|---|
 | `version` | It is in a version |
 | `no_gen2_change` | It changes nothing the registry keeps (e.g. a value that has no registry code) |
+| `no_section` | It changed a column that no section of the registry draws (or only the Summary does), so there is no version for the portal to show |
 | `no_gen2_field` | The registry has no column for it (review, sharing, Odoo's own fields) |
 | `not_in_registry` | Its record was left out by the migration (e.g. a phone that is not a number) |
 | `before_approval` | Made before the farmer was first approved |
