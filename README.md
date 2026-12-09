@@ -884,6 +884,12 @@ These are reported per record, so each can be revisited:
   drafts that link to a head's household, the households that stay in the register
   for their drafts, the people given a household of their own, and the households
   held back.
+
+The Gen1 row id is written to Gen2's `legacy_id` on every farmer and household (text, e.g. `538`), so a Gen2
+record can be traced back to its Gen1 record; a household made for a farmer in no household has none, and
+members have no such field. Records that were loaded before get it on the next run (the fingerprint has a
+`legacy_id` part, which they do not have yet). Health reports any that are missing ("Records without their Gen1
+row id").
 - **Approval.** `last_approved_at` and `last_approved_by` are the latest
   change of the farmer's `state` to Approved in Odoo's tracking
   (`mail_tracking_value`, matched on the label in every language). The

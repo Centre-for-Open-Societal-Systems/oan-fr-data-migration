@@ -860,3 +860,21 @@ def test_where_the_farmers_and_households_go_is_counted(transformer):
     assert dict(out.placement) == {"farmers_register": 1, "farmers_draft": 3, "households_register": 1,
                                    "households_single": 1, "households_head": 1, "drafts_linking": 1, "solo": 2}
     assert set(out.placement) <= set(PLACEMENT)
+
+
+def test_the_gen1_row_id_is_written_as_legacy_id_on_farmers_and_households(transformer):
+    mem = household_of(1, 2)
+    out = transformer(data([farmer(1, state="approved"), farmer(2, state="approved"), farmer(3, state="approved")], **mem))
+    assert {r["legacy_id"] for r in out.farmers} == {"1", "2", "3"}
+    # the household is the Gen1 household's row; the one made for farmer 3, in no household, has no Gen1 row
+    legacy = sorted(r["legacy_id"] or "" for r in out.households)
+    assert legacy[0] == "" and legacy[1] == str(mem["households"][0]["id"])
+    assert all("legacy_id" not in m for m in out.members)
+
+
+def test_the_fingerprint_changes_when_the_row_id_part_is_missing_from_an_old_one():
+    from farmer_profile import source
+    now = source.fingerprint({"farmers": [{"id": 7}], "households": [{"id": 70}]})
+    old = {k: v for k, v in now.items() if k != "legacy_id"}
+    assert source.changed_parts(old, now) == ["legacy_id"]
+    assert source.changed_parts(now, source.fingerprint({"farmers": [{"id": 7}], "households": [{"id": 70}]})) == []

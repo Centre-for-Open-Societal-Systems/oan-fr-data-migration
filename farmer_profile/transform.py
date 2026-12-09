@@ -653,6 +653,7 @@ class Transformer:
         foundational = mine["foundational"]
         row.update(mine["fields"])
         row.update({
+            "legacy_id": str(fid),  # the Gen1 row, to trace the Gen2 record back
             "functional_record_id": clean_farmer_id(f["farmer_id"]),
             "first_name": f["given_name"], "middle_name": f["family_name"], "last_name": f["gf_name_eng"],
             **names,
@@ -768,6 +769,8 @@ class Transformer:
                 own = ("INACTIVE", "None of its farmers is approved in farmer profile")
         row = _base("household", gid, created, written, creator=creator, approval=approval(head), status=own)
         row.update({
+            # the Gen1 household's row; a farmer in no household gets one of their own that Gen1 has no row for
+            "legacy_id": str(gid) if isinstance(gid, int) else None,
             "address_line_1": _answer((group or {}).get("address")),
             "household_head": _name(head["given_name"], head["family_name"], head["gf_name_eng"]),
             "size_of_group": head["size_of_family"] or len(members),
