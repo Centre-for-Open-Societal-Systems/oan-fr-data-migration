@@ -196,11 +196,11 @@ GUIDE = {
     "Left empty: no Gen2 code for the value": (
         "The migration does not know which Gen2 value this Gen1 value corresponds to, so the field is empty in Gen2.",
         "Before the production load: add the value to the migration's mapping, or accept that it is left empty."),
-    "Written as Other: Gen2 has no code for the value": (
-        "Gen2 has no code for the value in Gen1, so the field holds Gen2's catch-all Other code: AGENT_OTHER for a crop "
-        "disease, other for an income, whose name is then in the Other source of income box.",
-        "Before the production load: add the value to Master Data and to the migration's mapping. Master Data has "
-        "every Gen1 value since openg2p-data PR 94, so this should be 0."),
+    "Added as Other: Gen2 has no code for the value": (
+        "Gen2 has no code for the value in Gen1, so the migration adds it as Gen2's catch-all Other code on purpose: "
+        "AGENT_OTHER for a crop disease, other for an income, whose name is then in the Other source of income box. "
+        "Not a problem to fix: it is a list of Gen1 values that Master Data could have a code for.",
+        ""),
     "Gen1 changes archived": (
         "Gen1 keeps a log of every change made to a record (its audit database). This is how many of those changes are kept "
         "in Gen2, in the migration's archive.",
@@ -415,7 +415,6 @@ CHECKS = {
     "Values matching Gen1 (verify)": ("100%", True, 1),
     "Loaded codes and locations still in Master Data (verify)": ("100%", False, 1),
     "Values lost without a reason": ("0", False, 8),
-    "Written as Other: Gen2 has no code for the value": ("0", False, 1),
     "Typed answers left out: Gen2 has no place for them": ("0", False, 1),
     "Gen1 photos that are in Gen2": ("100%", True, 1), "Gen1 documents that are in Gen2": ("100%", True, 2),
     "People: in Gen2 once, as a Farmer or a household member": ("100%", False, 1),

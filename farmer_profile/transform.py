@@ -73,7 +73,7 @@ NOT_A_FARMER_MEMBERSHIP = ("the person is not a farmer in farmer profile: Gen2 k
                            "record")
 # The reason of a value written as a catch-all "Other" code, because Gen2 has no code for it (the health
 # report counts them by this beginning)
-WRITTEN_AS_OTHER = "no Gen2 code for the value: written as Other"
+ADDED_AS_OTHER = "no Gen2 code for the value: added as Other"
 
 
 def record_id(kind: str, odoo_id) -> str:
@@ -591,7 +591,7 @@ class Transformer:
         others = [n for n, code in zip(income_names, income) if code is None and n not in (None, "")]
         for name in others:
             self.issue("check", "farmer", fid, "hh_income", name,
-                       f"{WRITTEN_AS_OTHER} ({C.OTHER_INCOME}, the name in source_of_income_other)")
+                       f"{ADDED_AS_OTHER} ({C.OTHER_INCOME}, the name in source_of_income_other)")
         typed_income = typed("householdincome")
         if typed_income:
             others.append(typed_income)
@@ -865,7 +865,7 @@ class Transformer:
             codes.append(code or other)
         if unknown:
             self.issue("check", entity, odoo_id, "illness_type", ", ".join(unknown),
-                       f"{WRITTEN_AS_OTHER} ({other})")
+                       f"{ADDED_AS_OTHER} ({other})")
         return list(dict.fromkeys(codes)) or None
 
     def crops(self, fid, farmer_row, rows, follows):

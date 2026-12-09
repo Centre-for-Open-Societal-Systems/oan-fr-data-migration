@@ -28,7 +28,7 @@ from . import fieldmap as F
 from . import farmer_ids, source, tracking
 from . import history as H
 from .load import copy_data
-from .transform import FARM_INPUT_FIELDS, ID_TYPES, LARGE_PARCEL_HA, NOT_A_FARMER, WRITTEN_AS_OTHER, record_id
+from .transform import FARM_INPUT_FIELDS, ID_TYPES, LARGE_PARCEL_HA, NOT_A_FARMER, ADDED_AS_OTHER, record_id
 
 SCHEMA_SQL = Path(__file__).resolve().parents[1] / "deploy" / "migration-report-schema.sql"
 GREEN, AMBER, RED, INFO, NOT_CHECKED = "GREEN", "AMBER", "RED", "INFO", "NOT CHECKED"
@@ -67,6 +67,10 @@ PEOPLE = ("People: in Gen2 once, as a Farmer or a household member",
 # Gen1's "Are you a farmer?" answered no (transform.is_farmer), on res_partner p
 NOT_FARMER = "lower(btrim(coalesce(p.is_farmer, ''))) IN ('no', 'false', '0')"
 NOT_A_FARMER_WHY = "Not a farmer in Gen1: a household member only"
+# Gen2 keeps a land, crop, livestock, farm input or membership answer on a Farmer record; the load skips those of a
+# person who is not a farmer (and says so in the issues), so they are not expected in Gen2
+NOT_A_FARMER_KEPT_ON_FARMER = ("CASE WHEN " + NOT_FARMER + " THEN 'Not a farmer in Gen1: Gen2 keeps it on a Farmer "
+                               "record, and the person is a household member only' END")
 _OUT_OF_SCOPE = {"farmer": ("The farmer is archived in Gen1", ""),
                  "household": ("No active farmer is in it", ""),
                  "member": ("No active farmer is in the household", "The membership has ended in Gen1"),
@@ -354,19 +358,22 @@ class Health:
                 ("phone", "g2p_phone_number", f"x.disabled IS NOT NULL OR {NOT_FARMER}",
                  f"CASE WHEN x.disabled IS NULL AND {NOT_FARMER} THEN 'Not a farmer in Gen1: the number is on the "
                  "household member record' END"),
-                ("land", "g2p_land_information", "false", "NULL"),
-                ("crop", "g2p_crop_information", "false", "NULL"),
-                ("livestock", "g2p_livestock_information", "false", "NULL")):
+                ("land", "g2p_land_information", NOT_FARMER, NOT_A_FARMER_KEPT_ON_FARMER),
+                ("crop", "g2p_crop_information", NOT_FARMER, NOT_A_FARMER_KEPT_ON_FARMER),
+                ("livestock", "g2p_livestock_information", NOT_FARMER, NOT_A_FARMER_KEPT_ON_FARMER)):
             self.copy("h_gen1", f"SELECT '{kind}', x.id, x.partner_id, NULL, {ruled_out}, {why} FROM {table} x "
                                 f"JOIN res_partner p ON p.id = x.partner_id WHERE {people}", (extra,), with_id)
-        # farm inputs: the answers of a farmer who gave any, kept on the farmer in Gen1
+        # farm inputs: the answers of a person who gave any, kept on the person in Gen1; Gen2 keeps them on a
+        # Farmer record, so those of someone who is not a farmer are not migrated
         answered = " OR ".join([f"nullif(trim(p.{c}::text), '') IS NOT NULL" for c in FARM_INPUT_FIELDS] + [
             f"EXISTS (SELECT 1 FROM {t} r WHERE r.{c} = p.id)" for t, c in FARM_INPUT_LISTS])
-        self.copy("h_gen1", f"SELECT 'farm_inputs', p.id, p.id, NULL, false, NULL FROM res_partner p "
+        self.copy("h_gen1", f"SELECT 'farm_inputs', p.id, p.id, NULL, {NOT_FARMER}, {NOT_A_FARMER_KEPT_ON_FARMER} "
+                            "FROM res_partner p "
                             f"WHERE ({people}) AND ({answered})", (extra,), with_id)
-        # membership details: the answers of a farmer who gave any of the seven, kept on the farmer in Gen1
+        # membership details: the answers of a person who gave any of the seven; Gen2 keeps them on a Farmer record
         answered = " OR ".join(f"nullif(trim(p.{c}::text), '') IS NOT NULL" for c in MEMBERSHIP_COLUMNS)
-        self.copy("h_gen1", f"SELECT 'membership', p.id, p.id, NULL, false, NULL FROM res_partner p "
+        self.copy("h_gen1", f"SELECT 'membership', p.id, p.id, NULL, {NOT_FARMER}, {NOT_A_FARMER_KEPT_ON_FARMER} "
+                            "FROM res_partner p "
                             f"WHERE ({people}) AND ({answered})", (extra,), with_id)
         first = lambda t: ("(SELECT r.value FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type "  # noqa: E731
                            f"WHERE r.partner_id = p.id AND t.name = '{t}' ORDER BY r.id LIMIT 1)")
@@ -821,11 +828,12 @@ class Health:
                 "SELECT entity, field, count(*) FROM migration.issue WHERE status = 'OPEN' AND severity = 'dropped' "
                 "AND reason = 'no registry code for this value' GROUP BY 1, 2 ORDER BY 3 DESC") or [("", "(none)", 0)]:
             self.add(QUALITY, "Left empty: no Gen2 code for the value", n, record_type=entity, split_by="Field", split_value=field)
-        # one check over all of them, and how many of each field (0 once Gen1's values are in Master Data)
+        # one measure over all of them, and how many of each field: the values to add to Master Data. Added as
+        # Other on purpose, so it has no target and does not lower the result
         other = self.rows("SELECT entity, field, count(*) FROM migration.issue WHERE status = 'OPEN' AND reason LIKE %s "
-                          "GROUP BY 1, 2 ORDER BY 3 DESC", (WRITTEN_AS_OTHER + "%",))
-        metric = "Written as Other: Gen2 has no code for the value"
-        self.zero(QUALITY, metric, sum(n for _, _, n in other))
+                          "GROUP BY 1, 2 ORDER BY 3 DESC", (ADDED_AS_OTHER + "%",))
+        metric = "Added as Other: Gen2 has no code for the value"
+        self.add(QUALITY, metric, sum(n for _, _, n in other))
         for entity, field, n in other:
             self.add(QUALITY, metric, n, record_type=entity, split_by="Field", split_value=field)
         # the free-text answers of additional_g2p_info (what an enumerator typed beside "Other") that have no

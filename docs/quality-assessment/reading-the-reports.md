@@ -98,11 +98,11 @@ without a target is a number to know (INFO), and not a check.
 |---|---|---|---|
 | Reconciliation | Is every Gen1 record accounted for? It counts where each one ended up. | 19 | 49 |
 | Run health | Did the loads finish, what failed, and has Gen2 given out numbers and calculated scores? | 29 | 10 |
-| Quality | Are the values in Gen2 right and complete, and are the records linked correctly? | 46 | 35 |
+| Quality | Are the values in Gen2 right and complete, and are the records linked correctly? | 46 | 34 |
 | IDs | Can every record be traced back to Gen1, and did the IDs people use come across? | 17 | 23 |
 | By region, source and status | Is one group of farmers worse off than the others? | 1 | none |
 | Summary | The migration in a few numbers: how many farmers and households arrived completely, partly, or not at all. | 15 | none |
-| **Total** | | **127** | **117** |
+| **Total** | | **127** | **116** |
 
 The numbers are always the same. The colours on the Overview add up to the checks. The metrics of each
 area are listed below, all of them, under the names they have in the workbook.
@@ -229,7 +229,7 @@ failed.
 
 Are the values in Gen2 right and complete, and are the records linked correctly?
 
-It has 35 checks: 2 that come from `verify`; values lost without a reason, for each of 8 kinds of record; values written as Other;
+It has 34 checks: 2 that come from `verify`; values lost without a reason, for each of 8 kinds of record;
 typed free-text answers that Gen2 has no place for; 10 rules about links, heads and primary phones; 2 about shared Fayda IDs;
 8 about Gen1's record history (`history.py`), which health counts itself, from Gen1's audit database and the registry; and 3 about
 photos and documents (photos of farmers; certificates of lands; documents of farmers), counted in Gen1 and in Gen2. The history checks
@@ -252,7 +252,7 @@ What needs attention comes first. The sheet can be filtered by **Result** or **M
 | Gen1 documents left in Gen1: not an image | none |  | Files of the farmers and lands the migration has that are not images, such as PDFs, or have no type. Gen2 only takes images from this migration, so they stay in Gen1. | Decide with the team how these are kept. |
 | Left empty: not in Master Data | none |  | The value in Gen1 is not on Gen2's list of allowed values, so the field is empty in Gen2. | Before the production load: add the value to Master Data, or accept that it is left empty. |
 | Left empty: no Gen2 code for the value | none |  | The migration does not know which Gen2 value this Gen1 value corresponds to, so the field is empty in Gen2. | Before the production load: add the value to the migration's mapping, or accept that it is left empty. |
-| Written as Other: Gen2 has no code for the value | 0 |  | Gen2 has no code for the value in Gen1, so the field holds Gen2's catch-all Other code: AGENT_OTHER for a crop disease, other for an income, whose name is then in the Other source of income box. | Before the production load: add the value to Master Data and to the migration's mapping. Master Data has every Gen1 value since openg2p-data PR 94, so this should be 0. |
+| Added as Other: Gen2 has no code for the value | none |  | Gen2 has no code for the value in Gen1, so the migration adds it as Gen2's catch-all Other code on purpose: AGENT_OTHER for a crop disease, other for an income, whose name is then in the Other source of income box. Not a problem to fix: it is a list of Gen1 values that Master Data could have a code for. |  |
 | Gen1 changes archived | 100% | **yes** | Gen1 keeps a log of every change made to a record (its audit database). This is how many of those changes are kept in Gen2, in the migration's archive. | If not checked: run history.py apply (it needs AUDIT_DSN), then health again. If red: run history.py validate and read what it lists. |
 | Gen1 change lines archived | 100% | **yes** | Each Gen1 change has one line for each field it changed. This is how many of those lines are in the archive. | If not checked: run history.py apply (it needs AUDIT_DSN), then health again. If red: run history.py validate and read what it lists. |
 | Gen1 update requests archived | 100% | **yes** | Gen1's requests to update a farmer's record, against the ones in the archive. | If not checked: run history.py apply (it needs AUDIT_DSN), then health again. If red: run history.py validate and read what it lists. |
