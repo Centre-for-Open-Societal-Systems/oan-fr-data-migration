@@ -294,6 +294,11 @@ def _ec(value):
     return gregorian_to_ethiopic_string(value) if isinstance(value, date) else None
 
 
+class HouseholdHeld(Exception):
+    """A household that is left out until farmer profile is corrected: it is reported as failed, and the next run
+    tries it again."""
+
+
 class Transformer:
     def __init__(self, pack_codes: C.PackCodes, geo, master=None):
         """master: masterdata.MasterData. Every coded value is checked against
@@ -421,7 +426,8 @@ class Transformer:
         A draft farmer loses the Farmer ID: Gen2 gives one when the submission is approved (the number stays
         reserved in its ID generator, and the submission's remarks carry it). The farmer's phones, lands, crops,
         livestock, farm inputs and memberships go into the same submission. The household goes into it too when
-        that farmer is its only farmer; otherwise it stays in the register and the draft farmers link to it."""
+        that farmer is its only farmer, or its head when all its farmers are drafts (the other drafts' submissions
+        link to it); otherwise it stays in the register and the draft farmers link to it."""
         drafts = {fid: f for fid, f in farmers.items() if is_draft(f)}
         if not drafts:
             return
@@ -438,9 +444,14 @@ class Transformer:
                 continue
             others = [fid for fid in members if fid not in drafts]
             if not others and len(waiting) > 1:
+                head = self.draft_head(gid, memberships, farmers, drafts)
+                if head in inside.values():
+                    raise HouseholdHeld(f"household {gid}: its head, farmer {head}, is the head of another household "
+                                        "whose farmers are all drafts, and a submission holds one household")
+                inside[hid] = head
                 self.issue("check", "household", gid, "farmers", len(waiting),
-                           "all its farmers are drafts in farmer profile: it is in the registry as ACTIVE, and their "
-                           "submissions link to it")
+                           f"all its farmers are drafts in farmer profile: it is in the submission of its head, "
+                           f"farmer {head}, and the submissions of the others link to it")
             elif others and not any(status(farmers[fid])[0] == "ACTIVE" for fid in others):
                 self.issue("check", "household", gid, "farmers", len(members),
                            "none of its other farmers is approved in farmer profile: it is ACTIVE in the registry "
@@ -481,6 +492,26 @@ class Transformer:
                                                                   else "no Gen 1 Farmer ID"),
                 "first_created_at": created, "last_updated_at": created,
                 "created_by": f["creator"] or MIGRATED_BY})
+
+    @staticmethod
+    def draft_head(gid, memberships, farmers, drafts):
+        """The draft farmer whose submission carries a household of drafts only: its Head membership, else the one
+        farmer marked household head. When Gen1 does not say, or says a person who is not a draft farmer, the
+        household is held back (HouseholdHeld) until farmer profile does."""
+        heads = [m["farmer_id"] for m in memberships if "head" in (m.get("kinds") or "").lower().split(",")]
+        how = "Head membership"
+        if len(heads) != 1:
+            heads = [m["farmer_id"] for m in memberships
+                     if m["farmer_id"] in farmers and C.yes_no(farmers[m["farmer_id"]]["hh_is_household_head"])]
+            how = "farmer marked household head"
+            if len(heads) != 1:
+                raise HouseholdHeld(f"household {gid}: all its farmers are drafts, and farmer profile does not say "
+                                    "which is its head (no single Head membership, no single farmer marked household "
+                                    "head): set one in farmer profile")
+        if heads[0] not in drafts:
+            raise HouseholdHeld(f"household {gid}: all its farmers are drafts, but its head (the {how}, "
+                                f"{heads[0]}) is not one of them: set a draft farmer as its head in farmer profile")
+        return heads[0]
 
     def details(self, pid, person, farmer: bool, reg_ids, phone_rows) -> dict:
         """What a person's Farmer and member records share: their Fayda ID, phone numbers,
@@ -700,8 +731,8 @@ class Transformer:
         # The household's own state first (disabled, archived, not a household), then ACTIVE when one of its
         # farmers is; its members take its status, so it keeps its head. Only its farmers count (a household
         # member who is not a farmer is never approved in farmer profile), and a draft farmer counts too: the
-        # household stays in the register for the draft farmers that link to it (a household of one draft
-        # farmer goes into that farmer's submission instead: route())
+        # household stays in the register for the draft farmers that link to it (a household of drafts only goes
+        # into its head's submission instead: route())
         own = self.household_status(gid, group)
         if own is None:
             farmer_people = [f for _, f in members if is_farmer(f)] or [f for _, f in members]

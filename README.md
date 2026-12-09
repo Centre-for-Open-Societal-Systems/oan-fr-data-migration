@@ -859,10 +859,22 @@ These are reported per record, so each can be revisited:
   membership answers in the form's tables. **A draft farmer loses the Farmer
   ID**: Gen2 gives a new one when the submission is approved; the Gen 1 ID is
   kept in the submission's `remarks`, and its number stays reserved in the ID
-  pool. The household goes inside the submission only when the draft is its only
-  farmer; otherwise the household and its members stay in the register and the
-  draft links to it. A household of drafts only (two or more, none approved) is
-  an issue to look at. A draft that is approved in Gen 1 or Gen 2 later, or a
+  pool. The household goes inside the submission when the draft is its only
+  farmer, or its head when all its farmers are drafts (two or more): the head's
+  submission has the household and all its members, and the other drafts'
+  submissions have only the farmer, with `link_internal_record_id` set to that
+  household. The head is the draft with the `Head` membership, else the one
+  farmer marked household head. When Gen 1 does not say (no single Head, no
+  single marked farmer), or says a person who is not a draft farmer, the
+  household is **held back**: it is reported as failed (`HouseholdHeld`) and the
+  next run tries it again, once farmer profile says who the head is (the run
+  stops at `--max-failures` failed households, 100 by default: raise it if many
+  are held back). A
+  household with a live farmer, or with a rejected farmer beside the drafts,
+  stays in the register with its members, and the drafts link to it. Gen2
+  removes a link to a household that is not in the register yet when the
+  submission is approved, so the head's submission has to be approved first.
+  A draft that is approved in Gen 1 or Gen 2 later, or a
   submission that staff worked on in Gen 2, is a conflict, not overwritten;
   an untouched submission is rewritten when Gen 1 changes it. The report and
   health check count these farmers separately ("Farmer drafts in the farmer
