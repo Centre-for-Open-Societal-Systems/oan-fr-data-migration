@@ -234,12 +234,13 @@ class State:
                 self.progress[key] = (status, fingerprint, version)
             for kind, odoo_id, key in conn.exec_driver_sql(
                     "SELECT kind, odoo_id, household_key FROM migration.migrated_record "
-                    "WHERE (kind = 'farmer' AND odoo_id = ANY(%s)) OR (kind = 'household' AND odoo_id = ANY(%s))",
+                    "WHERE (kind IN ('farmer', 'solo_household') AND odoo_id = ANY(%s)) "
+                    "OR (kind = 'household' AND odoo_id = ANY(%s))",
                     (farmers, households)):
                 self.owner[(kind, odoo_id)] = key
             for kind, odoo_id, key in conn.exec_driver_sql(
                     "SELECT kind, odoo_id, household_key FROM migration.migrated_record "
-                    "WHERE household_key = ANY(%s) AND kind IN ('farmer', 'household') "
+                    "WHERE household_key = ANY(%s) AND kind IN ('farmer', 'household', 'solo_household') "
                     "AND NOT orphaned AND removed_run_id IS NULL",
                     (list(set(self.owner.values())),)):
                 self.records.setdefault(key, set()).add((kind, odoo_id))
@@ -264,8 +265,11 @@ class NoState:
 
 
 def records_of(unit) -> set:
-    """What makes a unit the one it is: its farmers and households."""
-    return {("farmer", f) for f in unit.farmers} | {("household", h) for h in unit.households}
+    """What makes a unit the one it is: its households and the people who get a Farmer record. Someone who
+    is not a farmer is a household member only (transform.is_farmer): no Farmer record to look for. A person
+    in no household has the household of their own that the load gives them."""
+    return ({("farmer", f) for f in unit.registrants} | {("household", h) for h in unit.households}
+            | {("solo_household", f) for f in unit.farmers if not unit.households})
 
 
 def links(unit, data, gen2_ids) -> list[tuple]:

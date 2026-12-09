@@ -16,7 +16,11 @@ import psycopg2
 FINGERPRINT_VERSION = 4
 
 # key: "household-<lowest group id>" or "solo-<partner id>"
-Unit = collections.namedtuple("Unit", "key farmers households")
+# farmers: every person in it (farmer or not); registrants: those of them who get a Farmer record (transform.is_farmer)
+Unit = collections.namedtuple("Unit", "key farmers households registrants")
+
+# transform.is_farmer, as SQL: Gen1's "Are you a farmer?" answered no
+NOT_A_FARMER = "lower(btrim(coalesce(p.is_farmer, ''))) IN ('no', 'false', '0')"
 
 # Odoo keeps a selection's label, in the language of the user who made the change, as the
 # tracked value: 'Approved' and every translation of it
@@ -237,6 +241,10 @@ def units(conn, farmer_ids: list[int]) -> tuple[list[Unit], list[int]]:
             parent.setdefault(group, group)
             members[group].append(person)
             groups_of[person].append(group)
+        # who of them gets a Farmer record: the others are household members only
+        cur.execute(f"SELECT p.id FROM res_partner p WHERE p.id = ANY(%s) AND NOT ({NOT_A_FARMER})",
+                    (sorted(people | set(groups_of)),))
+        registrants = {r[0] for r in cur.fetchall()}
     for groups in groups_of.values():
         for other in groups[1:]:
             a, b = root(groups[0]), root(other)
@@ -256,9 +264,10 @@ def units(conn, farmer_ids: list[int]) -> tuple[list[Unit], list[int]]:
         if top not in done:
             done.add(top)
             households = tuple(sorted(together[top]))
-            out.append(Unit(f"household-{top}", tuple(sorted({p for g in households for p in members[g]})), households))
+            everyone = tuple(sorted({p for g in households for p in members[g]}))
+            out.append(Unit(f"household-{top}", everyone, households, tuple(p for p in everyone if p in registrants)))
     out.sort(key=lambda u: u.households[0])
-    out += [Unit(f"solo-{fid}", (fid,), ()) for fid in dict.fromkeys(solo)]
+    out += [Unit(f"solo-{fid}", (fid,), (), (fid,) if fid in registrants else ()) for fid in dict.fromkeys(solo)]
     return out, [f for f in farmer_ids if f not in people]
 
 

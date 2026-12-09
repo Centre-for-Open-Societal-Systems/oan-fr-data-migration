@@ -6,8 +6,7 @@ ID_MEMBER_METRIC = "Gen1 IDs not carried: the person is not a farmer, and their 
 
 def fill(world, not_a_farmer=False):
     """A household of two farmers, one alone; livestock and farm inputs for the first.
-    not_a_farmer: the one in the household with them is not a farmer (verify does not compare such a household:
-    it is always 'changed since the last run')."""
+    not_a_farmer: the one in the household with them is not a farmer (a household member only, no Farmer record)."""
     world.farmers(3)
     world.household(900, 1, 2, *((3,) if not_a_farmer else ()))
     world.source("UPDATE res_partner SET first_name_amh = 'አበበ', first_name_other = 'Caalaa' WHERE id = 2")

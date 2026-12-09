@@ -3,6 +3,7 @@ import openpyxl
 import pytest
 
 from conftest import TABLES
+from farmer_profile.transform import record_id
 
 CHANGES = {
     "joins a household": lambda w: w.household(9005, 10, 60, head=60),
@@ -245,6 +246,34 @@ def test_verify_lists_a_household_whose_members_changed_before_a_rerun(world):
     lines = out.splitlines()
     at = [i for i, line in enumerate(lines) if "no household changed in farmer profile since the last run" in line]
     assert at and "household-9001" in lines[at[0] + 1], out[-4000:]  # the households, on the next line
+
+
+def test_a_household_member_who_is_not_a_farmer_is_not_a_change(world):
+    """Someone who is not a farmer has no Farmer record: their household is the one it was, and a person in
+    no household who is not a farmer has the household of their own the load gave them."""
+    world.farmers(5)
+    world.household(9001, 1, 2, 3)
+    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id IN (3, 5)")  # one in a household, one alone
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    # verify compares them: neither is "changed since the last run"
+    code, out = world.verify()
+    assert code == 0, out[-4000:]
+    assert "no household changed in farmer profile since the last run" not in out.split("Not passed:")[-1], out[-4000:]
+    # a rerun has nothing to do for them
+    after, again = active(world), world.migrate()
+    assert again[0] == 0 and active(world) == after
+    assert world.one("SELECT count(*) FROM migration.change") == 0
+    # and a member who becomes a farmer, or a farmer who stops being one, is a change in the members of the household
+    world.source("UPDATE res_partner SET is_farmer = 'yes' WHERE id = 3")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE internal_record_id = %s", record_id("farmer", 3)) == 1
+    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 2")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.one("SELECT record_status FROM g2p_register_farmers WHERE internal_record_id = %s",
+                     record_id("farmer", 2)) != "ACTIVE"
 
 
 def test_the_report_lists_them(world):
