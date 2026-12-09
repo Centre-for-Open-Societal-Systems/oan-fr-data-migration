@@ -878,7 +878,12 @@ These are reported per record, so each can be revisited:
   submission that staff worked on in Gen 2, is a conflict, not overwritten;
   an untouched submission is rewritten when Gen 1 changes it. The report and
   health check count these farmers separately ("Farmer drafts in the farmer
-  intake form").
+  intake form"). The dry run (and the summary of a run) has a block, "Where the farmers and
+  households go", with the counts: farmers in the register and drafts in the form,
+  households in the register, inside a draft's submission or inside a head's, the
+  drafts that link to a head's household, the households that stay in the register
+  for their drafts, the people given a household of their own, and the households
+  held back.
 - **Approval.** `last_approved_at` and `last_approved_by` are the latest
   change of the farmer's `state` to Approved in Odoo's tracking
   (`mail_tracking_value`, matched on the label in every language). The

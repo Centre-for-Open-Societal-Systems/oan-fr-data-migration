@@ -105,6 +105,18 @@ def migration(info: dict, data: dict, source_fields: list, target_cols: list, is
         add("  Duplicates and IDs that do not match the person's unique_id need all of Gen1: run migrate.py --check-ids")
         add("")
 
+    held = [h for h in failed if h["error_class"] == "HouseholdHeld"]
+    if data.get("placement") or held:
+        from .transform import PLACEMENT
+        add("Where the farmers and households go" + (" (as a load would leave them)" if dry_run or sql_out else ""))
+        for kind, what in PLACEMENT.items():
+            if (data.get("placement") or {}).get(kind):
+                add(f"  {data['placement'][kind]:>10}  {what}")
+        if held:
+            add(f"  {len(held):>10}  households HELD BACK: all their farmers are drafts, and farmer profile does not "
+                "name one of them as the head (see Failed households)")
+        add("")
+
     if failed:
         add(f"Failed households ({len(failed)}): left out, nothing of them is in the registry")
         for h in failed[:MAX_LISTED]:

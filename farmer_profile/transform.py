@@ -47,6 +47,19 @@ ID_KINDS = {
     "other_carried": "rejected or disabled farmers whose Farmer ID is carried over (INACTIVE in the register)",
     "other_new": "rejected or disabled farmers with no Farmer ID: they have none in Gen2 either",
 }
+# Where the farmers and households go, in the order the summary lists them (the households held back are counted
+# from the households that failed)
+PLACEMENT = {
+    "farmers_register": "farmers in the register (live; rejected or disabled ones INACTIVE)",
+    "farmers_draft": "draft farmers: a submission each in the farmer intake form, approved there",
+    "households_register": "households in the register",
+    "households_single": "households inside the submission of the draft who is their only farmer",
+    "households_head": "households of drafts only, inside the submission of their head",
+    "drafts_linking": "drafts that are not their household's head: their submission links to the head's household",
+    "households_kept": "households with a draft that stay in the register (a live or rejected farmer is in them): "
+                       "the drafts link to them",
+    "solo": "people in no household in farmer profile: given a household of their own, as its head",
+}
 # Gen2's Farmer ingestion intake form and the Farmer register it feeds (farmer-extension, register-metadata
 # g2p_intake_form_definitions.sql). load.check_intake_form confirms the target has them.
 INTAKE_FORM_ID = "a1a4d25a-1cd4-4356-abac-8782382649"
@@ -116,6 +129,7 @@ class Result:
     intake: dict = field(default_factory=dict)
     # What becomes of the Farmer IDs: kind (ID_KINDS) -> farmers
     id_counts: collections.Counter = field(default_factory=collections.Counter)
+    placement: collections.Counter = field(default_factory=collections.Counter)  # PLACEMENT's kinds
 
     @classmethod
     def joined(cls, results):
@@ -127,6 +141,7 @@ class Result:
             for mnemonic, rows in r.intake.items():
                 out.intake.setdefault(mnemonic, []).extend(rows)
             out.id_counts.update(r.id_counts)
+            out.placement.update(r.placement)
         return out
 
     def tables(self):
@@ -357,6 +372,7 @@ class Transformer:
                     self.issue("dropped", "household_member", fid, "farmer_id", None, "not a farmer: no Farmer record "
                                "to carry the Farmer ID (its number stays reserved in Gen2's ID generator)")
             if fid not in household_of:
+                out.placement["solo"] += 1
                 household_of[fid] = record_id("household", f"solo-{fid}")
                 members_of[f"solo-{fid}"] = [{"id": f"solo-{fid}", "household_id": f"solo-{fid}", "farmer_id": fid,
                                               "kinds": "Head"}]
@@ -396,6 +412,8 @@ class Transformer:
                 self.issue("skipped", "membership", pid, "partner_id", None, NOT_A_FARMER_MEMBERSHIP)
         self.route(out, farmers, members_of, household_of)
         out.id_counts.update(self.id_kinds(farmers))
+        out.placement.update({"farmers_register": len(out.farmers), "farmers_draft": len(out.intake.get("Farmer", [])),
+                              "households_register": len(out.households)})
         return out
 
     # The attribute of Result that holds each register's rows, and the column that links a row to the one
@@ -438,6 +456,7 @@ class Transformer:
             members = [m["farmer_id"] for m in memberships if m["farmer_id"] in farmers]
             if len(members) == 1 and members[0] in drafts and household_of.get(members[0]) == hid:
                 inside[hid] = members[0]
+                out.placement["households_single"] += 1
                 continue
             waiting = [fid for fid in members if fid in drafts]
             if not waiting:
@@ -449,6 +468,8 @@ class Transformer:
                     raise HouseholdHeld(f"household {gid}: its head, farmer {head}, is the head of another household "
                                         "whose farmers are all drafts, and a submission holds one household")
                 inside[hid] = head
+                out.placement["households_head"] += 1
+                out.placement["drafts_linking"] += len(waiting) - 1
                 self.issue("check", "household", gid, "farmers", len(waiting),
                            f"all its farmers are drafts in farmer profile: it is in the submission of its head, "
                            f"farmer {head}, and the submissions of the others link to it")
@@ -456,6 +477,8 @@ class Transformer:
                 self.issue("check", "household", gid, "farmers", len(members),
                            "none of its other farmers is approved in farmer profile: it is ACTIVE in the registry "
                            "for its draft farmers")
+            if hid not in inside:
+                out.placement["households_kept"] += 1
 
         def owner(mnemonic, row):
             if mnemonic == "Farmer":

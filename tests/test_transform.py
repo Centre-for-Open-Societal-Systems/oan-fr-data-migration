@@ -849,3 +849,14 @@ def test_every_pack_unit_maps_to_itself(models, pack_root):
     for code, node in geo.nodes.items():
         if node["level_mnemonic"] in ("region", "zone", "woreda", "kebele"):
             assert geo.pcode(node["level_mnemonic"], code) == code
+
+
+def test_where_the_farmers_and_households_go_is_counted(transformer):
+    from farmer_profile.transform import PLACEMENT
+    mem = household_of(1, 2)  # a household of two drafts, the first its head
+    out = transformer(data([farmer(1, state="draft"), farmer(2, state="draft"), farmer(3, state="draft"),
+                            farmer(4, state="approved")], **mem))
+    # 3 is a draft in no household, 4 an approved farmer in none
+    assert dict(out.placement) == {"farmers_register": 1, "farmers_draft": 3, "households_register": 1,
+                                   "households_single": 1, "households_head": 1, "drafts_linking": 1, "solo": 2}
+    assert set(out.placement) <= set(PLACEMENT)

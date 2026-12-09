@@ -1,4 +1,6 @@
 """A draft farmer goes to Gen2's farmer intake form, not its register, and without a Farmer ID."""
+import re
+
 from farmer_profile.transform import application_reference, submission_id
 
 
@@ -215,3 +217,29 @@ def test_a_new_head_in_gen1_moves_the_household_to_the_new_heads_submission(worl
     assert intake(world, "household_members") == 3 and intake(world, "submissions") == 3
     assert {r[0] for r in world.rows("SELECT DISTINCT submission_id FROM g2p_intake_form_household_members")} == \
         {submission_id(3)}
+
+
+def test_a_dry_run_says_where_the_farmers_and_households_go(world):
+    """Farmers 1 and 2: drafts in household 9100, 1 its head. 3: a draft in no household. 4 (approved) and 5 (draft)
+    in household 9200. 6: approved, in no household. 7 and 8: drafts in household 9300, and nobody is its head."""
+    world.farmers(8)
+    world.household(9100, 1, 2, head=1)
+    world.household(9200, 4, 5, head=4)
+    world.household(9300, 7, 8)
+    world.source("UPDATE res_partner SET state = 'draft' WHERE id IN (1, 2, 3, 5, 7, 8)")
+    world.source("UPDATE res_partner SET state = 'approved' WHERE id IN (4, 6)")
+    world.source("UPDATE g2p_group_membership_g2p_group_membership_kind_rel SET g2p_group_membership_kind_id = 4 "
+                 "WHERE g2p_group_membership_id IN (%s, %s)" % (9300 * 1000 + 7, 9300 * 1000 + 8))
+    code, out = world.migrate("--all", "--dry-run")
+    assert code == 3, out[-3000:]  # the household held back is a failed one
+    lines = out[out.index("Where the farmers and households go"):].splitlines()
+    block = "\n".join(lines[:12])
+    for number, text in (
+            (2, "farmers in the register"), (4, "draft farmers: a submission each"), (2, "households in the register"),
+            (1, "households inside the submission of the draft who is their only farmer"),
+            (1, "households of drafts only, inside the submission of their head"),
+            (1, "drafts that are not their household's head"),
+            (1, "households with a draft that stay in the register"),
+            (2, "people in no household in farmer profile"), (1, "households HELD BACK")):
+        assert any(re.search(rf"INFO\s+{number}\s+", line) and text in line for line in block.splitlines()), \
+            (number, text, block)
