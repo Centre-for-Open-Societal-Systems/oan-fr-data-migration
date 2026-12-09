@@ -97,12 +97,12 @@ without a target is a number to know (INFO), and not a check.
 | Area | What it is about | Metrics | Checks |
 |---|---|---|---|
 | Reconciliation | Is every Gen1 record accounted for? It counts where each one ended up. | 19 | 49 |
-| Run health | Did the loads finish, what failed, and has Gen2 given out numbers and calculated scores? | 28 | 10 |
+| Run health | Did the loads finish, what failed, and has Gen2 given out numbers and calculated scores? | 29 | 10 |
 | Quality | Are the values in Gen2 right and complete, and are the records linked correctly? | 46 | 35 |
-| IDs | Can every record be traced back to Gen1, and did the IDs people use come across? | 16 | 22 |
+| IDs | Can every record be traced back to Gen1, and did the IDs people use come across? | 17 | 23 |
 | By region, source and status | Is one group of farmers worse off than the others? | 1 | none |
 | Summary | The migration in a few numbers: how many farmers and households arrived completely, partly, or not at all. | 15 | none |
-| **Total** | | **125** | **116** |
+| **Total** | | **127** | **117** |
 
 The numbers are always the same. The colours on the Overview add up to the checks. The metrics of each
 area are listed below, all of them, under the names they have in the workbook.
@@ -307,8 +307,9 @@ on another farmer, and no farmer in Gen2 that the migration did not load.
 | ODK farmer IDs that arrived | 100% |  | Of the farmers who had an ODK form number in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
 | Mavuno Farmer IDs that arrived | 100% |  | Of the farmers who had a Mavuno Farmer ID in Gen1, how many have it in Gen2, as the Pula ID. | Ask the migration team to find out why. |
 | FANs not carried: the farmer has a UID too | none |  | These farmers have two Fayda IDs in Gen1, a UID and a FAN. Gen2 keeps one, the UID. The FAN is in Gen1 only. |  |
-| Gen1 IDs not carried: their type has no Gen2 column | none |  | IDs of a type Gen2 has no column for. They stay in Gen1 only. migration-report.xlsx, sheet Issues, names the farmers and the types, never the IDs. |  |
-| Gen1 IDs not carried: the person is not a farmer, and their member record has no column for the type | none |  | A person who answered no to 'Are you a farmer?' is in Gen2 as a household member only, and that record has columns for the Fayda ID and the ODK member ID, not for the RID, the ODK farmer ID or the Mavuno Farmer ID. These IDs stay in Gen1 only. migration-report.xlsx, sheet Issues, names the people and the types, never the IDs. | Correct the answer in Gen1 if the person is a farmer, or accept it. |
+| PSUT IDs that arrived | 100% | **yes** | Of the farmers with a valid-length PSUT in Gen1, how many have the same ID in Gen2. | Ask the migration team to find out why. |
+| Gen1 IDs not carried: their type has no Gen2 column | none |  | These ID types have no Gen2 column, so their values stay in Gen1. migration-report.xlsx, sheet Issues, names the farmers and the types, never the IDs. |  |
+| Gen1 IDs not carried: the person is not a farmer, and their member record has no column for the type | none |  | A person who answered no to 'Are you a farmer?' is in Gen2 as a household member only, and that record has columns for the Fayda ID and the ODK member ID, not for the RID, the ODK farmer ID, Mavuno Farmer ID or PSUT. These IDs stay in Gen1 only. migration-report.xlsx, sheet Issues, names the people and the types, never the IDs. | Correct the answer in Gen1 if the person is a farmer, or accept it. |
 | Gen1 Farmer IDs not FR- and 10 digits, carried over as they are | none |  | Of the farmers with a Farmer ID in Gen1, how many have one of another shape (fewer or more digits, fr-, no FR-). Gen2 keeps it as Gen1 has it, spaces around it left out, because it can be on cards and in other systems. Crop and Livestock, and other systems that check the shape, may not accept it. migrate.py --check-ids lists them in farmer-ids.csv. |  |
 | Land IDs that arrived | 100% |  | Of the lands that had a land ID in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
 | Gen1 numbers not reserved in Gen2's ID generator | 0 | **yes** | Every person in Gen1 has a number, farmers or not, archived or not; a farmer's Farmer ID is FR- and that number. Gen2 gives numbers from a pool of its ID generator, made at random, so every Gen1 number must be marked as taken there. This is how many are not. Not checked when the migration is not given the ID generator's database (IDGEN_DSN). | Run migrate --reserve-ids before Gen2 gives out more numbers. |
