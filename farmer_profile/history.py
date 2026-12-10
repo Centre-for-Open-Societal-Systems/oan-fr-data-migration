@@ -32,6 +32,7 @@ import collections
 import copy
 import enum
 import hashlib
+import json
 import uuid
 
 import psycopg2
@@ -53,6 +54,31 @@ HISTORY_COLUMNS = {"history_record_id", "tab_id", "section_id", "change_request_
                    "approved_by", "approved_at"}
 # What a version does not take from the state it shows: the record's identity and who made it,
 # and the functional id the registry generated
+# A migrated version is a change request (approved, with its values) that the history rows of its sections point
+# to, as the registry's own edits are: the staff portal draws a version from its change request
+CHANGE_REQUEST_TABLES = ("g2p_register_change_requests", "g2p_register_change_request_payloads")
+# What the registry puts in a change request's search_text (after the record's name), for the records of each register:
+# the values of these columns, in this order, the empty ones left out
+SEARCH_KEYS = {
+    "Farmer": ("functional_record_id", "first_name", "last_name", "foundational_id", "middle_name", "given_name", "gender",
+               "birth_date", "marital_status", "occupation", "education_level", "language_spoken", "source_of_income",
+               "national_id_masked", "disability_type", "latitude", "longitude", "altitude", "plus_code", "address_line_1",
+               "address_line_2", "postal_code", "country_code"),
+    "Household": ("functional_record_id", "record_name", "household_head", "latitude", "longitude", "altitude", "plus_code",
+                  "address_line_1", "address_line_2", "postal_code", "country_code"),
+    "HouseholdMember": ("first_name", "last_name", "foundational_id", "middle_name", "given_name", "gender", "birth_date",
+                        "marital_status", "occupation", "education_level", "latitude", "longitude", "altitude", "plus_code",
+                        "address_line_1", "address_line_2", "postal_code", "country_code", "is_disabled", "is_head",
+                        "relationship_to_the_head"),
+    "FarmerPhone": ("phone_type", "phone_number", "phone_e164"),
+    "Land": ("land_ownership_type", "land_size", "unit", "current_land_use", "farming_type", "means_of_acquisition",
+             "latitude", "longitude", "altitude", "plus_code", "address_line_1", "address_line_2", "postal_code",
+             "country_code", "shape_type"),
+    "Crop": ("commodity", "season", "end_use"),
+    "Livestock": ("livestock_type", "breed", "head_count", "livestock_system"),
+    "FarmInputs": ("water_source",),
+    "MembershipDetails": ("primary_cooperative_name", "cooperative_union_name", "farmer_cluster_role")}
+PARTNER = "farmer-profile-migration"  # change_requests.source_partner_id of what this migration wrote
 KEEP_LIVE = {"internal_record_id", "functional_record_id", "created_by", "created_at", "last_approved_by",
              "last_approved_at"}
 APPROVED = {"approved", "update_requested"}
@@ -111,6 +137,32 @@ def stream(conn, sql, size, params=None):
 
 # -- the registry: where each register's versions go ------------------------------------------
 
+def section_fields(schema, columns) -> set | None:
+    """The register columns a section draws, from its UI schema (every widget-data-path, <register id>.<field> or
+    <field>, and the columns of a table); None when the section has no schema: it is taken to draw them all."""
+    if isinstance(schema, str):
+        try:
+            schema = json.loads(schema)
+        except ValueError:
+            schema = None
+    if not schema:
+        return None
+    names = set()
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key in ("widget-data-path", "column-key"):
+                if isinstance(node.get(key), str):
+                    names.add(node[key].rsplit(".", 1)[-1])
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+    walk(schema)
+    return names if columns is None else names & columns
+
+
 class Register:
     """One register's tables, the section its versions are written under, and their subject."""
 
@@ -130,20 +182,43 @@ class Register:
             raise SetupError(f"{self.history} has no {', '.join(sorted(missing))}: not a register history table")
         self.columns = sorted((set(cols[self.live]) & set(cols[self.history])) - HISTORY_COLUMNS)
         self.json_columns = {c for c in self.columns if cols[self.live][c] in ("json", "jsonb")}
-        # The section: one that holds this register's records and is on a tab; the register's
-        # own first, then by tab and section order (as the Staff Portal shows them).
+        # The sections that hold this register's records and are on a tab: the register's own first, then by tab
+        # and section order (as the Staff Portal shows them). The first is where a version that is only a snapshot
+        # (the baseline) is written; a change is written under each section whose fields it changed.
         found = rows(dst, """
-            SELECT s.section_id, s.register_id, ts.tab_id, (s.section_register_id = s.register_id) AS is_primary
+            SELECT s.section_id, s.register_id, ts.tab_id, (s.section_register_id = s.register_id) AS is_primary,
+                   to_jsonb(s) AS section
               FROM g2p_register_sections s
               JOIN g2p_register_ui_tab_sections ts ON ts.section_id = s.section_id
               JOIN g2p_register_ui_tabs t ON t.tab_id = ts.tab_id
              WHERE s.section_register_id = %s
-             ORDER BY (s.register_id = %s) DESC, t.tab_order, ts.section_order, s.section_id
-             LIMIT 1""", (self.register_id, self.register_id))
+             ORDER BY (s.register_id = %s) DESC, t.tab_order, ts.section_order, s.section_id""",
+                     (self.register_id, self.register_id))
         if not found:
             raise SetupError(f"no section on a tab holds {mnemonic} records: cannot place its history")
-        self.section_id, self.tab_id = found[0]["section_id"], found[0]["tab_id"]
-        self.is_primary = found[0]["is_primary"]
+        self.sections, seen = [], set()
+        for f in found:
+            if f["section_id"] in seen:
+                continue
+            seen.add(f["section_id"])
+            data = f["section"] or {}
+            self.sections.append({
+                "section_id": f["section_id"], "tab_id": f["tab_id"], "subject_register_id": f["register_id"],
+                "is_primary": f["is_primary"],
+                "is_list": bool(data.get("is_list")) if "is_list" in data else not f["is_primary"],
+                "fields": section_fields(data.get("section_ui_schema"), set(self.columns))})
+            # the Summary (the header card) draws the record's name and approval: the registry writes no version of
+            # it for an edit, only of the section that changed
+            drawn = section_fields(data.get("section_ui_schema"), None)  # as named: not only the history's columns
+            self.sections[-1]["is_header"] = bool(drawn) and {"record_name", "last_approved_at"} <= drawn
+        # The columns no section but the Summary draws: a change to them is not a version (nothing shows it in the
+        # portal), so the newest version may not have the record's value of them
+        body = [sec["fields"] for sec in self.sections if not sec["is_header"]]
+        self.undrawn = set() if any(f is None for f in body) else set(self.columns).union(*body) - set().union(*body)
+        first = self.sections[0]
+        self.section_id, self.tab_id = first["section_id"], first["tab_id"]
+        self.is_primary = first["is_primary"]
+        found = [{"register_id": first["subject_register_id"]}]
         # The subject: the record of the register the section is in (the farmer for a
         # land, the household for a member), up the link_internal_record_id chain.
         by_id = {d["register_id"]: m for m, d in defs.items()}
@@ -182,7 +257,8 @@ class Register:
 
 
 def registers(dst) -> dict:
-    for t in ("g2p_register_definitions", "g2p_register_sections", "g2p_register_ui_tabs", "g2p_register_ui_tab_sections"):
+    for t in ("g2p_register_definitions", "g2p_register_sections", "g2p_register_ui_tabs", "g2p_register_ui_tab_sections",
+              *CHANGE_REQUEST_TABLES):
         if not table_exists(dst, "public", t):
             raise SetupError(f"{t} is not in the target database: is TARGET_DSN the registry?")
     defs = {r["register_mnemonic"]: r for r in rows(
@@ -521,7 +597,7 @@ def _differs(a, b) -> list:
     return [c for c in a if c not in KEEP_LIVE and a.get(c) != b.get(c)]
 
 
-def versions(u: Unit, transformer, live: dict, users_: dict, log_start) -> list[dict]:
+def versions(u: Unit, transformer, live: dict, users_: dict, log_start, regs) -> list[dict]:
     """The history rows of one household: dicts with register, version, record, row values and who/when."""
     cut = u.cutoffs()
     owners = u.owners()
@@ -541,15 +617,28 @@ def versions(u: Unit, transformer, live: dict, users_: dict, log_start) -> list[
     current = rows_at[n - 1]
     out = []
 
-    def row_for(rid, i, version, by, at, source, log_ids):
+    def subject_name(i, register, values):
+        """The name of the record the version is of: its own, or its parent's for a list's records, as at that version."""
+        if register in ("Farmer", "Household"):
+            return record_name_of(register, values)
+        parent = rows_at[i].get(values.get("link_internal_record_id"))
+        if parent is None:
+            return ""
+        return record_name_of(parent[0], {**parent[1], "functional_record_id": live_of_parent(parent[1])})
+
+    def live_of_parent(state):  # the registry's own number is not part of a state
+        return (live.get(state.get("internal_record_id")) or {}).get("functional_record_id")
+
+    def row_for(rid, i, version, by, at, source, log_ids, changed=None, action=None):
+        """changed: the columns this version changed (None: all); action: ADD or UPDATE, for a change."""
         register, state = rows_at[i][rid]
         values = dict(live[rid])
         for c in _differs(state, current[rid][1]):
             values[c] = state[c]
         if "last_approved_by" in values:
             values["last_approved_by"], values["last_approved_at"] = by, at
-        out.append({"register": register, "record": rid, "version": version, "values": values, "approved_by": by,
-                    "approved_at": at, "source": source, "log_ids": log_ids,
+        out.append({"record_name": subject_name(i, register, values), "register": register, "record": rid, "version": version, "values": values, "approved_by": by,
+                    "approved_at": at, "source": source, "log_ids": log_ids, "changed": changed, "action": action,
                     "history_record_id": history_id(register, rid, version if version != "change" else f"g{log_ids[0]}")})
 
     def who(i):
@@ -558,6 +647,7 @@ def versions(u: Unit, transformer, live: dict, users_: dict, log_start) -> list[
         return login, G.source_of(user)
 
     written = collections.defaultdict(set)  # group index -> records it made a version of
+    no_section = collections.defaultdict(set)  # ... and those that changed nothing a section draws
     for rid in sorted(live):
         if rid not in current:
             continue
@@ -588,9 +678,14 @@ def versions(u: Unit, transformer, live: dict, users_: dict, log_start) -> list[
             if now is None:
                 continue
             if prev is None or _differs(now[1], prev):
-                by, src = who(i)
-                row_for(rid, i, "change", by, u.groups[i].at, src, sorted(lg["gen1_log_id"] for lg in u.groups[i].logs))
-                written[i].add(rid)
+                changed = None if prev is None else _differs(now[1], prev)
+                if not sections_of(regs[now[0]], "change", changed):
+                    no_section[i].add(rid)
+                else:
+                    by, src = who(i)
+                    row_for(rid, i, "change", by, u.groups[i].at, src, sorted(lg["gen1_log_id"] for lg in u.groups[i].logs),
+                            changed=changed, action="ADD" if prev is None else "UPDATE")
+                    written[i].add(rid)
             prev = now[1]
 
     # what became of each line
@@ -612,7 +707,7 @@ def versions(u: Unit, transformer, live: dict, users_: dict, log_start) -> list[
         elif i < record_cut[rid]:
             reason = "before_approval"
         else:
-            reason = "version" if rid in written[i] else "no_gen2_change"
+            reason = "version" if rid in written[i] else "no_section" if rid in no_section[i] else "no_gen2_change"
         u.used[ln["gen1_line_id"]] = reason
     return out
 
@@ -625,9 +720,67 @@ def _adapt(v, json_column):
     return _plain(v)
 
 
+def _json(value):
+    return psycopg2.extras.Json(value, dumps=lambda o: json.dumps(o, default=str))
+
+
+def change_request_id(register, subject, section_id, version) -> str:
+    return str(uuid.uuid5(NAMESPACE, f"farmer-profile/change-request/{register}/{subject}/{section_id}/{version}"))
+
+
+def sections_of(reg, version, changed) -> list:
+    """The sections a version is written under: a snapshot (baseline, the record as migrated) under the register's
+    first; a change under each section, other than the Summary, that draws a column it changed. None when it changed
+    no column a section draws (there is nothing to show of it in the portal)."""
+    if version != "change":
+        return reg.sections[:1]
+    changed = None if changed is None else set(changed)
+    return [sec for sec in reg.sections if not sec["is_header"] and (
+        sec["fields"] is None or (changed is None and sec["fields"]) or (changed and changed & sec["fields"]))]
+
+
+def record_name_of(register, row) -> str:
+    """The name the registry gives a change request: a farmer's first and last name, a household's head and number."""
+    keys = ("household_head", "functional_record_id") if register == "Household" else ("first_name", "last_name")
+    return " ".join(str(row[k]) for k in keys if row.get(k) not in (None, "")) or ("Farmer" if register == "Farmer" else "")
+
+
+def search_text(register, row) -> str:
+    return " ".join(str(_plain(row[k])) for k in SEARCH_KEYS[register] if row.get(k) not in (None, ""))
+
+
+def required_columns(cur, table) -> set:
+    cur.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = %s "
+                "AND is_nullable = 'NO' AND column_default IS NULL", (table,))
+    return {r[0] for r in cur.fetchall()}
+
+
+def remove_changes(cur, regs, household_key):
+    """What an earlier apply wrote for this household as versions of a change (its history rows and their change
+    requests), so that they are written again as they are now. A snapshot (baseline, version1) is left."""
+    for m, reg in regs.items():
+        cur.execute(f"""SELECT h.history_record_id, h.change_request_id FROM {reg.history} h
+                          JOIN migration.history_version v ON v.history_record_id = h.history_record_id
+                         WHERE v.household_key = %s AND v.register = %s AND v.version = 'change'""", (household_key, m))
+        found = cur.fetchall()
+        if not found:
+            continue
+        cur.execute(f"DELETE FROM {reg.history} WHERE history_record_id = ANY(%s)", ([r[0] for r in found],))
+        cur.execute("DELETE FROM migration.history_version WHERE history_record_id = ANY(%s)", ([r[0] for r in found],))
+        requests = sorted({r[1] for r in found if r[1]})
+        if requests:  # only those this migration made, and no history row still points at
+            cur.execute("""DELETE FROM g2p_register_change_request_payloads WHERE change_request_id IN
+                             (SELECT change_request_id FROM g2p_register_change_requests
+                               WHERE change_request_id = ANY(%s) AND source_partner_id = %s)""", (requests, PARTNER))
+            cur.execute("DELETE FROM g2p_register_change_requests WHERE change_request_id = ANY(%s) "
+                        "AND source_partner_id = %s", (requests, PARTNER))
+
+
 def write(dst, regs, household_key, out, used, run_id):
-    """One household's history rows and its lines' fates, in the caller's transaction."""
+    """One household's history rows, change requests and lines' fates, in the caller's transaction."""
     with dst.cursor() as cur:
+        remove_changes(cur, regs, household_key)
+        requests = {}  # change request id -> its row, and the payload's records
         for register, reg in regs.items():
             mine = [v for v in out if v["register"] == register]
             if not mine:
@@ -637,19 +790,71 @@ def write(dst, regs, household_key, out, used, run_id):
                         f"WHERE live.internal_record_id = ANY(%s)", (ids,))
             subject = dict(cur.fetchall())
             cols = reg.columns
-            values = [(v["history_record_id"], reg.tab_id, reg.section_id, None, None, v["source"], reg.is_primary,
-                       subject.get(v["record"]), v["approved_by"], v["approved_at"],
-                       *[_adapt(v["values"].get(c), c in reg.json_columns) for c in cols]) for v in mine]
+            history, written = [], []
+            for v in mine:
+                for sec in sections_of(reg, v["version"], v.get("changed")):
+                    cr = None
+                    if v["version"] == "change":
+                        cr = change_request_id(register, subject.get(v["record"]), sec["section_id"], f"g{v['log_ids'][0]}")
+                        hid = history_id(register, v["record"], f"g{v['log_ids'][0]}/{sec['section_id']}")
+                        fields = cols if (sec["is_list"] or sec["fields"] is None) else sorted(sec["fields"])
+                        record = {"internal_record_id": v["record"],
+                                  **{c: _plain(v["values"].get(c)) for c in fields}}
+                        if sec["is_list"]:
+                            record["edit_action"] = v.get("action") or "UPDATE"
+                            record["link_internal_record_id"] = v["values"].get("link_internal_record_id")
+                        entry = requests.setdefault(cr, {
+                            "row": {"change_request_id": cr, "register_id": sec["subject_register_id"],
+                                    "tab_id": sec["tab_id"], "section_id": sec["section_id"],
+                                    "section_register_id": reg.register_id,
+                                    "internal_record_id": subject.get(v["record"]),
+                                    "no_of_verifications_required": 0, "no_of_verifications_done": 0,
+                                    "deduplication_register_status": "COMPLETED",
+                                    "deduplication_change_request_status": "COMPLETED", "approval_status": "APPROVED",
+                                    "created_at": v["approved_at"], "created_by": v["approved_by"],
+                                    "approved_at": v["approved_at"], "approved_by": v["approved_by"],
+                                    "change_request_source": v["source"], "source_partner_id": PARTNER,
+                                    "record_name": v.get("record_name") or None},
+                            "records": [], "search": []})
+                        entry["records"].append(record)
+                        entry["search"].append(search_text(register, v["values"]))
+                    else:
+                        hid = v["history_record_id"]
+                    # The history row of a change is dated by when it was made (the portal lists versions by day), as
+                    # the registry's own are. The payload, which the Summary draws, keeps the record's own
+                    # creation date and user.
+                    row = {**v["values"], "created_at": v["approved_at"], "created_by": v["approved_by"]} \
+                        if v["version"] == "change" else v["values"]
+                    history.append((hid, sec["tab_id"], sec["section_id"], cr, None, v["source"], sec["is_primary"],
+                                    subject.get(v["record"]), v["approved_by"], v["approved_at"],
+                                    *[_adapt(row.get(c), c in reg.json_columns) for c in cols]))
+                    written.append((hid, register, v["record"], household_key, v["version"], v["log_ids"],
+                                    v["approved_by"], v["approved_at"], run_id))
             psycopg2.extras.execute_values(cur, f"""
                 INSERT INTO {reg.history} (history_record_id, tab_id, section_id, change_request_id, submission_id,
                        change_request_source, is_primary_section, subject_internal_record_id, approved_by, approved_at,
-                       {", ".join(cols)}) VALUES %s ON CONFLICT (history_record_id) DO NOTHING""", values)
+                       {", ".join(cols)}) VALUES %s ON CONFLICT (history_record_id) DO NOTHING""", history)
             psycopg2.extras.execute_values(cur, """
                 INSERT INTO migration.history_version (history_record_id, register, internal_record_id, household_key,
                        version, gen1_log_ids, approved_by, approved_at, run_id) VALUES %s
-                ON CONFLICT (history_record_id) DO NOTHING""",
-                [(v["history_record_id"], register, v["record"], household_key, v["version"], v["log_ids"],
-                  v["approved_by"], v["approved_at"], run_id) for v in mine])
+                ON CONFLICT (history_record_id) DO NOTHING""", written)
+        if requests:
+            have = required_columns(cur, "g2p_register_change_requests")
+            sample = next(iter(requests.values()))["row"]
+            if have - set(sample):
+                raise SetupError("g2p_register_change_requests requires " + ", ".join(sorted(have - set(sample)))
+                                 + ", which the migration does not write")
+            names = list(sample)
+            psycopg2.extras.execute_values(cur, f"""
+                INSERT INTO g2p_register_change_requests ({", ".join(names)}) VALUES %s
+                ON CONFLICT (change_request_id) DO NOTHING""",
+                                           [[e["row"][n] for n in names] for e in requests.values()])
+            psycopg2.extras.execute_values(cur, """
+                INSERT INTO g2p_register_change_request_payloads (change_request_id, change_payload, search_text)
+                VALUES %s ON CONFLICT (change_request_id) DO NOTHING""",
+                                           [(cr, _json(e["records"]),
+                                             " ".join(t for t in [e["row"]["record_name"], *e["search"]] if t) or None)
+                                            for cr, e in requests.items()])
         by_reason = collections.defaultdict(list)
         for line_id, reason in used.items():
             by_reason[reason].append(line_id)
@@ -767,7 +972,7 @@ def apply_versions(dst, src, models, transformer, regs, run_id, log, size=200, k
             u = Unit(unit, data, logs_by.get(key, []), lines_by.get(key, []), look)
             mine = {g: live[g] for g in gen2[key] if g in live}
             try:
-                out = versions(u, transformer, mine, users_, log_start)
+                out = versions(u, transformer, mine, users_, log_start, regs)
                 write(dst, regs, key, out, u.used, run_id)
                 dst.commit()
             except Exception as exc:  # one household's history does not stop the others'
@@ -807,7 +1012,8 @@ def check(dst, regs, audit=None, src=None) -> tuple[list, dict]:
             problems.append(("version", m, r["history_record_id"], "history_row_missing"))
         # the newest version is the record, unless the registry has a newer version of its own (the
         # functional id is the registry's: its ID worker may give one after the version is written)
-        leave_out = ("last_approved_by", "last_approved_at", "functional_record_id")
+        leave_out = ("last_approved_by", "last_approved_at", "functional_record_id", "created_at", "created_by",
+                     *reg.undrawn)
         for r in rows(dst, f"""
                 WITH newest AS (
                   SELECT DISTINCT ON (v.internal_record_id) v.internal_record_id, v.history_record_id
@@ -823,6 +1029,20 @@ def check(dst, regs, audit=None, src=None) -> tuple[list, dict]:
                    AND ROW({reg.compare('e', leave_out)}) IS DISTINCT FROM ROW({reg.compare('live', leave_out)})""",
                       (m,)):
             problems.append(("version", m, r["internal_record_id"], "newest_version_is_not_the_record"))
+        # every version of a change is a change request of its own, with its values, and in a section on a tab
+        for what, where in (
+                ("no_change_request", "e.change_request_id IS NULL"),
+                ("change_request_missing", "e.change_request_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "
+                 "g2p_register_change_requests c WHERE c.change_request_id = e.change_request_id)"),
+                ("change_request_payload_missing", "e.change_request_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "
+                 "g2p_register_change_request_payloads p WHERE p.change_request_id = e.change_request_id)"),
+                ("section_not_on_the_tab", "NOT EXISTS (SELECT 1 FROM g2p_register_ui_tab_sections ts "
+                 "WHERE ts.tab_id = e.tab_id AND ts.section_id = e.section_id)")):
+            for r in rows(dst, f"""
+                    SELECT v.history_record_id FROM migration.history_version v
+                      JOIN {reg.history} e ON e.history_record_id = v.history_record_id
+                     WHERE v.register = %s AND v.version = 'change' AND ({where}) LIMIT 1000""", (m,)):
+                problems.append(("version", m, r["history_record_id"], what))
         counts[f"versions {m}"] = one(dst, "SELECT count(*) FROM migration.history_version WHERE register = %s", (m,))
     # every line of a household that is in was made something of
     for r in rows(dst, f"""

@@ -94,6 +94,7 @@ RULES = {"every Farmer links to a Household": "Farmers without their household",
          "every household has exactly one head member": "Households without exactly one head",
          "every farmer with a phone has exactly one primary number": "Farmers with phones, and not exactly one primary"}
 MADE = "Made for lone farmers"
+NO_LEGACY_ID = "Records without their Gen1 row id"
 # Gen1's record history in Gen2 (history.py): (metric, its target). A blocking check each; all of them are
 # NOT CHECKED until history.py has run, since the history comes after the load.
 HISTORY_ARCHIVED = (("Gen1 changes archived", "g2p_change_log", "gen1_change_log"),
@@ -883,6 +884,14 @@ class Health:
         V.structure_checks(self.one, self.models, checks, self.mine)
         for c in checks.rows:
             self.zero(QUALITY, RULES[c["check"]], c["found"], blocking=True)
+        # the Gen1 row each record came from (legacy_id); a household made for a lone farmer has no Gen1 row
+        for kind, mnemonic in (("farmer", "Farmer"), ("household", "Household")):
+            if "legacy_id" not in getattr(self.models, f"G2PRegister{mnemonic}").__table__.columns:
+                continue  # a registry that has no such column yet
+            n = self.one(f"SELECT count(*) FROM {self.tables[kind]} r WHERE {self.mine('r')} "
+                         "AND nullif(btrim(r.legacy_id), '') IS NULL AND NOT EXISTS (SELECT 1 FROM migration.migrated_record m "
+                         "WHERE m.gen2_id = r.internal_record_id AND m.kind = 'solo_household')")
+            self.zero(QUALITY, NO_LEGACY_ID, n, blocking=True, record_type=kind)
 
     def required(self):
         """Gen2's required fields (its own form settings) that are empty on migrated records."""

@@ -387,6 +387,11 @@ def fingerprint(data: dict) -> dict:
                         kept.pop(f"{level}_name", None)
             lines.append(json.dumps(kept, sort_keys=True, ensure_ascii=True, default=str))
         out[part] = hashlib.sha256("\n".join(sorted(lines)).encode()).hexdigest()[:16]
+    # The Gen1 row ids written as legacy_id. A fingerprint kept before the field was written has no such part, so
+    # the records that are in differ from it, and the next run writes it onto them (no version bump: that would
+    # leave them "not comparable", untouched).
+    ids = sorted(f"{part}:{row['id']}" for part in ("farmers", "households") for row in data.get(part, ()))
+    out["legacy_id"] = hashlib.sha256("\n".join(ids).encode()).hexdigest()[:16]
     return out
 
 

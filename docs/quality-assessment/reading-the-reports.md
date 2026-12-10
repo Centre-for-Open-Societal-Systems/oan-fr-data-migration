@@ -98,11 +98,11 @@ without a target is a number to know (INFO), and not a check.
 |---|---|---|---|
 | Reconciliation | Is every Gen1 record accounted for? It counts where each one ended up. | 19 | 49 |
 | Run health | Did the loads finish, what failed, and has Gen2 given out numbers and calculated scores? | 29 | 10 |
-| Quality | Are the values in Gen2 right and complete, and are the records linked correctly? | 46 | 34 |
+| Quality | Are the values in Gen2 right and complete, and are the records linked correctly? | 47 | 36 |
 | IDs | Can every record be traced back to Gen1, and did the IDs people use come across? | 17 | 23 |
 | By region, source and status | Is one group of farmers worse off than the others? | 1 | none |
 | Summary | The migration in a few numbers: how many farmers and households arrived completely, partly, or not at all. | 15 | none |
-| **Total** | | **127** | **116** |
+| **Total** | | **128** | **118** |
 
 The numbers are always the same. The colours on the Overview add up to the checks. The metrics of each
 area are listed below, all of them, under the names they have in the workbook.
@@ -230,8 +230,8 @@ failed.
 
 Are the values in Gen2 right and complete, and are the records linked correctly?
 
-It has 34 checks: 2 that come from `verify`; values lost without a reason, for each of 8 kinds of record;
-typed free-text answers that Gen2 has no place for; 10 rules about links, heads and primary phones; 2 about shared Fayda IDs;
+It has 36 checks: 2 that come from `verify`; values lost without a reason, for each of 8 kinds of record;
+typed free-text answers that Gen2 has no place for; 10 rules about links, heads and primary phones; 2 about farmers and households with no Gen1 row id (`legacy_id`); 2 about shared Fayda IDs;
 8 about Gen1's record history (`history.py`), which health counts itself, from Gen1's audit database and the registry; and 3 about
 photos and documents (photos of farmers; certificates of lands; documents of farmers), counted in Gen1 and in Gen2. The history checks
 are NOT CHECKED until `history.py apply` has run, and the first two also when `AUDIT_DSN` is not set for health. The photo
@@ -278,6 +278,7 @@ What needs attention comes first. The sheet can be filtered by **Result** or **M
 | Livestock without their farmer | 0 | **yes** | These livestock records are linked to a farmer who is not in Gen2. | Ask the migration team to find out why. |
 | Farm inputs without their farmer | 0 | **yes** | These farm input records are linked to a farmer who is not in Gen2. | Ask the migration team to find out why. |
 | Membership details without their farmer | 0 | **yes** | These membership details records are linked to a farmer who is not in Gen2. | Ask the migration team to find out why. |
+| Records without their Gen1 row id | 0 | **yes** | These farmers or households have no Gen1 row id (legacy_id) in Gen2, so they cannot be traced back to their Gen1 record. A household made for a farmer in no household has none, and is not counted. | Run the migration again: it writes it onto records that are in. |
 | Households without exactly one head | 0 | **yes** | A household must have exactly one head. These have none, or more than one. | Ask the registry team to correct the head in Gen2. |
 | Farmers with phones, and not exactly one primary | 0 | **yes** | One of a farmer's phone numbers must be marked as the primary one. These farmers have none marked, or more than one. | Ask the registry team to correct it in Gen2. |
 | Required by Gen2's forms, and empty | none |  | Gen2's forms require this field, and it is empty. Staff will have to fill it in when they next edit the record. Often Gen1 never asked for it. |  |

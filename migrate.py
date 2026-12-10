@@ -193,7 +193,8 @@ def _unit_outcome(unit, plan, data, error) -> dict:
     gen2_ids = {i for table, _ in prepared.items() for i in prepared.ids(table)}
     return {**out, "do": do, "what": what, "owners": sorted({*plan.get("owners", ()), unit.key}), "forced": forced,
             "prepared": prepared, "records": tracking.links(unit, data, gen2_ids),
-            "issues": [dataclasses.asdict(i) for i in result.issues], "id_counts": dict(result.id_counts)}
+            "issues": [dataclasses.asdict(i) for i in result.issues], "id_counts": dict(result.id_counts),
+            "placement": dict(result.placement)}
 
 
 def _prepare_batch(job) -> dict:
@@ -563,6 +564,7 @@ class Run:
         self.removal = None                      # what the end of an --all run set inactive
         self.issues, self.issue_counts = [], collections.Counter()
         self.id_counts = collections.Counter()   # what becomes of the Farmer IDs (transform.ID_KINDS)
+        self.placement = collections.Counter()   # where the farmers and households go (transform.PLACEMENT)
         self.covered = set()
         self.written = {}         # what the batches wrote (or would have): for the report
         self.after_load = {}
@@ -762,6 +764,7 @@ class Run:
             self.households[o["do"]] += 1
             self.covered.update(o["unit"].farmers)
             self.id_counts.update(o.get("id_counts", {}))
+            self.placement.update(o.get("placement", {}))
             for row in _issue_rows(o):
                 issue_csv.writerow(row)
                 self.issue_counts[(row["severity"], row["entity"], row["field"], row["reason"])] += 1
@@ -1047,7 +1050,7 @@ class Run:
         data = {"info": info, "counts": self.totals, "after_load": self.after_load, "households": counts,
                 "overall": overall, "failed": failed, "changed": changed, "runs": runs, "conflicts": conflicts,
                 "changes": changes, "changes_counted": dict(self.changes),
-                "farmer_ids": dict(self.id_counts),
+                "farmer_ids": dict(self.id_counts), "placement": dict(self.placement),
                 "health": self.health, "no_health": self.no_health}
         attempt("the workbook's data", lambda: report.migration_workbook(
             self.run_dir / "migration-report.xlsx", data, fields, columns, issues, issue_counts, self.batches), None)
@@ -1055,7 +1058,7 @@ class Run:
         for (severity, *_), n in issue_counts.items():
             severity_counts[severity] += n
         doc = {"info": info, "status": status, "households": counts, "overall": overall, "records": self.totals,
-               "after_load": self.after_load, "farmer_ids": dict(self.id_counts),
+               "after_load": self.after_load, "farmer_ids": dict(self.id_counts), "placement": dict(self.placement),
                "farmer_profile_fields": collections.Counter(f["status"] for f in fields),
                "gen2_columns": collections.Counter(c["status"] for c in columns), "issues": severity_counts,
                "failed_households": failed[:1000]}

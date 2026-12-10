@@ -103,7 +103,8 @@ class World:
         cur.execute("INSERT INTO ir_config_parameter (key, value) VALUES ('database.uuid', 'gen1-uuid')")
         cur = self.gen2.cursor()
         cur.execute("TRUNCATE " + ", ".join([f"g2p_register_{t}" for t in TABLES]
-                                            + [f"g2p_register_history_{t}" for t in TABLES] + INTAKE + QUEUES))
+                                            + [f"g2p_register_history_{t}" for t in TABLES] + INTAKE + QUEUES
+                                            + ["g2p_register_change_requests", "g2p_register_change_request_payloads"]))
         cur.execute("DROP SCHEMA IF EXISTS migration CASCADE; DROP SCHEMA IF EXISTS migration_report CASCADE")
         cur.execute("DELETE FROM g2p_register_sections")
         self.idgen.cursor().execute("TRUNCATE id_pool_farmer")

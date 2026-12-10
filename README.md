@@ -569,9 +569,36 @@ How a version is made:
   later), approved by `farmer-profile-migration`.
 - **What stays as it is.** Every version keeps the record's id, who created it
   and when, and the farmer number the registry gave it.
-- **Where it shows.** Each version is written under the section and tab that
-  show the record in the Staff Portal: the register's own section on a tab first.
-  `history.py plan` lists them.
+- **Where it shows.** The Staff Portal counts and draws a version from its
+  **change request**, so each change is written as one: an `APPROVED` change
+  request (who and when from farmer profile, `source_partner_id`
+  `farmer-profile-migration`) with its payload, and a history row that points to it.
+  A change is written under each section whose fields it changed (a farmer's
+  personal details, its socio-economic section, and so on: the fields each
+  section draws are read from its UI schema). The **Summary** (the header card:
+  the section that draws the record's name and its approval) never gets one, as
+  with the registry's own edits, which write a version only of the section that
+  changed; it shows the record's own creation and the version's approval. A
+  change that touches no field of any section is not a version (nothing in the
+  portal could show it): its lines are marked `no_section`, and the newest
+  version is not compared with the record in the columns no section draws. A single-record
+  section's payload holds all the section's fields; a list section (lands, phones,
+  members, ...) holds the records the change touched, each with `edit_action`
+  (`ADD` or `UPDATE`) and the farmer or household it belongs to. A version is
+  dated by when the change was made, so the portal lists it on that day (the
+  history row's date: the payload keeps the record's own creation date and user,
+  which the Summary shows). The change request is named for the record
+  (a farmer's first and last name, a household's head and number; the parent's
+  for the records of a list) and its search text is that name, then the values
+  the registry puts in it for the register (`SEARCH_KEYS` in `history.py`). The
+  baseline and version1 are snapshots: no change request, written under the
+  register's first section. Their date is listed in the portal's date dropdown,
+  but choosing it shows no section or version: only the changes are versions. Running `history.py apply` again writes the changes
+  again, so history written before this reaches change requests on the next run.
+  The staff portal on `1.2.2-rc.625` needs the change request; newer platform
+  builds read the history row. `history.py validate` reports a version with no
+  change request, no payload, or a section that is not on the tab. `history.py
+  plan` lists the sections.
 
 Every history row the migration writes is in `migration.history_version`, with
 the farmer profile changes it comes from. The delta (`migrate.py --all`) and
@@ -583,6 +610,7 @@ What each farmer profile field line became is in `gen1_change_log_line.used`:
 |---|---|
 | `version` | It is in a version |
 | `no_gen2_change` | It changes nothing the registry keeps (e.g. a value that has no registry code) |
+| `no_section` | It changed a column that no section of the registry draws (or only the Summary does), so there is no version for the portal to show |
 | `no_gen2_field` | The registry has no column for it (review, sharing, Odoo's own fields) |
 | `not_in_registry` | Its record was left out by the migration (e.g. a phone that is not a number) |
 | `before_approval` | Made before the farmer was first approved |
@@ -871,14 +899,31 @@ These are reported per record, so each can be revisited:
   membership answers in the form's tables. **A draft farmer loses the Farmer
   ID**: Gen2 gives a new one when the submission is approved; the Gen 1 ID is
   kept in the submission's `remarks`, and its number stays reserved in the ID
-  pool. The household goes inside the submission only when the draft is its only
-  farmer; otherwise the household and its members stay in the register and the
-  draft links to it. A household of drafts only (two or more, none approved) is
-  an issue to look at. A draft that is approved in Gen 1 or Gen 2 later, or a
+  pool. The household goes inside the submission when the draft is its only
+  farmer, or its head when all its farmers are drafts (two or more): the head's
+  submission has the household and all its members, and the other drafts'
+  submissions have only the farmer, with `link_internal_record_id` set to that
+  household. The head is the draft with the `Head` membership, else the one
+  farmer marked household head. When Gen 1 does not say (no single Head, no
+  single marked farmer), or says a person who is not a draft farmer, the
+  household is **held back**: it is reported as failed (`HouseholdHeld`) and the
+  next run tries it again, once farmer profile says who the head is (the run
+  stops at `--max-failures` failed households, 100 by default: raise it if many
+  are held back). A
+  household with a live farmer, or with a rejected farmer beside the drafts,
+  stays in the register with its members, and the drafts link to it. Gen2
+  removes a link to a household that is not in the register yet when the
+  submission is approved, so the head's submission has to be approved first.
+  A draft that is approved in Gen 1 or Gen 2 later, or a
   submission that staff worked on in Gen 2, is a conflict, not overwritten;
   an untouched submission is rewritten when Gen 1 changes it. The report and
   health check count these farmers separately ("Farmer drafts in the farmer
-  intake form").
+  intake form"). The dry run (and the summary of a run) has a block, "Where the farmers and
+  households go", with the counts: farmers in the register and drafts in the form,
+  households in the register, inside a draft's submission or inside a head's, the
+  drafts that link to a head's household, the households that stay in the register
+  for their drafts, the people given a household of their own, and the households
+  held back.
 - **Rejected farmers go there too, as rejected submissions (decided 10 Dec
   2026).** Rejected is no inactive record: Gen2's farmer intake form has the
   same outcome, a submission it rejected. A farmer rejected in farmer profile
@@ -888,6 +933,13 @@ These are reported per record, so each can be revisited:
   rejected it and when (Odoo's tracking of the state, as for an approval), and
   the rejection reason in `remarks`. Like a draft, it loses the Farmer ID. Its
   records are counted with the drafts' in the report and health check.
+
+
+The Gen1 row id is written to Gen2's `legacy_id` on every farmer and household (text, e.g. `538`), so a Gen2
+record can be traced back to its Gen1 record; a household made for a farmer in no household has none, and
+members have no such field. Records that were loaded before get it on the next run (the fingerprint has a
+`legacy_id` part, which they do not have yet). Health reports any that are missing ("Records without their Gen1
+row id").
 - **Approval.** `last_approved_at` and `last_approved_by` are the latest
   change of the farmer's `state` to Approved in Odoo's tracking
   (`mail_tracking_value`, matched on the label in every language). The
