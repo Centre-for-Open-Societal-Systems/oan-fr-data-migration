@@ -1,4 +1,6 @@
 """A draft farmer goes to Gen2's farmer intake form, not its register, and without a Farmer ID."""
+import re
+
 from farmer_profile.transform import application_reference, submission_id
 
 
@@ -143,3 +145,101 @@ def test_the_summary_sheet_says_where_the_farmers_are(world):
     assert "Farmers migrated as drafts into the farmer intake form" in cells
     assert "People who are not farmers: household members only" in cells
     assert "Households with no one in them" in cells
+
+
+def test_a_household_of_drafts_only_is_in_its_heads_submission(world):
+    """Three drafts in one household, farmer 2 its head: the household and all its members are in farmer 2's
+    submission; farmers 1 and 3 have a submission each, linked to that household. Nothing is in the register."""
+    from farmer_profile.transform import record_id
+    world.farmers(3)
+    world.household(9100, 1, 2, 3, head=2)
+    world.source("UPDATE res_partner SET state = 'draft' WHERE id IN (1, 2, 3)")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    hh = record_id("household", 9100)
+    assert register(world, "households") == 0 and register(world, "household_members") == 0
+    assert register(world, "farmers") == 0 and intake(world, "submissions") == 3
+    head = submission_id(2)
+    assert world.rows("SELECT internal_record_id, submission_id FROM g2p_intake_form_households") == [(hh, head)]
+    assert intake(world, "household_members", f"submission_id = '{head}'") == 3
+    assert intake(world, "household_members") == 3
+    assert intake(world, "farmers", f"link_internal_record_id = '{hh}'") == 3
+    assert {r[0] for r in world.rows("SELECT submission_id FROM g2p_intake_form_farmers")} == \
+        {submission_id(1), submission_id(2), submission_id(3)}
+    code, out = world.verify()
+    assert code == 0, out[-3000:]
+    # a rerun changes nothing
+    before = world.rows("SELECT count(*) FROM g2p_intake_form_household_members")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.rows("SELECT count(*) FROM g2p_intake_form_household_members") == before
+    world.health()
+    assert world.measured("Farmers without their household")[0] == 0
+    # a household that is not in the form is found: the three farmers are linked to nothing
+    world.rows("DELETE FROM g2p_intake_form_households")
+    world.health()
+    assert world.measured("Farmers without their household")[0] == 3
+
+
+def test_a_household_of_drafts_with_no_head_is_held_back_until_gen1_says(world):
+    world.farmers(2)
+    world.household(9100, 1, 2)
+    world.source("UPDATE res_partner SET state = 'draft' WHERE id IN (1, 2)")
+    world.source("UPDATE g2p_group_membership_g2p_group_membership_kind_rel SET g2p_group_membership_kind_id = 4")
+    code, out = world.migrate()
+    assert code == 3, out[-3000:]  # finished, with a household that failed
+    assert intake(world, "submissions") == 0 and register(world, "households") == 0
+    reasons = [r[0] for r in world.rows("SELECT reason FROM migration.issue WHERE severity = 'failed'")]
+    assert len(reasons) == 1 and "does not say which is its head" in reasons[0], reasons
+    # farmer profile now says: the next run takes it
+    world.source("UPDATE g2p_group_membership_g2p_group_membership_kind_rel SET g2p_group_membership_kind_id = 1 "
+                 "WHERE g2p_group_membership_id = %s", 9100 * 1000 + 1)
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert intake(world, "submissions") == 2 and intake(world, "households") == 1
+    assert world.rows("SELECT submission_id FROM g2p_intake_form_households") == [(submission_id(1),)]
+
+
+def test_a_new_head_in_gen1_moves_the_household_to_the_new_heads_submission(world):
+    world.farmers(3)
+    world.household(9100, 1, 2, 3, head=2)
+    world.source("UPDATE res_partner SET state = 'draft' WHERE id IN (1, 2, 3)")
+    assert world.migrate()[0] == 0
+    assert world.rows("SELECT submission_id FROM g2p_intake_form_households") == [(submission_id(2),)]
+    # farmer profile makes farmer 3 the head, and farmer 2 a son
+    world.source("UPDATE g2p_group_membership_g2p_group_membership_kind_rel SET g2p_group_membership_kind_id = 4 "
+                 "WHERE g2p_group_membership_id = %s", 9100 * 1000 + 2)
+    world.source("UPDATE g2p_group_membership_g2p_group_membership_kind_rel SET g2p_group_membership_kind_id = 1 "
+                 "WHERE g2p_group_membership_id = %s", 9100 * 1000 + 3)
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.rows("SELECT submission_id FROM g2p_intake_form_households") == [(submission_id(3),)]
+    assert intake(world, "household_members") == 3 and intake(world, "submissions") == 3
+    assert {r[0] for r in world.rows("SELECT DISTINCT submission_id FROM g2p_intake_form_household_members")} == \
+        {submission_id(3)}
+
+
+def test_a_dry_run_says_where_the_farmers_and_households_go(world):
+    """Farmers 1 and 2: drafts in household 9100, 1 its head. 3: a draft in no household. 4 (approved) and 5 (draft)
+    in household 9200. 6: approved, in no household. 7 and 8: drafts in household 9300, and nobody is its head."""
+    world.farmers(8)
+    world.household(9100, 1, 2, head=1)
+    world.household(9200, 4, 5, head=4)
+    world.household(9300, 7, 8)
+    world.source("UPDATE res_partner SET state = 'draft' WHERE id IN (1, 2, 3, 5, 7, 8)")
+    world.source("UPDATE res_partner SET state = 'approved' WHERE id IN (4, 6)")
+    world.source("UPDATE g2p_group_membership_g2p_group_membership_kind_rel SET g2p_group_membership_kind_id = 4 "
+                 "WHERE g2p_group_membership_id IN (%s, %s)" % (9300 * 1000 + 7, 9300 * 1000 + 8))
+    code, out = world.migrate("--all", "--dry-run")
+    assert code == 3, out[-3000:]  # the household held back is a failed one
+    lines = out[out.index("Where the farmers and households go"):].splitlines()
+    block = "\n".join(lines[:12])
+    for number, text in (
+            (2, "farmers in the register"), (4, "draft farmers: a submission each"), (2, "households in the register"),
+            (1, "households inside the submission of the draft who is their only farmer"),
+            (1, "households of drafts only, inside the submission of their head"),
+            (1, "drafts that are not their household's head"),
+            (1, "households with a draft that stay in the register"),
+            (2, "people in no household in farmer profile"), (1, "households HELD BACK")):
+        assert any(re.search(rf"INFO\s+{number}\s+", line) and text in line for line in block.splitlines()), \
+            (number, text, block)

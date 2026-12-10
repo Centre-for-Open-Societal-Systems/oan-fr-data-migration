@@ -715,15 +715,57 @@ def test_a_draft_beside_an_active_farmer_links_to_the_household_in_the_register(
     assert "Household" not in out.intake and "HouseholdMember" not in out.intake
 
 
-def test_a_household_of_drafts_only_stays_in_the_register_for_them_to_link_to(transformer):
-    from farmer_profile.transform import record_id
+def test_a_household_of_drafts_only_goes_into_its_heads_submission(transformer):
+    """Two drafts and nobody else: the head's submission has the household and its members; the other draft's
+    submission has only the farmer, linked to that household."""
+    from farmer_profile.transform import application_reference, record_id, submission_id
     out = transformer(data([farmer(1, state="draft"), farmer(2, state="draft")], **household_of(1, 2)))
-    assert [h["record_status"] for h in out.households] == ["ACTIVE"]
-    assert len(out.members) == 2 and out.farmers == []
-    assert sorted(intake_ids(out, "Farmer")) == sorted([record_id("farmer", 1), record_id("farmer", 2)])
+    assert out.households == [] and out.members == [] and out.farmers == []  # nothing in the register
+    assert intake_ids(out, "Household") == [record_id("household", 9)]
+    assert {h["submission_id"] for h in out.intake["Household"]} == {submission_id(1)}  # farmer 1 is the head
+    assert {m["submission_id"] for m in out.intake["HouseholdMember"]} == {submission_id(1)}
+    assert len(out.intake["HouseholdMember"]) == 2
+    assert {f["internal_record_id"]: f["submission_id"] for f in out.intake["Farmer"]} == {
+        record_id("farmer", 1): submission_id(1), record_id("farmer", 2): submission_id(2)}
     assert {f["link_internal_record_id"] for f in out.intake["Farmer"]} == {record_id("household", 9)}
+    assert {h["record_status"] for h in out.intake["Household"]} == {"ACTIVE"}
     assert len(out.submissions) == 2
-    assert any(i.severity == "check" and i.entity == "household" and "drafts" in i.reason for i in out.issues)
+    assert any(i.severity == "check" and i.entity == "household" and "submission of its head" in i.reason
+               for i in out.issues)
+    assert application_reference(1) != application_reference(2)
+
+
+def test_the_head_is_the_head_membership_else_the_farmer_marked_head(transformer):
+    from farmer_profile.transform import submission_id
+    # the second farmer is the Head membership
+    memberships = household_of(1, 2)
+    for m in memberships["memberships"]:
+        m["kinds"] = "Son" if m["farmer_id"] == 1 else "Head"
+    out = transformer(data([farmer(1, state="draft"), farmer(2, state="draft")], **memberships))
+    assert {h["submission_id"] for h in out.intake["Household"]} == {submission_id(2)}
+    # no Head membership: the farmer marked household head
+    for m in memberships["memberships"]:
+        m["kinds"] = "Son"
+    out = transformer(data([farmer(1, state="draft"), farmer(2, state="draft", hh_is_household_head="yes")],
+                           **memberships))
+    assert {h["submission_id"] for h in out.intake["Household"]} == {submission_id(2)}
+
+
+def test_a_household_of_drafts_with_no_clear_draft_head_is_held_back(transformer):
+    from farmer_profile.transform import HouseholdHeld
+    memberships = household_of(1, 2)
+    for m in memberships["memberships"]:
+        m["kinds"] = "Son"  # nobody is the head, and nobody is marked
+    with pytest.raises(HouseholdHeld, match="does not say which is its head"):
+        transformer(data([farmer(1, state="draft"), farmer(2, state="draft")], **memberships))
+    # two marked
+    with pytest.raises(HouseholdHeld, match="does not say which is its head"):
+        transformer(data([farmer(1, state="draft", hh_is_household_head="yes"),
+                          farmer(2, state="draft", hh_is_household_head="yes")], **memberships))
+    # the head is a person who is not a farmer
+    memberships = household_of(3, 1, 2)
+    with pytest.raises(HouseholdHeld, match="is not one of them"):
+        transformer(data([farmer(1, state="draft"), farmer(2, state="draft"), farmer(3, is_farmer="no")], **memberships))
 
 
 def test_a_draft_beside_only_rejected_farmers_is_reported(transformer):
@@ -807,3 +849,32 @@ def test_every_pack_unit_maps_to_itself(models, pack_root):
     for code, node in geo.nodes.items():
         if node["level_mnemonic"] in ("region", "zone", "woreda", "kebele"):
             assert geo.pcode(node["level_mnemonic"], code) == code
+
+
+def test_where_the_farmers_and_households_go_is_counted(transformer):
+    from farmer_profile.transform import PLACEMENT
+    mem = household_of(1, 2)  # a household of two drafts, the first its head
+    out = transformer(data([farmer(1, state="draft"), farmer(2, state="draft"), farmer(3, state="draft"),
+                            farmer(4, state="approved")], **mem))
+    # 3 is a draft in no household, 4 an approved farmer in none
+    assert dict(out.placement) == {"farmers_register": 1, "farmers_draft": 3, "households_register": 1,
+                                   "households_single": 1, "households_head": 1, "drafts_linking": 1, "solo": 2}
+    assert set(out.placement) <= set(PLACEMENT)
+
+
+def test_the_gen1_row_id_is_written_as_legacy_id_on_farmers_and_households(transformer):
+    mem = household_of(1, 2)
+    out = transformer(data([farmer(1, state="approved"), farmer(2, state="approved"), farmer(3, state="approved")], **mem))
+    assert {r["legacy_id"] for r in out.farmers} == {"1", "2", "3"}
+    # the household is the Gen1 household's row; the one made for farmer 3, in no household, has no Gen1 row
+    legacy = sorted(r["legacy_id"] or "" for r in out.households)
+    assert legacy[0] == "" and legacy[1] == str(mem["households"][0]["id"])
+    assert all("legacy_id" not in m for m in out.members)
+
+
+def test_the_fingerprint_changes_when_the_row_id_part_is_missing_from_an_old_one():
+    from farmer_profile import source
+    now = source.fingerprint({"farmers": [{"id": 7}], "households": [{"id": 70}]})
+    old = {k: v for k, v in now.items() if k != "legacy_id"}
+    assert source.changed_parts(old, now) == ["legacy_id"]
+    assert source.changed_parts(now, source.fingerprint({"farmers": [{"id": 7}], "households": [{"id": 70}]})) == []

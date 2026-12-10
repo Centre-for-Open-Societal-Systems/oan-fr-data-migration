@@ -254,6 +254,9 @@ GUIDE = {
     "Farm inputs without their farmer": ("These farm input records are linked to a farmer who is not in Gen2.", _BROKEN),
     "Membership details without their farmer": (
         "These membership details records are linked to a farmer who is not in Gen2.", _BROKEN),
+    "Records without their Gen1 row id": ("These farmers or households have no Gen1 row id (legacy_id) in Gen2, so they cannot be traced back to "
+                   "their Gen1 record. A household made for a farmer in no household has none, and is not counted.",
+                   "Run the migration again: it writes it onto records that are in."),
     "Households without exactly one head": ("A household must have exactly one head. These have none, or more than one.",
                                             "Ask the registry team to correct the head in Gen2."),
     "Farmers with phones, and not exactly one primary": (
@@ -420,7 +423,7 @@ CHECKS = {
     "People: in Gen2 once, as a Farmer or a household member": ("100%", False, 1),
     "Farmers (a farmer: yes or not answered): Farmer records": ("100%", False, 1),
     "Not farmers (a farmer: no): household members only": ("100%", False, 1),
-    "Farmer records of people who are not farmers": ("0", True, 1), **{rule: ("0", True, 1) for rule in _RULES},
+    "Farmer records of people who are not farmers": ("0", True, 1), "Records without their Gen1 row id": ("0", True, 2), **{rule: ("0", True, 1) for rule in _RULES},
     "Farmers sharing a Fayda ID with another migrated farmer": ("0", False, 1),
     "Farmers sharing a Fayda ID with a farmer already in Gen2": ("0", False, 1),
     "Migrated records with both IDs saved": ("100%", True, 9), "Gen1 Farmer IDs that arrived unchanged": ("100%", True, 1),
