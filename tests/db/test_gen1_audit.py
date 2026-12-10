@@ -6,13 +6,14 @@ STATE, OTHER_FIELD = 50, 51
 
 
 def fill(world):
-    """A household of two (1 the head, 2), a rejected farmer in none (3); users, and the state's tracking."""
+    """A household of two (1 the head, 2), a disabled draft in none (3, never approved: in the register); users, and
+    the state's tracking."""
     world.farmers(3)
     world.household(9001, 1, 2)
     world.source("INSERT INTO res_users (id, login) VALUES (1, 'clerk'), (2, 'approver'), (3, 'approver.am')")
     world.source("UPDATE res_partner SET create_uid = 1")
     world.source("UPDATE g2p_phone_number SET create_uid = 2 WHERE partner_id = 1")
-    world.source("UPDATE res_partner SET state = 'rejected' WHERE id = 3")
+    world.source("UPDATE res_partner SET state = 'draft', disabled = '2025-01-05' WHERE id = 3")
     world.source("INSERT INTO ir_model_fields (id, model, name) VALUES (%s, 'res.partner', 'state'), "
                  "(%s, 'res.partner', 'validation_status')", STATE, OTHER_FIELD)
     world.source("""INSERT INTO ir_model_fields_selection (field_id, value, name) VALUES
@@ -47,7 +48,7 @@ def test_creator_approval_status_and_fayda_id(world):
     assert record(world, "farmers", "farmer", 1, audit) == ("clerk", "approver.am", "2025-03-05 14:00", "ACTIVE")
     assert record(world, "farmers", "farmer", 2, audit) == ("clerk", MIGRATED_BY, "2025-01-02 00:00", "ACTIVE")
     assert record(world, "farmers", "farmer", 3, audit + ", record_status_reason") == \
-        ("clerk", MIGRATED_BY, "2025-01-02 00:00", "INACTIVE", "Rejected in farmer profile")
+        ("clerk", MIGRATED_BY, "2025-01-02 00:00", "INACTIVE", "Disabled in farmer profile")
     # the farmer's records were approved with it, and keep who created them
     assert record(world, "farmer_phones", "phone", 1, audit) == ("approver", "approver.am", "2025-03-05 14:00", "ACTIVE")
     assert record(world, "lands", "land", 11, audit) == (MIGRATED_BY, "approver.am", "2025-03-05 14:00", "ACTIVE")
@@ -72,9 +73,9 @@ def test_creator_approval_status_and_fayda_id(world):
 def test_a_later_approval_is_brought(world):
     fill(world)
     world.migrate()
-    world.source("UPDATE res_partner SET state = 'approved', write_date = '2025-06-01' WHERE id = 3")
+    world.source("UPDATE res_partner SET state = 'approved', disabled = NULL, write_date = '2025-06-01' WHERE id = 3")
     track(world, "res.partner", 3, "2025-06-01 10:00", STATE, "Approved", 2)
-    world.source("UPDATE res_partner SET state = 'rejected', rejection_reason = 'duplicate' WHERE id = 2")
+    world.source("UPDATE res_partner SET disabled = now(), disabled_reason = 'duplicate' WHERE id = 2")
     code, out = world.migrate()
     assert code == 0, out[-3000:]
     approval = "record_status, last_approved_by, to_char(last_approved_at, 'YYYY-MM-DD HH24:MI')"

@@ -361,11 +361,12 @@ GUIDE = {
         "The most common reasons a value was left out, with how many farmers have it: the record, the field, and the reason. "
         "A farmer with two values left out for one reason counts once.", ""),
     "Farmers migrated into the register": (
-        "Of the farmers in Gen2: the ones that are register records. Approved farmers are ACTIVE; rejected and disabled "
-        "ones are INACTIVE.", ""),
+        "Of the farmers in Gen2: the ones that are register records. Approved farmers are ACTIVE, disabled ones INACTIVE, "
+        "archived ones ARCHIVED. Rejected farmers are in the farmer intake form, as rejected submissions.", ""),
     "Farmers migrated as drafts into the farmer intake form": (
         "Of the farmers in Gen2: Gen1 drafts. They are submissions of the farmer intake form, not register records: staff "
-        "approve each one in Gen2, which issues its Farmer ID.", ""),
+        "approve each one in Gen2, which issues its Farmer ID. Gen1's rejected farmers are counted here too: their "
+        "submissions are rejected, as Gen2 rejects one.", ""),
     "Drafts that had a Gen1 Farmer ID, not carried over": (
         "Of those drafts, how many had a Farmer ID in Gen1. Gen2 issues a new one on approval; the Gen1 number stays "
         "reserved and is in the submission's remarks.", ""),

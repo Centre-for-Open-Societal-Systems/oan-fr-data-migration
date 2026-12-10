@@ -15,8 +15,9 @@ import psycopg2
 # (3: the household's address, disabled, archived and kind are read, issue 41; 4: PSUT and the disease lists, #62;
 # 5: archived people are read and loaded ARCHIVED, only a yes is a farmer, the status follows the approval state,
 # issue 31: every household again; 6: a farmer in no household gets one of their own only when marked household
-# head, someone alone who is not a farmer is not migrated, decided 9 Dec 2026)
-FINGERPRINT_VERSION = 6
+# head, someone alone who is not a farmer is not migrated, decided 9 Dec 2026; 7: a rejected farmer is a rejected
+# submission of the farmer intake form, decided 10 Dec 2026)
+FINGERPRINT_VERSION = 7
 
 # key: "household-<lowest group id>" or "solo-<partner id>"
 Unit = collections.namedtuple("Unit", "key farmers households")
@@ -31,6 +32,15 @@ approved AS (
     JOIN ir_model_fields f ON f.id = s.field_id AND f.model = 'res.partner' AND f.name = 'state',
          jsonb_each_text(s.name) t
    WHERE s.value = 'approved')"""
+# ... and 'Rejected': who rejected a farmer, and when (a rejected farmer goes to Gen2's intake form, REJECTED)
+REJECTED_LABELS = """
+rejected AS (
+  SELECT 'Rejected'::text AS label
+  UNION
+  SELECT t.value FROM ir_model_fields_selection s
+    JOIN ir_model_fields f ON f.id = s.field_id AND f.model = 'res.partner' AND f.name = 'state',
+         jsonb_each_text(s.name) t
+   WHERE s.value = 'rejected')"""
 
 # A Gen1 list item's code: the code Master Data has for it (the name when the list has no code column)
 def _code(alias):
@@ -38,7 +48,7 @@ def _code(alias):
             f"to_jsonb({alias})->>'name')")
 
 
-FARMERS = "WITH " + APPROVED_LABELS + """
+FARMERS = "WITH " + APPROVED_LABELS + "," + REJECTED_LABELS + """
 SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.family_name_amh, p.gf_name_amh,
        p.gender, p.birthdate, p.age_int, p.martial_status, p.education, p.is_disabled, p.farming_type,
        p.has_personal_phone, p.has_national_id, p.hh_is_household_head, p.is_psnp_user, p.email,
@@ -59,7 +69,7 @@ SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.fam
        lang.name AS language, src.name AS import_source,
        r.code AS region_code, r.name AS region_name, z.code AS zone_code, z.name AS zone_name,
        w.code AS woreda_code, w.name AS woreda_name, k.code AS kebele_code, k.name AS kebele_name,
-       cu.login AS creator, ap.approved_at, ap.approved_by
+       cu.login AS creator, ap.approved_at, ap.approved_by, rj.rejected_at, rj.rejected_by
   FROM res_partner p
   LEFT JOIN res_users cu ON cu.id = p.create_uid
   -- The latest change of the farmer's state to Approved, from Odoo's field tracking
@@ -71,6 +81,15 @@ SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.fam
          LEFT JOIN res_users u ON u.id = v.create_uid
         WHERE m.model = 'res.partner' AND m.res_id = p.id AND v.new_value_char IN (SELECT label FROM approved)
         ORDER BY m.date DESC, v.id DESC LIMIT 1) ap ON true
+  -- ... and to Rejected
+  LEFT JOIN LATERAL (
+       SELECT m.date AS rejected_at, u.login AS rejected_by
+         FROM mail_message m
+         JOIN mail_tracking_value v ON v.mail_message_id = m.id
+         JOIN ir_model_fields f ON f.id = v.field_id AND f.model = 'res.partner' AND f.name = 'state'
+         LEFT JOIN res_users u ON u.id = v.create_uid
+        WHERE m.model = 'res.partner' AND m.res_id = p.id AND v.new_value_char IN (SELECT label FROM rejected)
+        ORDER BY m.date DESC, v.id DESC LIMIT 1) rj ON true
   LEFT JOIN g2p_lang lang ON lang.id = p."primary_Language"
   LEFT JOIN g2p_import_source src ON src.id = p.rec_import_source
   LEFT JOIN g2p_enumerator e ON e.id = p.enumerator_id

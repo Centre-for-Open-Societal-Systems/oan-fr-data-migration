@@ -43,6 +43,8 @@ ARCHIVED = ("ARCHIVED", "Archived in farmer profile")
 # A farmer in this state (not disabled) is a draft: Gen2's register has no draft status, so a draft farmer is
 # loaded as a submission of Gen2's farmer intake form, to be approved there
 DRAFT_STATE = "draft"
+# A farmer in this state (not disabled, not archived) was rejected: it goes to the intake form, REJECTED (is_rejected)
+REJECTED_STATE = "rejected"
 # What becomes of a farmer's Farmer ID, in the order the summary lists them
 ID_KINDS = {
     "carried": "farmers whose Farmer ID is carried over (FR- and 10 digits)",
@@ -51,8 +53,11 @@ ID_KINDS = {
     "draft_loses": "draft farmers with a Farmer ID: it is NOT carried over (the register has none; Gen2 issues a new one "
                    "when the submission is approved)",
     "draft_none": "draft farmers with no Farmer ID: Gen2 issues one when the submission is approved",
-    "other_carried": "rejected or disabled farmers whose Farmer ID is carried over (INACTIVE in the register)",
-    "other_new": "rejected or disabled farmers with no Farmer ID: they have none in Gen2 either",
+    "rejected_loses": "rejected farmers with a Farmer ID: it is NOT carried over (a rejected submission of the farmer "
+                      "intake form has none)",
+    "rejected_none": "rejected farmers with no Farmer ID",
+    "other_carried": "disabled or archived farmers whose Farmer ID is carried over (INACTIVE or ARCHIVED in the register)",
+    "other_new": "disabled or archived farmers with no Farmer ID: they have none in Gen2 either",
 }
 # Gen2's Farmer ingestion intake form and the Farmer register it feeds (farmer-extension, register-metadata
 # g2p_intake_form_definitions.sql). load.check_intake_form confirms the target has them.
@@ -167,9 +172,9 @@ def approval(farmer):
 
 def status(farmer) -> tuple:
     """(record_status, record_status_reason) of a farmer in the register (decided 8 Dec 2026, issue 31). It follows
-    farmer profile's approval state: approved, or approved with a change asked for since, is ACTIVE; rejected is
-    INACTIVE with farmer profile's reason (legacy_state keeps the state). A draft goes to the intake form instead
-    (is_draft, #67); one that is here anyway is INACTIVE. Disabled (the record, not a disability) is INACTIVE with
+    farmer profile's approval state: approved, or approved with a change asked for since, is ACTIVE (legacy_state
+    keeps the state). A draft goes to the intake form instead (is_draft, #67), and so does a rejected farmer, as a
+    submission Gen2 rejected (is_rejected, decided 10 Dec 2026); one that is here anyway is INACTIVE. Disabled (the record, not a disability) is INACTIVE with
     its reason, as Gen2 disables a record; archived is ARCHIVED, Gen2's own status for it. Archived first, then
     disabled, then the state."""
     if farmer.get("active") is False:
@@ -201,6 +206,14 @@ def is_draft(person) -> bool:
     is no draft waiting for approval: it goes to the register, ARCHIVED (status)."""
     return (is_farmer(person) and person["disabled"] is None and person.get("active") is not False
             and str(person["state"] or DRAFT_STATE).strip().lower() == DRAFT_STATE)
+
+
+def is_rejected(person) -> bool:
+    """A farmer rejected in farmer profile, not disabled and not archived (decided 10 Dec 2026): rejected is no
+    inactive record. Gen2's farmer intake form has the same outcome, a submission it rejected, so such a farmer goes
+    there as one: submitted (FINAL) and REJECTED, by whom and when farmer profile rejected it, with its reason."""
+    return (is_farmer(person) and person["disabled"] is None and person.get("active") is not False
+            and str(person["state"] or "").strip().lower() == REJECTED_STATE)
 
 
 def fayda(value):
@@ -434,6 +447,8 @@ class Transformer:
             number = clean_farmer_id(f["farmer_id"])
             if is_draft(f):
                 out["draft_loses" if number else "draft_none"] += 1
+            elif is_rejected(f):
+                out["rejected_loses" if number else "rejected_none"] += 1
             elif f["disabled"] is None and str(f["state"] or "").strip().lower() in ("approved", "update_requested"):
                 out["carried" if number_of(number) else "carried_odd" if number else "new_live"] += 1
             else:
@@ -446,7 +461,8 @@ class Transformer:
         reserved in its ID generator, and the submission's remarks carry it). The farmer's phones, lands, crops,
         livestock, farm inputs and memberships go into the same submission. The household goes into it too when
         that farmer is its only farmer; otherwise it stays in the register and the draft farmers link to it."""
-        drafts = {fid: f for fid, f in farmers.items() if is_draft(f)}
+        # the rejected ones go there too, as submissions Gen2 rejected (is_rejected)
+        drafts = {fid: f for fid, f in farmers.items() if is_draft(f) or is_rejected(f)}
         if not drafts:
             return
         farmer_of = {record_id("farmer", fid): fid for fid in drafts}
@@ -495,16 +511,25 @@ class Transformer:
         for fid, f in drafts.items():
             number = clean_farmer_id(f["farmer_id"])
             created = f["create_date"] or datetime.utcnow()
-            out.submissions.append({
+            farmer_id = f"Gen 1 Farmer ID {number}" if number else "no Gen 1 Farmer ID"
+            row = {
                 "submission_id": submission_id(fid), "application_reference": application_reference(fid),
                 "form_id": INTAKE_FORM_ID, "register_id": INTAKE_REGISTER_ID, "draft_status": "DRAFT",
                 "approval_status": "PENDING", "submission_source": SUBMISSION_SOURCE,
                 "register_ingest_process_status": "NOT_APPLICABLE", "number_of_verifications_required": 1,
                 "number_of_verifications_done": 0,
-                "remarks": "Migrated from Gen 1 draft farmer, " + (f"Gen 1 Farmer ID {number}" if number
-                                                                  else "no Gen 1 Farmer ID"),
+                "remarks": "Migrated from Gen 1 draft farmer, " + farmer_id,
                 "first_created_at": created, "last_updated_at": created,
-                "created_by": f["creator"] or MIGRATED_BY})
+                "created_by": f["creator"] or MIGRATED_BY, "approved_by": None, "approved_at": None}
+            if is_rejected(f):
+                # as Gen2 rejects a submission: submitted, REJECTED, by whom and when (approved_by, approved_at)
+                reason = (f.get("rejection_reason") or "").strip()
+                row.update(draft_status="FINAL", approval_status="REJECTED",
+                           approved_by=f.get("rejected_by") or MIGRATED_BY,
+                           approved_at=f.get("rejected_at") or f["write_date"] or created,
+                           remarks="Migrated from Gen 1 rejected farmer" + (f" ({reason})" if reason else "")
+                                   + ", " + farmer_id)
+            out.submissions.append(row)
 
     def details(self, pid, person, farmer: bool, reg_ids, phone_rows) -> dict:
         """What a person's Farmer and member records share: their Fayda ID, phone numbers,

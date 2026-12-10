@@ -152,10 +152,12 @@ def _intake_tables(models) -> list[str]:
 
 
 def untouched(row) -> bool:
-    """A migrated submission nobody has worked on in Gen2: still a draft, not decided, and not saved
-    since the migration made it (the registry sets last_updated_at at every save)."""
+    """A migrated submission nobody has worked on in Gen2: as the migration made it (a draft, not decided; or a
+    rejected farmer's, submitted and REJECTED), and not saved since (the registry sets last_updated_at at every save
+    and decision)."""
     draft_status, approval_status, first_created_at, last_updated_at = row
-    return draft_status == "DRAFT" and approval_status == "PENDING" and last_updated_at == first_created_at
+    return ((draft_status, approval_status) in (("DRAFT", "PENDING"), ("FINAL", "REJECTED"))
+            and last_updated_at == first_created_at)
 
 
 def draft_problems(cur, models, prepared, records) -> list[str]:

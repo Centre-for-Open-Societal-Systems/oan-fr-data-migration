@@ -851,10 +851,10 @@ These are reported per record, so each can be revisited:
 - **Record status (decided 8 Dec 2026, issue 31).** Every Odoo state is migrated, kept in `legacy_state`.
   Gen2's register has no draft or rejected status, so only an approved farmer
   (or one approved with a change asked for since, `update_requested`) is
-  `ACTIVE` there. A rejected or disabled farmer (the record, not a disability:
-  as Gen2 disables a record) is `INACTIVE`, with the reason in
-  `record_status_reason`: the rejection or disabling reason, or "Not approved in
-  farmer profile (rejected)". An archived farmer is migrated too, `ARCHIVED`,
+  `ACTIVE` there. A disabled farmer (the record, not a disability: as Gen2
+  disables a record) is `INACTIVE`, with the disabling reason in
+  `record_status_reason`. A rejected farmer is not in the register: it goes to
+  the farmer intake form as a rejected submission (below). An archived farmer is migrated too, `ARCHIVED`,
   Gen2's own status for it, with their phones, lands and crops; a household
   archived in farmer profile, or whose people all are, is `ARCHIVED`, and a
   member archived in farmer profile is `ARCHIVED` (unless it is the head). A farmer's phones, lands and crops
@@ -879,6 +879,15 @@ These are reported per record, so each can be revisited:
   an untouched submission is rewritten when Gen 1 changes it. The report and
   health check count these farmers separately ("Farmer drafts in the farmer
   intake form").
+- **Rejected farmers go there too, as rejected submissions (decided 10 Dec
+  2026).** Rejected is no inactive record: Gen2's farmer intake form has the
+  same outcome, a submission it rejected. A farmer rejected in farmer profile
+  (a yes, not disabled, not archived) is written like a draft, but submitted
+  and decided as Gen2 decides one: `draft_status` FINAL, `approval_status`
+  REJECTED, `approved_by` and `approved_at` the farmer profile user who
+  rejected it and when (Odoo's tracking of the state, as for an approval), and
+  the rejection reason in `remarks`. Like a draft, it loses the Farmer ID. Its
+  records are counted with the drafts' in the report and health check.
 - **Approval.** `last_approved_at` and `last_approved_by` are the latest
   change of the farmer's `state` to Approved in Odoo's tracking
   (`mail_tracking_value`, matched on the label in every language). The
