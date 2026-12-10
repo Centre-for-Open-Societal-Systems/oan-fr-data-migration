@@ -216,6 +216,26 @@ def is_rejected(person) -> bool:
             and str(person["state"] or "").strip().lower() == REJECTED_STATE)
 
 
+def _xy_points(text):
+    """[[lon, lat], ...] from farmer profile's other shape format, "lon,lat; lon,lat; ..." (x,y pairs, longitude
+    first), or None when the text is not that, or a point is off the globe."""
+    points = []
+    for pair in str(text).replace("\n", ";").split(";"):
+        if not pair.strip():
+            continue
+        parts = [x.strip() for x in pair.split(",")]
+        if len(parts) != 2:
+            return None
+        try:
+            lon, lat = float(parts[0]), float(parts[1])
+        except ValueError:
+            return None
+        if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+            return None
+        points.append([lon, lat])
+    return points or None
+
+
 def fayda(value):
     """A Fayda ID without its spaces (farmer profile writes a FIN as 0000 0000 0000), or None."""
     if value is None:
@@ -890,7 +910,8 @@ class Transformer:
         return out
 
     def shape(self, land) -> dict:
-        """Odoo keeps [[lat, lon], ...]; the registry a GeoJSON Polygon, [lon, lat], closed."""
+        """Odoo keeps [[lat, lon], ...], or on some lands text "lon,lat; lon,lat; ..." (x,y pairs, longitude first:
+        read too, decided 10 Dec 2026); the registry a GeoJSON Polygon, [lon, lat], closed."""
         import json
         text = land["polygon_data"]
         if not text:
@@ -898,8 +919,12 @@ class Transformer:
         try:
             points = [[float(lon), float(lat)] for lat, lon in json.loads(text)]
         except (ValueError, TypeError):
-            self.issue("dropped", "land", land["id"], "polygon_data", text[:60], "not a list of [lat, lon] points")
-            return {}
+            points = _xy_points(text)
+            if points is None:
+                self.issue("dropped", "land", land["id"], "polygon_data", text[:60],
+                           "neither a list of [lat, lon] points nor 'lon,lat; lon,lat' text")
+                return {}
+            self.issue("check", "land", land["id"], "polygon_data", text[:60], "read from 'lon,lat; lon,lat' text")
         if len(points) < 3:
             self.issue("dropped", "land", land["id"], "polygon_data", len(points), "fewer than 3 points")
             return {}

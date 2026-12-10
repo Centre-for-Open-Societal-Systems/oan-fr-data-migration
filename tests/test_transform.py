@@ -275,6 +275,17 @@ def test_land_codes_and_shape(transformer):
     assert out.farmers[0]["total_land_area"] == 1.5
 
 
+def test_a_shape_in_lon_lat_text_is_read_too(transformer):
+    """Decided 10 Dec 2026: some lands keep their shape as "lon,lat; lon,lat; ..." text: it is read, and reported."""
+    text = "38.0,9.0; 38.0,9.1; 38.1,9.1; 38.0,9.0"
+    out = transformer(data([farmer(1)], lands=[land(1, 1, polygon_data=text), land(2, 1, polygon_data="not a shape"),
+                                               land(3, 1, polygon_data="200.0,9.0; 38.0,9.1; 38.1,9.1")]))
+    assert out.lands[0]["shape_coordinates_json"]["coordinates"][0] == [[38.0, 9.0], [38.0, 9.1], [38.1, 9.1], [38.0, 9.0]]
+    assert not out.lands[1].get("shape_coordinates_json") and not out.lands[2].get("shape_coordinates_json")
+    got = {(i.odoo_id, i.severity) for i in out.issues if i.field == "polygon_data"}
+    assert got == {(1, "check"), (2, "dropped"), (3, "dropped")}
+
+
 def crop(id_, partner, name, illnesses=None):
     return {"id": id_, "partner_id": partner, "crop": name, "season": None, "collected_gc": None,
             "collected_ec": None, "is_diseased": "yes" if illnesses else None, "illnesses": illnesses,

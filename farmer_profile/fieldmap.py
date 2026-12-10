@@ -244,7 +244,7 @@ g2p.land.information | ownership_type | M | Land.land_ownership_type | LAND_OWNE
 g2p.land.information | total_land_area | M | Land.land_size, Land.area_in_hectare | unit HECTARE
 g2p.land.information | certficate_provided | R | Land.certificate_provided | whether the land has a certificate file (land_certificate), as Gen2 sets it
 g2p.land.information | year_of_acquisition | M | Land.year_of_acquisition | the year
-g2p.land.information | polygon_data | M | Land.shape_coordinates_json, Land.shape_type | GeoJSON Polygon, [lon, lat], closed
+g2p.land.information | polygon_data | M | Land.shape_coordinates_json, Land.shape_type | GeoJSON Polygon, [lon, lat], closed; from [[lat, lon], ...] or from 'lon,lat; lon,lat' text (decided 10 Dec 2026)
 g2p.land.information | current_land_use | M | Land.current_land_use | CURRENT_LAND_USE; Crop production and Rain fed annual or perennial crops: AGRICULTURAL, Natural Forest: FOREST; Fallow, Mixed, Built up area, Wood Land, Undefined: no code yet (a decision)
 g2p.land.information | soil_fertility | M | Land.soil_fertility | SOIL_FERTILITY; Average: Medium, Lower: Low
 g2p.land.information | means_of_acquisition | M | Land.means_of_acquisition | free text, by its spellings (codes.MEANS_OF_ACQUISITION); only reallocation is Reallocation; allocation and land redistribution have no Gen2 value: left empty and reported (issue 30)
