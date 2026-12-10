@@ -70,8 +70,8 @@ def photo(conn, filestore, pid, field, content, in_db=False):
 def run_export(tmp_path, filestore, **flags):
     run = tmp_path / f"run-{len(list(tmp_path.glob('run-*')))}"
     run.mkdir()
-    a = argparse.Namespace(filestore=str(filestore) if filestore else None, ids=None, limit=None,
-                           resized_when_no_original=False, **flags)
+    a = argparse.Namespace(**{"filestore": str(filestore) if filestore else None, "ids": None, "limit": None,
+                              "resized_when_no_original": False, **flags})
     code = export(a, run)
     manifest = {int(r["partner_id"]): r for r in csv.DictReader(open(run / "manifest.csv", encoding="utf-8"))}
     return code, manifest, json.loads((run / "summary.json").read_text())["export"], run
