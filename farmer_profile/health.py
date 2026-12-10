@@ -610,9 +610,14 @@ class Health:
         self.record_history()
         self.record_files()
         for value, n in self.rows(f"""
-                SELECT coalesce(p.state, '(none)') || ' -> ' || coalesce(r.record_status, '(none)')
-                       || CASE WHEN r.in_intake THEN ' (farmer intake form)' ELSE '' END, count(*)
+                SELECT coalesce(p.state, '(none)') || ' -> ' || CASE WHEN r.in_intake
+                       THEN coalesce(s.approval_status, '(none)') || ' (farmer intake form)'
+                       ELSE coalesce(r.record_status, '(none)') END, count(*)
                   FROM migration.migrated_record m JOIN {self.tables['farmer']} r ON r.internal_record_id = m.gen2_id
+                  -- in the farmer intake form, what counts is the submission's status (a draft PENDING, a rejected
+                  -- farmer REJECTED), not its rows'
+                  LEFT JOIN public.g2p_intake_form_farmers i ON r.in_intake AND i.internal_record_id = r.internal_record_id
+                  LEFT JOIN public.g2p_intake_form_submissions s ON s.submission_id = i.submission_id
                   JOIN h_person p ON p.farmer_id = m.odoo_id WHERE m.kind = 'farmer' GROUP BY 1 ORDER BY 1"""):
             self.add(QUALITY, "Gen1 status to Gen2 status", n, record_type="farmer", split_by="Gen1 -> Gen2",
                      split_value=value)

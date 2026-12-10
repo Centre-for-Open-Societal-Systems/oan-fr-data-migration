@@ -274,7 +274,9 @@ GUIDE = {
         "Two or more migrated farmers have the same Fayda registration number (RID). They may be the same person.", ""),
     "Farmers sharing an ODK farmer ID with another migrated farmer": (
         "Two or more migrated farmers have the same ODK form number. The form may have been entered twice in Gen1.", ""),
-    "Gen1 status to Gen2 status": ("What status farmers had in Gen1, and what status they have in Gen2.", ""),
+    "Gen1 status to Gen2 status": ("What status farmers had in Gen1, and what status they have in Gen2: a register "
+                                   "record's status, or for the farmer intake form its submission's (a draft PENDING, a "
+                                   "rejected farmer REJECTED).", ""),
     "Edited in Gen2 since (not compared)": (
         "Staff changed these records in Gen2 after the load, so they are expected to differ from Gen1 and are not compared.", ""),
     # -- IDs

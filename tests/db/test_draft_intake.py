@@ -140,7 +140,7 @@ def test_the_summary_sheet_says_where_the_farmers_are(world):
     assert world.measured("Households with no one in them", "household")[0] == 1
     folder = sorted((world.tmp / "out").glob("*-health*"))[-1]
     cells = [str(c.value) for row in openpyxl.load_workbook(folder / "health-report.xlsx")["Summary"].iter_rows() for c in row if c.value]
-    assert any("2 are in the register and 2 are drafts in the farmer intake form" in c for c in cells)
+    assert any("1 are in the register and 3 are in the farmer intake form" in c for c in cells)
     assert "Farmers migrated as drafts into the farmer intake form" in cells
     assert "People who are not farmers: household members only" in cells
     assert "Households with no one in them" in cells
