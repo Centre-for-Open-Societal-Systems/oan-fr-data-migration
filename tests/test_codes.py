@@ -86,6 +86,6 @@ def test_a_value_is_found_as_written_never_by_a_synonym():
     index = C.by_name([{"value_code": "MOA_DONATION_GIFT", "value_display": "Donation or gift"},
                        {"value_code": "MOA_RENTING_LEASING", "value_display": "Renting or leasing"}])
     assert [C.find(index, v) for v in ("Donation or gift", "  donation OR gift ", "MOA_DONATION_GIFT",
-                                       "renting/leasing")] == ["MOA_DONATION_GIFT"] * 3 + ["MOA_RENTING_LEASING"]
-    assert [C.find(index, v) for v in ("Gift", "Donation", "Rent", "Lease", "", None)] == [None] * 6
+                                       "renting-or-leasing")] == ["MOA_DONATION_GIFT"] * 3 + ["MOA_RENTING_LEASING"]
+    assert [C.find(index, v) for v in ("Gift", "Donation", "Rent", "Lease", "Renting/leasing", "", None)] == [None] * 7
 
