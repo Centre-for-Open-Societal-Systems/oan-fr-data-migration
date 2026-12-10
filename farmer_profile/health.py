@@ -57,29 +57,31 @@ GROUPS = {"loaded": "Loaded", "failed": "Failed",
           "still_active": "Out of scope since, still active",
           "not_reached": "Not reached yet", "unexplained": "Unexplained"}
 # Why a record is out of scope: when it belongs to nobody in scope, and when it is ruled out itself.
-# Draft, rejected and disabled farmers are in scope: they are migrated. Who is in scope is what
-# source.units says, so a change of the migration's rules (e.g. archived farmers) is a change here too.
+# Draft, rejected, disabled and archived farmers are in scope: they are migrated. Who is in scope is what
+# source.units says, so a change of the migration's rules is a change here too.
 # Every person once, as a Farmer or as a household member (Health.people), on the sheet Reconciliation below the table
 PEOPLE = ("People: in Gen2 once, as a Farmer or a household member",
-          "Farmers (a farmer: yes or not answered): Farmer records",
-          "Not farmers (a farmer: no): household members only",
+          "Farmers (a farmer: yes): Farmer records",
+          "Not farmers (a farmer: no or not answered): household members only",
           "Farmer records of people who are not farmers")
-# Gen1's "Are you a farmer?" answered no (transform.is_farmer), on res_partner p
-NOT_FARMER = "lower(btrim(coalesce(p.is_farmer, ''))) IN ('no', 'false', '0')"
+# Gen1's "Are you a farmer?" not answered yes (transform.is_farmer: only yes is a farmer), on res_partner p
+NOT_FARMER = "lower(btrim(coalesce(p.is_farmer, ''))) <> 'yes'"
 NOT_A_FARMER_WHY = "Not a farmer in Gen1: a household member only"
 # Gen2 keeps a land, crop, livestock, farm input or membership answer on a Farmer record; the load skips those of a
 # person who is not a farmer (and says so in the issues), so they are not expected in Gen2
 NOT_A_FARMER_KEPT_ON_FARMER = ("CASE WHEN " + NOT_FARMER + " THEN 'Not a farmer in Gen1: Gen2 keeps it on a Farmer "
                                "record, and the person is a household member only' END")
-_OUT_OF_SCOPE = {"farmer": ("The farmer is archived in Gen1", ""),
+# A record whose person the migration does not read (not a registrant): archived people are read (loaded ARCHIVED)
+NOT_IN_SCOPE = "Its person is not a registrant in Gen1"
+_OUT_OF_SCOPE = {"farmer": (NOT_IN_SCOPE, ""),
                  "household": ("No active farmer is in it", ""),
                  "member": ("No active farmer is in the household", "The membership has ended in Gen1"),
-                 "phone": ("The farmer is archived in Gen1", "The number is disabled in Gen1"),
-                 "land": ("The farmer is archived in Gen1", ""),
-                 "crop": ("The farmer is archived in Gen1", ""),
-                 "livestock": ("The farmer is archived in Gen1", ""),
-                 "farm_inputs": ("The farmer is archived in Gen1", ""),
-                 "membership": ("The farmer is archived in Gen1", "")}
+                 "phone": (NOT_IN_SCOPE, "The number is disabled in Gen1"),
+                 "land": (NOT_IN_SCOPE, ""),
+                 "crop": (NOT_IN_SCOPE, ""),
+                 "livestock": (NOT_IN_SCOPE, ""),
+                 "farm_inputs": (NOT_IN_SCOPE, ""),
+                 "membership": (NOT_IN_SCOPE, "")}
 # What verification.structure_checks asks for, as what is wrong when it is not so
 RULES = {"every Farmer links to a Household": "Farmers without their household",
          "every HouseholdMember links to a Household": "Members without their household",
@@ -468,7 +470,7 @@ class Health:
 
     def people(self):
         """Every person in Gen1 is in Gen2 once: a farmer as a Farmer record, someone who is not a
-        farmer as a household member only."""
+        farmer as a household member only (one in no household is not migrated)."""
         gen1 = dict(self.rows("""
             SELECT g.ruled_out, count(DISTINCT g.odoo_id) FROM h_gen1 g JOIN h_farmer_unit u ON u.farmer_id = g.odoo_id
              WHERE g.kind = 'farmer' GROUP BY 1"""))
@@ -480,7 +482,11 @@ class Health:
                             AND s.odoo_id = m.odoo_id AND m.kind = 'member'
                             WHERE m.removed_run_id IS NULL AND ((m.kind = 'member' AND s.farmer_id = g.odoo_id)
                                OR (m.kind = 'solo_member' AND m.odoo_id = g.odoo_id)))""")
-        n_farmers, n_others = gen1.get(False, 0), gen1.get(True, 0)
+        # someone who is not a farmer and in no household has nothing to be a member of: not migrated (9 Dec 2026)
+        alone = self.one("""
+            SELECT count(DISTINCT g.odoo_id) FROM h_gen1 g JOIN h_farmer_unit u ON u.farmer_id = g.odoo_id
+             WHERE g.kind = 'farmer' AND g.ruled_out AND NOT EXISTS (SELECT 1 FROM h_household_unit h WHERE h.key = u.key)""")
+        n_farmers, n_others = gen1.get(False, 0), gen1.get(True, 0) - alone
         self.all_of(RECONCILIATION, PEOPLE[0], farmers + members, n_farmers + n_others, record_type="person")
         self.all_of(RECONCILIATION, PEOPLE[1], farmers, n_farmers, record_type="person")
         self.all_of(RECONCILIATION, PEOPLE[2], members, n_others, record_type="person")
@@ -605,9 +611,14 @@ class Health:
         self.record_history()
         self.record_files()
         for value, n in self.rows(f"""
-                SELECT coalesce(p.state, '(none)') || ' -> ' || coalesce(r.record_status, '(none)')
-                       || CASE WHEN r.in_intake THEN ' (farmer intake form)' ELSE '' END, count(*)
+                SELECT coalesce(p.state, '(none)') || ' -> ' || CASE WHEN r.in_intake
+                       THEN coalesce(s.approval_status, '(none)') || ' (farmer intake form)'
+                       ELSE coalesce(r.record_status, '(none)') END, count(*)
                   FROM migration.migrated_record m JOIN {self.tables['farmer']} r ON r.internal_record_id = m.gen2_id
+                  -- in the farmer intake form, what counts is the submission's status (a draft PENDING, a rejected
+                  -- farmer REJECTED), not its rows'
+                  LEFT JOIN public.g2p_intake_form_farmers i ON r.in_intake AND i.internal_record_id = r.internal_record_id
+                  LEFT JOIN public.g2p_intake_form_submissions s ON s.submission_id = i.submission_id
                   JOIN h_person p ON p.farmer_id = m.odoo_id WHERE m.kind = 'farmer' GROUP BY 1 ORDER BY 1"""):
             self.add(QUALITY, "Gen1 status to Gen2 status", n, record_type="farmer", split_by="Gen1 -> Gen2",
                      split_value=value)
@@ -952,7 +963,7 @@ class Health:
             self.all_of(IDS, metric, same, all_, blocking=blocking, record_type="farmer")
         self.fayda_ids(base)
         lost = self.one(f"SELECT count(*) FILTER (WHERE p.uid IS NOT NULL AND p.fan IS NOT NULL) {base}")
-        self.add(IDS, "FANs not carried: the farmer has a UID too", lost, record_type="farmer")
+        self.add(IDS, "UIDs (FIN) not carried: the farmer has a FAN too", lost, record_type="farmer")
         other = self.one(f"SELECT coalesce(sum(p.other_ids), 0) {base}")
         self.add(IDS, "Gen1 IDs not carried: their type has no Gen2 column", int(other), record_type="farmer")
         # a person who is not a farmer has only a household member record: no RID, farmer ODK or Mavuno column
@@ -977,8 +988,9 @@ class Health:
         12 or 16 digits (the migration's rule, written again here so that this is a check): one that is
         valid must have arrived, and one that is not is left out, which stays red until it is put right in
         Gen1 or signed off. farmers: the FROM and WHERE of the migrated farmers."""
-        expected = (f"coalesce(CASE WHEN p.uid ~ '{FAYDA_SHAPE}' THEN p.uid END, "
-                    f"CASE WHEN p.fan ~ '{FAYDA_SHAPE}' THEN p.fan END)")
+        # the FAN first, else the UID (transform.foundational, decided 10 Dec 2026)
+        expected = (f"coalesce(CASE WHEN p.fan ~ '{FAYDA_SHAPE}' THEN p.fan END, "
+                    f"CASE WHEN p.uid ~ '{FAYDA_SHAPE}' THEN p.uid END)")
         # a household member carries their person's IDs; a person with no farmer record is a member only
         members = ("FROM migration.migrated_record m LEFT JOIN h_gen1 g ON m.kind = 'member' AND g.kind = 'member' "
                    "AND g.odoo_id = m.odoo_id JOIN h_person p ON p.farmer_id = coalesce(g.farmer_id, m.odoo_id) "

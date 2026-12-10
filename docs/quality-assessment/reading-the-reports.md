@@ -53,7 +53,7 @@ Amber is not a failure. Many loads end amber: somebody looks at each item and ac
 | Recorded reason | When the migration leaves something out it writes down why. The reasons are in migration-report.xlsx, sheet Issues. |
 | Update | A later load writes Gen1's changes over the Gen2 records it loaded before, unless staff have edited the household in Gen2 since. Each value it changed is in migration-report.xlsx, sheet Updated. |
 | Conflict | A household that changed in Gen1 and was also edited by staff in Gen2. The migration does not touch it: a person decides. They are in migration-report.xlsx, sheet Conflicts. |
-| Set inactive | A record that is no longer in Gen1 (archived, deleted, or no longer part of its household) gets the status INACTIVE in Gen2. Nothing is deleted from Gen2. |
+| Set inactive | A record that is no longer in Gen1 (deleted, or no longer part of its household) gets the status INACTIVE in Gen2, one archived in Gen1 the status ARCHIVED. Nothing is deleted from Gen2. |
 
 ## The health report, sheet by sheet
 
@@ -118,8 +118,8 @@ lands in the example workbook (row 6):
 |---|---|---|---|---|---|---|---|---|---|---|
 | 361 | 356 | 2 | 0 | 0 | 0 | 2 | 0 | 0 | **1** | yes |
 
-Gen1 has 361 lands. 356 are in Gen2. 2 belong to a household that failed to load. 2 were loaded, and their
-farmer was archived in Gen1 afterwards: a later run set them inactive. 1 should be in Gen2 and is not, and
+Gen1 has 361 lands. 356 are in Gen2. 2 belong to a household that failed to load. 2 were loaded, and were
+removed in Gen1 afterwards: a later run set them inactive. 1 should be in Gen2 and is not, and
 nothing says why: this makes the row red.
 
 **Where do the reasons come from?** The migration script writes them, by itself, at the moment it leaves
@@ -136,25 +136,25 @@ accounted for. What has to be 0 is "Unexplained".
 | | Left out | Out of scope |
 |---|---|---|
 | Should it be in Gen2? | Yes, but the migration could not bring it | No, the migration is not meant to |
-| Why | A problem with that record, e.g. a phone number that can't be read | A rule for all records like it, e.g. the farmer is archived |
+| Why | A problem with that record, e.g. a phone number that can't be read | A rule for all records like it, e.g. the number is disabled |
 | Where to see it | `migration-report.xlsx`, sheet Issues: one row for each, with its reason | Below the table on this sheet: how many, for each rule |
 
 The rules for out of scope are:
 
 | Kind of record | Not migrated when |
 |---|---|
-| Farmer | The farmer is archived in Gen1, or answered no to "Are you a farmer?" (a household member only) |
+| Farmer | The answer to "Are you a farmer?" is not yes (a household member only) |
 | Household | No active farmer is in it |
 | Member | The membership has ended, or no active farmer is in the household |
-| Phone | The number is disabled, or the farmer is archived; a person who is not a farmer has their numbers on their household member record |
-| Land, crop, livestock, farm inputs, membership details | The farmer is archived |
+| Phone | The number is disabled; a person who is not a farmer has their numbers on their household member record |
+| Land, crop, livestock, farm inputs, membership details | Not out of scope: a farmer's records follow the farmer (a person who is not a farmer has none in Gen2: reported) |
 
-**Draft, rejected, update-requested and disabled farmers are in scope and are migrated.** Whether archived
-farmers are migrated too is to be confirmed before production (issue 10); the report follows what the
-migration does.
+**Draft, rejected, update-requested, disabled and archived farmers are in scope and are migrated**
+(decided 8 Dec 2026): approved and update-requested farmers ACTIVE, draft, rejected and disabled ones
+INACTIVE with the reason, archived ones ARCHIVED.
 
 **Out of scope since** is for a migration that is run again after the full load (see "After a later
-run" below): records that were loaded, and that Gen1 has since archived or taken out of their household.
+run" below): records that were loaded, and that Gen1 has since deleted or taken out of their household.
 A later run over every farmer sets them inactive in Gen2. Until it has, they are "still active", which is
 red.
 
@@ -170,20 +170,21 @@ doesn't have.
 | Failed | none |  | These records are not in Gen2. Something in their household could not be loaded, so nothing of that household was. | See 'Households that failed to load' on the sheet Run health. |
 | Not added | none |  | These records are not in Gen2. They were added to Gen1 after their household was loaded, and no load has updated the household since, or the household is a conflict. | Run migrate with --all again: it adds them. For a conflict, see 'Conflicts not settled' on the sheet Run health. |
 | Left out | none |  | These records are not in Gen2, because of a rule or a problem the migration met, and it wrote down the reason itself. For example, a phone number that cannot be read. | Open migration-report.xlsx, sheet Issues, to see the reason. Accept it, or correct the record in Gen1 before the production load. |
-| Out of scope | none |  | The migration is not meant to take these records. The rules: the farmer is archived in Gen1; the record belongs to an archived farmer; the phone number is disabled; the membership has ended; no active farmer is in the household. Draft, rejected and disabled farmers are not out of scope: they are migrated. |  |
+| Out of scope | none |  | The migration is not meant to take these records. The rules: the phone number is disabled; the membership has ended; no active farmer is in the household. Draft, rejected, disabled and archived farmers are not out of scope: they are migrated (archived ones ARCHIVED). |  |
 | Out of scope, by reason | none |  | How many of the out-of-scope records each rule applies to. Listed below the table. |  |
-| Out of scope since, set inactive | none |  | These records were loaded, and are out of scope now: for example, the farmer was archived in Gen1 afterwards. A later load gave them the status INACTIVE in Gen2, or a person decided to keep them as they are. |  |
+| Out of scope since, set inactive | none |  | These records were loaded, and are out of scope now: for example, the membership ended in Gen1 afterwards. A later load gave them the status INACTIVE in Gen2, or a person decided to keep them as they are. |  |
 | Out of scope since, still active | 0 | **yes** | These records were loaded, and are out of scope now, but are still active in Gen2. | Run migrate with --all: at its end it sets them inactive. If they stay, see 'Conflicts not settled' on the sheet Run health. |
 | Not reached yet | 0 |  | No load has come to these records yet, because the last one stopped early or because they are new in Gen1. | Run migrate again. |
 | Unexplained | 0 | **yes** | These records should be in Gen2 and are not, and nothing says why. They may have been deleted in Gen2, or never loaded. | Find out why before signing off. Start by asking whether anyone deleted records in Gen2. |
 | Loaded, of what should be | 100% |  | How many of the records that should be in Gen2 are there. | Look at the other columns of the same row on the sheet Reconciliation. They show where the rest are. |
 | Deleted from Gen1 since, set inactive | none |  | These records were loaded, and deleted from Gen1 afterwards. A later load gave them the status INACTIVE in Gen2, or a person decided to keep them as they are. |  |
 | Deleted from Gen1 since, still active | 0 | **yes** | These records were loaded, and deleted from Gen1 afterwards, but are still active in Gen2. | Run migrate with --all: at its end it sets them inactive. If they stay, see 'Conflicts not settled' on the sheet Run health. |
-| Made for lone farmers | none |  | In Gen2 every farmer needs a household. The migration makes one for a farmer who has none in Gen1. |  |
-| People: in Gen2 once, as a Farmer or a household member | 100% |  | Every active person in Gen1, against Gen2's Farmer records and the household member records of the people who are not farmers. It is not Farmers plus Members: most farmers have both records. It shows that every person arrived, whichever record they became. | Look at the two lines below it, and at the sheet Reconciliation for farmers and members. |
-| Farmers (a farmer: yes or not answered): Farmer records | 100% |  | The people whose answer to 'Are you a farmer?' is yes or empty in Gen1, against the Farmer records in Gen2. | Look at the farmer rows of the sheet Reconciliation: they show where the rest are. |
-| Not farmers (a farmer: no): household members only | 100% |  | The people who answered no to 'Are you a farmer?' in Gen1. They have a household member record in Gen2 and no Farmer record. | Look at the member rows of the sheet Reconciliation: they show where the rest are. |
+| Made for lone farmers | none |  | The households the migration makes: one for a farmer who has none in Gen1 and is marked household head. A farmer in none who is not marked head gets no household (decided 9 Dec 2026). |  |
+| People: in Gen2 once, as a Farmer or a household member | 100% |  | Every active person in Gen1, against Gen2's Farmer records and the household member records of the people who are not farmers. It is not Farmers plus Members: most farmers have both records. It shows that every person arrived, whichever record they became. Someone who is not a farmer and in no household is not counted: they are not migrated. | Look at the two lines below it, and at the sheet Reconciliation for farmers and members. |
+| Farmers (a farmer: yes): Farmer records | 100% |  | The people whose answer to 'Are you a farmer?' is yes in Gen1 (an empty answer is not a yes), against the Farmer records in Gen2. | Look at the farmer rows of the sheet Reconciliation: they show where the rest are. |
+| Not farmers (a farmer: no or not answered): household members only | 100% |  | The people who answered no to 'Are you a farmer?' in Gen1, or did not answer. They have a household member record in Gen2 and no Farmer record. Those in no household are not counted: they have nothing to be a member of, and are not migrated. | Look at the member rows of the sheet Reconciliation: they show where the rest are. |
 | Farmer records of people who are not farmers | 0 | **yes** | Farmer records in Gen2 whose 'Is a farmer' is no. The migration makes none: someone who is not a farmer is a household member only. | Find out how they got there before signing off. |
+
 
 ### Run health
 
@@ -285,8 +286,9 @@ What needs attention comes first. The sheet can be filtered by **Result** or **M
 | Farmers sharing a Fayda ID with a farmer already in Gen2 | 0 |  | A migrated farmer has the same Fayda ID as a farmer who was registered in Gen2 directly. They may be the same person. | Decide which farmer keeps the ID. |
 | Farmers sharing an RID with another migrated farmer | none |  | Two or more migrated farmers have the same Fayda registration number (RID). They may be the same person. |  |
 | Farmers sharing an ODK farmer ID with another migrated farmer | none |  | Two or more migrated farmers have the same ODK form number. The form may have been entered twice in Gen1. |  |
-| Gen1 status to Gen2 status | none |  | What status farmers had in Gen1, and what status they have in Gen2. |  |
+| Gen1 status to Gen2 status | none |  | What status farmers had in Gen1, and what status they have in Gen2: a register record's status, or for the farmer intake form its submission's (a draft PENDING, a rejected farmer REJECTED). |  |
 | Edited in Gen2 since (not compared) | none |  | Staff changed these records in Gen2 after the load, so they are expected to differ from Gen1 and are not compared. |  |
+
 
 ### IDs
 
@@ -307,7 +309,7 @@ on another farmer, and no farmer in Gen2 that the migration did not load.
 | RIDs that arrived | 100% |  | Of the farmers who had a Fayda registration number (RID) in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
 | ODK farmer IDs that arrived | 100% |  | Of the farmers who had an ODK form number in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
 | Mavuno Farmer IDs that arrived | 100% |  | Of the farmers who had a Mavuno Farmer ID in Gen1, how many have it in Gen2, as the Pula ID. | Ask the migration team to find out why. |
-| FANs not carried: the farmer has a UID too | none |  | These farmers have two Fayda IDs in Gen1, a UID and a FAN. Gen2 keeps one, the UID. The FAN is in Gen1 only. |  |
+| UIDs (FIN) not carried: the farmer has a FAN too | none |  | These farmers have two Fayda IDs in Gen1, a UID (FIN) and a FAN. Gen2 keeps one, the FAN (decided 10 Dec 2026). The UID is in Gen1 only. |  |
 | PSUT IDs that arrived | 100% | **yes** | Of the farmers with a valid-length PSUT in Gen1, how many have the same ID in Gen2. | Ask the migration team to find out why. |
 | Gen1 IDs not carried: their type has no Gen2 column | none |  | These ID types have no Gen2 column, so their values stay in Gen1. migration-report.xlsx, sheet Issues, names the farmers and the types, never the IDs. |  |
 | Gen1 IDs not carried: the person is not a farmer, and their member record has no column for the type | none |  | A person who answered no to 'Are you a farmer?' is in Gen2 as a household member only, and that record has columns for the Fayda ID and the ODK member ID, not for the RID, the ODK farmer ID, Mavuno Farmer ID or PSUT. These IDs stay in Gen1 only. migration-report.xlsx, sheet Issues, names the people and the types, never the IDs. | Correct the answer in Gen1 if the person is a farmer, or accept it. |
@@ -317,6 +319,8 @@ on another farmer, and no farmer in Gen2 that the migration did not load.
 | Farmers with a number, waiting in Gen2's queue for another | 0 | **yes** | These farmers have their number, and Gen2 has also been asked to give them one. Gen2 would write the new number over the one they have. | Ask the registry team to remove these requests from Gen2's queue before its worker runs. |
 | Gen1 numbers that another farmer has in Gen2 | 0 | **yes** | A Gen2 farmer has a number (FR-...) that belongs to another person in Gen1. Two people have one number. | Ask the migration team: decide whose number it is. |
 | Farmers in Gen2 the migration did not load | 0 |  | Farmers in Gen2 that are not from Gen1. The migration assumes Gen2 had no farmers of its own when it started, so these are flagged: their numbers and data were not checked against Gen1. | Find out where they come from: registered in Gen2 directly, or loaded in another way. |
+
+
 
 ### By region, source and status
 
@@ -333,7 +337,7 @@ only, and in the database under the area Summary.
 
 | Metric | Target | Blocks sign-off | What it means | What to do when it is not green |
 |---|---|---|---|---|
-| Farmers in Gen1 | none |  | How many farmers Gen1 has now: active registrants who are farmers, with drafts, rejected and disabled ones. Left out: archived farmers, people who are not farmers, and farmers the migration has since set inactive. This is the number the next three add up to. |  |
+| Farmers in Gen1 | none |  | How many farmers Gen1 has now: registrants who answered yes to 'Are you a farmer?', with drafts, rejected, disabled and archived ones. Left out: people who are not farmers, and farmers the migration has since set inactive. This is the number the next three add up to. |  |
 | Farmers migrated fully | none |  | Farmers in Gen2 with nothing left out: no value of the farmer, or of their phones, lands, crops, livestock, farm inputs or membership, was left out. |  |
 | Farmers migrated partially | none |  | Farmers in Gen2 with at least one value left out for a recorded reason, for example a phone number that cannot be read, or a value Master Data does not have. 'Why farmers are migrated partially' names the reasons. | Open migration-report.xlsx, sheet Issues, filter the severity dropped. A value lost with no reason is not counted here: see 'Values lost without a reason' on the sheet Quality. |
 | Farmers not migrated | none |  | Farmers who are not in Gen2: their household failed to load, is a conflict, changed in Gen1 since, was not reached yet, or is not explained. The split says which. | See the sheet Reconciliation and 'Households that failed to load'. |
@@ -342,12 +346,14 @@ only, and in the database under the area Summary.
 | Households migrated partially | none |  | Households in Gen2 where a value was left out for the household or for one of its farmers, for a recorded reason. |  |
 | Households not migrated | none |  | Households that are not in Gen2: they failed to load, are a conflict, changed since, or were not reached yet. | See the sheet Reconciliation. |
 | Why farmers are migrated partially | none |  | The most common reasons a value was left out, with how many farmers have it: the record, the field, and the reason. A farmer with two values left out for one reason counts once. |  |
-| Farmers migrated into the register | none |  | Of the farmers in Gen2: the ones that are register records. Approved farmers are ACTIVE; rejected and disabled ones are INACTIVE. |  |
-| Farmers migrated as drafts into the farmer intake form | none |  | Of the farmers in Gen2: Gen1 drafts. They are submissions of the farmer intake form, not register records: staff approve each one in Gen2, which issues its Farmer ID. |  |
+| Farmers migrated into the register | none |  | Of the farmers in Gen2: the ones that are register records. Approved farmers are ACTIVE, disabled ones INACTIVE, archived ones ARCHIVED. Rejected farmers are in the farmer intake form, as rejected submissions. |  |
+| Farmers migrated as drafts into the farmer intake form | none |  | Of the farmers in Gen2: Gen1 drafts. They are submissions of the farmer intake form, not register records: staff approve each one in Gen2, which issues its Farmer ID. Gen1's rejected farmers are counted here too: their submissions are rejected, as Gen2 rejects one. |  |
 | Drafts that had a Gen1 Farmer ID, not carried over | none |  | Of those drafts, how many had a Farmer ID in Gen1. Gen2 issues a new one on approval; the Gen1 number stays reserved and is in the submission's remarks. |  |
 | People who are not farmers: household members only | none |  | People Gen1 has as not a farmer (answered no). They are in Gen2 as household members, with no Farmer record, and are not among the farmers above. | They are checked on the sheet Reconciliation: 'Not farmers'. |
 | Households with no one in them | none |  | Active households in Gen1 with no current member. The migration does not load them: there is nobody to carry. |  |
 | Households with people in them, none a registrant | none |  | Active households whose people are none of them registrants. The migration starts from registrants, so it does not reach them. | Ask the Gen1 team whether these people should be in Gen2. |
+
+
 
 ### Trend
 

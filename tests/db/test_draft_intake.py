@@ -134,17 +134,45 @@ def test_the_summary_sheet_says_where_the_farmers_are(world):
     code, out = world.migrate()
     assert code == 0, out[-3000:]
     world.health()
-    assert world.measured("Farmers migrated into the register", "farmer")[:2] == (2, 4)  # 2 approved, 5 rejected
-    assert world.measured("Farmers migrated as drafts into the farmer intake form", "farmer")[:2] == (2, 4)
-    assert world.measured("Drafts that had a Gen1 Farmer ID, not carried over", "farmer")[:2] == (1, 2)
+    assert world.measured("Farmers migrated into the register", "farmer")[:2] == (1, 4)  # 2 approved
+    # 1 and 4 drafts, and 5 rejected: a rejected submission (decided 10 Dec 2026)
+    assert world.measured("Farmers migrated as drafts into the farmer intake form", "farmer")[:2] == (3, 4)
+    assert world.measured("Drafts that had a Gen1 Farmer ID, not carried over", "farmer")[:2] == (1, 3)
     assert world.measured("People who are not farmers: household members only", "farmer")[0] == 1
     assert world.measured("Households with no one in them", "household")[0] == 1
     folder = sorted((world.tmp / "out").glob("*-health*"))[-1]
     cells = [str(c.value) for row in openpyxl.load_workbook(folder / "health-report.xlsx")["Summary"].iter_rows() for c in row if c.value]
-    assert any("2 are in the register and 2 are drafts in the farmer intake form" in c for c in cells)
+    assert any("1 are in the register and 3 are in the farmer intake form" in c for c in cells)
     assert "Farmers migrated as drafts into the farmer intake form" in cells
     assert "People who are not farmers: household members only" in cells
     assert "Households with no one in them" in cells
+
+
+def test_a_rejected_farmer_is_a_rejected_submission(world):
+    """Decided 10 Dec 2026: rejected is no inactive record. A rejected farmer is a submission of the farmer intake form,
+    submitted and REJECTED by whom and when farmer profile rejected it (Odoo's tracking), its reason in the remarks.
+    A rerun with nothing changed leaves it as it is: the migration's own REJECTED is not Gen2 working on it."""
+    world.farmers(2)
+    world.source("INSERT INTO res_users (id, login) VALUES (3, 'approver.am')")
+    world.source("UPDATE res_partner SET state = 'rejected', rejection_reason = 'Photo is not clear' WHERE id = 2")
+    world.source("INSERT INTO ir_model_fields (id, model, name) VALUES (50, 'res.partner', 'state')")
+    world.source("INSERT INTO mail_message (model, res_id, date) VALUES ('res.partner', 2, '2025-04-02 09:30')")
+    world.source("INSERT INTO mail_tracking_value (mail_message_id, field_id, new_value_char, create_uid) "
+                 "VALUES (currval('mail_message_id_seq'), 50, 'Rejected', 3)")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    subs = world.rows("SELECT draft_status, approval_status, approved_by, to_char(approved_at, 'YYYY-MM-DD HH24:MI'), "
+                      "remarks FROM g2p_intake_form_submissions")
+    assert len(subs) == 1 and subs[0][:4] == ("FINAL", "REJECTED", "approver.am", "2025-04-02 09:30"), subs
+    assert "Photo is not clear" in subs[0][4]
+    assert world.one("SELECT count(*) FROM g2p_register_farmers") == 1
+    assert world.one("SELECT count(*) FROM g2p_intake_form_farmers") == 1
+    code, out = world.verify()
+    assert code == 0, out[-3000:]
+    n = world.counts()
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert not world.issues("conflict") and world.counts() == n
 
 
 def test_a_household_of_drafts_only_is_in_its_heads_submission(world):
@@ -235,11 +263,11 @@ def test_a_dry_run_says_where_the_farmers_and_households_go(world):
     lines = out[out.index("Where the farmers and households go"):].splitlines()
     block = "\n".join(lines[:12])
     for number, text in (
-            (2, "farmers in the register"), (4, "draft farmers: a submission each"), (2, "households in the register"),
+            (2, "farmers in the register"), (4, "draft and rejected farmers: a submission each"), (2, "households in the register"),
             (1, "households inside the submission of the draft who is their only farmer"),
             (1, "households of drafts only, inside the submission of their head"),
             (1, "drafts that are not their household's head"),
             (1, "households with a draft that stay in the register"),
-            (2, "people in no household in farmer profile"), (1, "households HELD BACK")):
+            (2, "farmers in no household in farmer profile, marked household head"), (1, "households HELD BACK")):
         assert any(re.search(rf"INFO\s+{number}\s+", line) and text in line for line in block.splitlines()), \
             (number, text, block)

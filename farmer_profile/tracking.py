@@ -232,14 +232,16 @@ class State:
                     "SELECT household_key, status, fingerprint, fingerprint_version FROM migration.household_progress "
                     "WHERE household_key = ANY(%s)", (keys,)):
                 self.progress[key] = (status, fingerprint, version)
+            # a person alone is known by their household of their own too: one who is not a farmer has no
+            # Farmer record (issue 54)
             for kind, odoo_id, key in conn.exec_driver_sql(
                     "SELECT kind, odoo_id, household_key FROM migration.migrated_record "
-                    "WHERE (kind = 'farmer' AND odoo_id = ANY(%s)) OR (kind = 'household' AND odoo_id = ANY(%s))",
-                    (farmers, households)):
+                    "WHERE (kind IN ('farmer', 'solo_household') AND odoo_id = ANY(%s)) "
+                    "OR (kind = 'household' AND odoo_id = ANY(%s))", (farmers, households)):
                 self.owner[(kind, odoo_id)] = key
             for kind, odoo_id, key in conn.exec_driver_sql(
                     "SELECT kind, odoo_id, household_key FROM migration.migrated_record "
-                    "WHERE household_key = ANY(%s) AND kind IN ('farmer', 'household') "
+                    "WHERE household_key = ANY(%s) AND kind IN ('farmer', 'household', 'solo_household') "
                     "AND NOT orphaned AND removed_run_id IS NULL",
                     (list(set(self.owner.values())),)):
                 self.records.setdefault(key, set()).add((kind, odoo_id))
@@ -251,7 +253,13 @@ class State:
         status, fingerprint, version = self.progress.get(unit.key, (None, None, None))
         if not owners:
             return {"do": "load"}
-        if owners != {unit.key} or self.records.get(unit.key) != wanted:
+        # the same households, and no Farmer record or household of their own of someone who is not in it any more.
+        # Someone in it without a Farmer record is not a farmer (a household member only), and someone alone without
+        # a household of their own is not marked household head: neither is a change of the unit (issue 54)
+        recorded = self.records.get(unit.key, set())
+        households = lambda records: {r for r in records if r[0] == "household"}  # noqa: E731
+        # nothing of it is live any more (it was set inactive, and is back in farmer profile): it comes in again
+        if owners != {unit.key} or not recorded or households(recorded) != households(wanted) or not recorded <= wanted:
             return {"do": "recomposed", "owners": sorted(owners)}
         return {"do": "compare", "fingerprint": fingerprint, "version": version, "status": status}
 
@@ -264,8 +272,9 @@ class NoState:
 
 
 def records_of(unit) -> set:
-    """What makes a unit the one it is: its farmers and households."""
-    return {("farmer", f) for f in unit.farmers} | {("household", h) for h in unit.households}
+    """What makes a unit the one it is: its farmers and households (a person alone: their household of their own)."""
+    alone = set() if unit.households else {("solo_household", f) for f in unit.farmers}
+    return {("farmer", f) for f in unit.farmers} | {("household", h) for h in unit.households} | alone
 
 
 def links(unit, data, gen2_ids) -> list[tuple]:

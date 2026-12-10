@@ -20,8 +20,8 @@ WORDS = [
                "household in Gen2 since. Each value it changed is in migration-report.xlsx, sheet Updated."),
     ("Conflict", "A household that changed in Gen1 and was also edited by staff in Gen2. The migration does not touch it: a "
                  "person decides. They are in migration-report.xlsx, sheet Conflicts."),
-    ("Set inactive", "A record that is no longer in Gen1 (archived, deleted, or no longer part of its household) gets the "
-                     "status INACTIVE in Gen2. Nothing is deleted from Gen2."),
+    ("Set inactive", "A record that is no longer in Gen1 (deleted, or no longer part of its household) gets the status "
+                     "INACTIVE in Gen2, one archived in Gen1 the status ARCHIVED. Nothing is deleted from Gen2."),
 ]
 
 _WORKER = "Wait, and run health again. If it does not go down, ask the registry team whether the worker is running."
@@ -48,12 +48,12 @@ GUIDE = {
         "Open migration-report.xlsx, sheet Issues, to see the reason. Accept it, or correct the record in Gen1 before the "
         "production load."),
     "Out of scope": (
-        "The migration is not meant to take these records. The rules: the farmer is archived in Gen1; the record belongs to an "
-        "archived farmer; the phone number is disabled; the membership has ended; no active farmer is in the household. Draft, "
-        "rejected and disabled farmers are not out of scope: they are migrated.", ""),
+        "The migration is not meant to take these records. The rules: the phone number is disabled; the membership has "
+        "ended; no active farmer is in the household. Draft, rejected, disabled and archived farmers are not out of scope: "
+        "they are migrated (archived ones ARCHIVED).", ""),
     "Out of scope, by reason": ("How many of the out-of-scope records each rule applies to. Listed below the table.", ""),
     "Out of scope since, set inactive": (
-        "These records were loaded, and are out of scope now: for example, the farmer was archived in Gen1 afterwards. A later "
+        "These records were loaded, and are out of scope now: for example, the membership ended in Gen1 afterwards. A later "
         "load gave them the status INACTIVE in Gen2, or a person decided to keep them as they are.", ""),
     "Out of scope since, still active": (
         "These records were loaded, and are out of scope now, but are still active in Gen2.",
@@ -76,18 +76,20 @@ GUIDE = {
         "Run migrate with --all: at its end it sets them inactive. If they stay, see 'Conflicts not settled' on the sheet Run "
         "health."),
     "Made for lone farmers": (
-        "In Gen2 every farmer needs a household. The migration makes one for a farmer who has none in Gen1.", ""),
+        "The households the migration makes: one for a farmer who has none in Gen1 and is marked household head. A farmer "
+        "in none who is not marked head gets no household (decided 9 Dec 2026).", ""),
     "People: in Gen2 once, as a Farmer or a household member": (
         "Every active person in Gen1, against Gen2's Farmer records and the household member records of the people who "
         "are not farmers. It is not Farmers plus Members: most farmers have both records. It shows that every person "
-        "arrived, whichever record they became.",
+        "arrived, whichever record they became. Someone who is not a farmer and in no household is not counted: they "
+        "are not migrated.",
         "Look at the two lines below it, and at the sheet Reconciliation for farmers and members."),
-    "Farmers (a farmer: yes or not answered): Farmer records": (
-        "The people whose answer to 'Are you a farmer?' is yes or empty in Gen1, against the Farmer records in Gen2.",
+    "Farmers (a farmer: yes): Farmer records": (
+        "The people whose answer to 'Are you a farmer?' is yes in Gen1 (an empty answer is not a yes), against the Farmer records in Gen2.",
         "Look at the farmer rows of the sheet Reconciliation: they show where the rest are."),
-    "Not farmers (a farmer: no): household members only": (
-        "The people who answered no to 'Are you a farmer?' in Gen1. They have a household member record in Gen2 and no "
-        "Farmer record.", "Look at the member rows of the sheet Reconciliation: they show where the rest are."),
+    "Not farmers (a farmer: no or not answered): household members only": (
+        "The people who answered no to 'Are you a farmer?' in Gen1, or did not answer. They have a household member record in Gen2 and no "
+        "Farmer record. Those in no household are not counted: they have nothing to be a member of, and are not migrated.", "Look at the member rows of the sheet Reconciliation: they show where the rest are."),
     "Farmer records of people who are not farmers": (
         "Farmer records in Gen2 whose 'Is a farmer' is no. The migration makes none: someone who is not a farmer is a "
         "household member only.", "Find out how they got there before signing off."),
@@ -275,7 +277,9 @@ GUIDE = {
         "Two or more migrated farmers have the same Fayda registration number (RID). They may be the same person.", ""),
     "Farmers sharing an ODK farmer ID with another migrated farmer": (
         "Two or more migrated farmers have the same ODK form number. The form may have been entered twice in Gen1.", ""),
-    "Gen1 status to Gen2 status": ("What status farmers had in Gen1, and what status they have in Gen2.", ""),
+    "Gen1 status to Gen2 status": ("What status farmers had in Gen1, and what status they have in Gen2: a register "
+                                   "record's status, or for the farmer intake form its submission's (a draft PENDING, a "
+                                   "rejected farmer REJECTED).", ""),
     "Edited in Gen2 since (not compared)": (
         "Staff changed these records in Gen2 after the load, so they are expected to differ from Gen1 and are not compared.", ""),
     # -- IDs
@@ -297,8 +301,9 @@ GUIDE = {
     "ODK farmer IDs that arrived": ("Of the farmers who had an ODK form number in Gen1, how many have it in Gen2.", _BROKEN),
     "Mavuno Farmer IDs that arrived": (
         "Of the farmers who had a Mavuno Farmer ID in Gen1, how many have it in Gen2, as the Pula ID.", _BROKEN),
-    "FANs not carried: the farmer has a UID too": (
-        "These farmers have two Fayda IDs in Gen1, a UID and a FAN. Gen2 keeps one, the UID. The FAN is in Gen1 only.", ""),
+    "UIDs (FIN) not carried: the farmer has a FAN too": (
+        "These farmers have two Fayda IDs in Gen1, a UID (FIN) and a FAN. Gen2 keeps one, the FAN (decided 10 Dec 2026). "
+        "The UID is in Gen1 only.", ""),
     "PSUT IDs that arrived": ("Of the farmers with a valid-length PSUT in Gen1, how many have the same ID in Gen2.", _BROKEN),
     "Gen1 IDs not carried: their type has no Gen2 column": (
         "These ID types have no Gen2 column, so their values stay in Gen1. migration-report.xlsx, sheet Issues, "
@@ -336,9 +341,9 @@ GUIDE = {
         "If one group is far below the others, look for a cause they share, such as a region missing from Master Data."),
     # -- Summary
     "Farmers in Gen1": (
-        "How many farmers Gen1 has now: active registrants who are farmers, with drafts, rejected and disabled ones. Left out: "
-        "archived farmers, people who are not farmers, and farmers the migration has since set inactive. This is the number "
-        "the next three add up to.", ""),
+        "How many farmers Gen1 has now: registrants who answered yes to 'Are you a farmer?', with drafts, rejected, "
+        "disabled and archived ones. Left out: people who are not farmers, and farmers the migration has since set "
+        "inactive. This is the number the next three add up to.", ""),
     "Farmers migrated fully": (
         "Farmers in Gen2 with nothing left out: no value of the farmer, or of their phones, lands, crops, livestock, "
         "farm inputs or membership, was left out.", ""),
@@ -362,11 +367,12 @@ GUIDE = {
         "The most common reasons a value was left out, with how many farmers have it: the record, the field, and the reason. "
         "A farmer with two values left out for one reason counts once.", ""),
     "Farmers migrated into the register": (
-        "Of the farmers in Gen2: the ones that are register records. Approved farmers are ACTIVE; rejected and disabled "
-        "ones are INACTIVE.", ""),
+        "Of the farmers in Gen2: the ones that are register records. Approved farmers are ACTIVE, disabled ones INACTIVE, "
+        "archived ones ARCHIVED. Rejected farmers are in the farmer intake form, as rejected submissions.", ""),
     "Farmers migrated as drafts into the farmer intake form": (
         "Of the farmers in Gen2: Gen1 drafts. They are submissions of the farmer intake form, not register records: staff "
-        "approve each one in Gen2, which issues its Farmer ID.", ""),
+        "approve each one in Gen2, which issues its Farmer ID. Gen1's rejected farmers are counted here too: their "
+        "submissions are rejected, as Gen2 rejects one.", ""),
     "Drafts that had a Gen1 Farmer ID, not carried over": (
         "Of those drafts, how many had a Farmer ID in Gen1. Gen2 issues a new one on approval; the Gen1 number stays "
         "reserved and is in the submission's remarks.", ""),
@@ -421,8 +427,8 @@ CHECKS = {
     "Typed answers left out: Gen2 has no place for them": ("0", False, 1),
     "Gen1 photos that are in Gen2": ("100%", True, 1), "Gen1 documents that are in Gen2": ("100%", True, 2),
     "People: in Gen2 once, as a Farmer or a household member": ("100%", False, 1),
-    "Farmers (a farmer: yes or not answered): Farmer records": ("100%", False, 1),
-    "Not farmers (a farmer: no): household members only": ("100%", False, 1),
+    "Farmers (a farmer: yes): Farmer records": ("100%", False, 1),
+    "Not farmers (a farmer: no or not answered): household members only": ("100%", False, 1),
     "Farmer records of people who are not farmers": ("0", True, 1), "Records without their Gen1 row id": ("0", True, 2), **{rule: ("0", True, 1) for rule in _RULES},
     "Farmers sharing a Fayda ID with another migrated farmer": ("0", False, 1),
     "Farmers sharing a Fayda ID with a farmer already in Gen2": ("0", False, 1),

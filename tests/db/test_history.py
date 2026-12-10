@@ -88,11 +88,12 @@ def change(w, log_id, model, res_id, method, user, at, request, lines, log_type=
 
 
 def two_farmers(w):
-    """Farmer 1 (approved in the log) and farmer 2 (rejected) in household 900; farmer 1's changes."""
+    """Farmer 1 (approved in the log) and farmer 2 (a disabled draft: never approved, in the register) in household
+    900; farmer 1's changes."""
     w.farmers(2)
     w.household(900, 1, 2)
     w.source("UPDATE res_partner SET state = 'approved', registration_date = '2024-05-01' WHERE id = 1")
-    w.source("UPDATE res_partner SET state = 'rejected' WHERE id = 2")
+    w.source("UPDATE res_partner SET state = 'draft', disabled = '2025-01-05' WHERE id = 2")
     change(w, 1, "res.partner", 1, "create", 5, "2026-01-05 09:00", 100, [("given_name", None, "Abeba"),
                                                                          ("state", None, "draft")])
     change(w, 2, "res.partner", 1, "write", 6, "2026-01-06 10:00", 101, [("given_name", "Abeba", "Abebee")])
@@ -225,7 +226,7 @@ def test_the_delta_after_the_history(hist):
     versions = w.one("SELECT count(*) FROM migration.history_version")
     assert versions
     w.source("UPDATE g2p_group_membership SET is_ended = true WHERE individual = 2")  # household-900 changes
-    w.source("UPDATE res_partner SET active = false WHERE id = 4")                     # solo-4 is gone
+    w.source("UPDATE res_partner SET is_registrant = false WHERE id = 4")              # solo-4 is gone
     code, out = w.migrate()
     assert code == 0, out[-4000:]
     farmer4 = w.one("SELECT gen2_id FROM migration.migrated_record WHERE kind = 'farmer' AND odoo_id = 4")

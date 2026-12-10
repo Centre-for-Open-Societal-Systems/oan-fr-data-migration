@@ -30,7 +30,7 @@ def farmer(id_, **kw):
         "access_to_machinery irrigation_types has_finance_access is_member_of_primary_cooperative primary_cooperative "
         "is_member_of_cooperative_union cooperative_union is_member_in_farmer_cluster role_in_farmer_cluster "
         "primary_commodity".split())
-    row.update(id=id_, given_name="Abebe", family_name="Kebede", gf_name_eng="Tola", gender="male",
+    row.update(id=id_, is_farmer="yes", hh_is_household_head="yes", given_name="Abebe", family_name="Kebede", gf_name_eng="Tola", gender="male",
                birthdate=date(1980, 1, 1), state="approved", create_date=datetime(2025, 1, 1),
                write_date=datetime(2025, 2, 1))
     row.update(kw)
@@ -169,7 +169,7 @@ def test_only_farmers_get_a_farmer_record(transformer):
     head = farmer(1, is_farmer="yes", kebele_code="140101101001", martial_status="Married")
     wife = farmer(2, is_farmer="no", farmer_id="FR-0000000002", martial_status="Married", education="primary",
                   kebele_code="140101101001")
-    child = farmer(3, is_farmer=None)                       # not answered: a farmer
+    child = farmer(3, is_farmer=None)                       # not answered: a member only too (only a yes is a farmer)
     alone = farmer(4, is_farmer="No")                       # in no household
     out = transformer(data(
         [head, wife, child, alone], households=[{"id": 900}],
@@ -180,9 +180,9 @@ def test_only_farmers_get_a_farmer_record(transformer):
         phones=[phone(21, 2, "0911000002", "primary"), phone(22, 2, "bad")],
         lands=[land(31, 2)], crops=[crop(41, 2, "Teff")]))
     from farmer_profile.transform import record_id
-    assert {f["internal_record_id"] for f in out.farmers} == {record_id("farmer", 1), record_id("farmer", 3)}
-    # every person is a member: the wife in household 900, the one alone in a household of their own
-    assert len(out.households) == 2 and len(out.members) == 4
+    assert {f["internal_record_id"] for f in out.farmers} == {record_id("farmer", 1)}
+    # everyone in household 900 is a member; the one alone, not a farmer, has nothing to be a member of (9 Dec 2026)
+    assert len(out.households) == 1 and len(out.members) == 3
     wife_row = next(m for m in out.members if m["internal_record_id"] == record_id("member", 12))
     assert wife_row["foundational_id"] == "123456789012" and wife_row["marital_status"] == "married"
     assert wife_row["education_level"] == "PRIMARY" and wife_row["geo_lowest_level_value_id"] == \
@@ -192,7 +192,10 @@ def test_only_farmers_get_a_farmer_record(transformer):
     assert not out.phones and not out.lands and not out.crops
     got = {(i.severity, i.entity, i.odoo_id, i.field, i.reason) for i in out.issues}
     assert ("skipped", "land", 31, "partner_id", NOT_A_FARMER) in got and ("skipped", "crop", 41, "partner_id", NOT_A_FARMER) in got
-    assert {(i.entity, i.odoo_id) for i in out.issues if i.field == "is_farmer"} == {("household_member", 2), ("household_member", 4)}
+    assert {(i.entity, i.odoo_id) for i in out.issues if i.field == "is_farmer"} == \
+        {("household_member", 2), ("household_member", 3)}
+    from farmer_profile.transform import ALONE_NOT_A_FARMER
+    assert ("skipped", "household_member", 4, "household", ALONE_NOT_A_FARMER) in got
     assert [(i.entity, i.odoo_id, i.value) for i in out.issues if i.field == "farmer_id"] == [("household_member", 2, None)]
     # the unreadable number is reported once, as a phone
     assert [i.odoo_id for i in out.issues if i.field == "phone_no"] == [22]
@@ -270,6 +273,17 @@ def test_land_codes_and_shape(transformer):
     assert l["shape_coordinates_json"]["coordinates"][0][0] == [38.0, 9.0]
     assert l["shape_coordinates_json"]["coordinates"][0][-1] == [38.0, 9.0]
     assert out.farmers[0]["total_land_area"] == 1.5
+
+
+def test_a_shape_in_lon_lat_text_is_read_too(transformer):
+    """Decided 10 Dec 2026: some lands keep their shape as "lon,lat; lon,lat; ..." text: it is read, and reported."""
+    text = "38.0,9.0; 38.0,9.1; 38.1,9.1; 38.0,9.0"
+    out = transformer(data([farmer(1)], lands=[land(1, 1, polygon_data=text), land(2, 1, polygon_data="not a shape"),
+                                               land(3, 1, polygon_data="200.0,9.0; 38.0,9.1; 38.1,9.1")]))
+    assert out.lands[0]["shape_coordinates_json"]["coordinates"][0] == [[38.0, 9.0], [38.0, 9.1], [38.1, 9.1], [38.0, 9.0]]
+    assert not out.lands[1].get("shape_coordinates_json") and not out.lands[2].get("shape_coordinates_json")
+    got = {(i.odoo_id, i.severity) for i in out.issues if i.field == "polygon_data"}
+    assert got == {(1, "check"), (2, "dropped"), (3, "dropped")}
 
 
 def crop(id_, partner, name, illnesses=None):
@@ -355,7 +369,7 @@ def livestock(id_, partner, kind, heads, illnesses=None):
 
 def test_livestock_belongs_to_the_farmer(transformer):
     """Issue #11: one row per record, linked to the farmer; the head count as it is, 0 included."""
-    out = transformer(data([farmer(1, state="rejected")], livestock=[livestock(1, 1, "Cattle", 4), livestock(2, 1, "Chicken", 0)]))
+    out = transformer(data([farmer(1, disabled=datetime(2025, 3, 1), disabled_reason="moved")], livestock=[livestock(1, 1, "Cattle", 4), livestock(2, 1, "Chicken", 0)]))
     f = out.farmers[0]
     assert [(r["livestock_type"], r["head_count"], r["link_internal_record_id"], r["record_status"]) for r in out.livestock] == \
         [("cattle", 4, f["internal_record_id"], "INACTIVE"), ("chicken", 0, f["internal_record_id"], "INACTIVE")]
@@ -490,14 +504,14 @@ def test_fayda_id_that_is_not_12_or_16_digits_is_left_out(transformer):
     out = transformer(data([farmer(1)], ids=reg_ids(1, UID="1234-5678-9012", FAN="1111 2222 3333 4444")))
     assert out.farmers[0]["foundational_id"] == "1111222233334444"
     assert [i.reason for i in out.issues if i.field == "foundational_id"] == ["UID is not 12 or 16 digits: left out"]
-    # both valid: the FIN is kept, and that is reported
+    # both valid: the FAN is kept (decided 10 Dec 2026), and that is reported
     out = transformer(data([farmer(1)], ids=reg_ids(1, UID="123456789012", FAN="1111222233334444")))
-    assert out.farmers[0]["foundational_id"] == "123456789012"
-    assert [i.reason for i in out.issues if i.field == "foundational_id"] == ["has both FIN (UID) and FAN: FIN kept"]
+    assert out.farmers[0]["foundational_id"] == "1111222233334444"
+    assert [i.reason for i in out.issues if i.field == "foundational_id"] == ["has both FIN (UID) and FAN: FAN kept"]
 
 
 def test_only_an_approved_farmer_is_active(transformer):
-    """Issue #10: Gen2's register has no draft or rejected status (a draft farmer goes to the intake form)."""
+    """Issue #10: Gen2's register has no draft or rejected status (a draft or rejected farmer goes to the intake form)."""
     def of(**kw):
         f = transformer(data([farmer(1, **kw)])).farmers[0]
         return f["record_status"], f["record_status_reason"], f["legacy_state"]
@@ -505,19 +519,44 @@ def test_only_an_approved_farmer_is_active(transformer):
     assert of(state="update_requested") == ("ACTIVE", None, "update_requested")
     # a state the migration does not know is not a draft: it stays in the register, INACTIVE
     assert of(state="in_review") == ("INACTIVE", "Not approved in farmer profile (in_review)", "in_review")
-    assert of(state="rejected", rejection_reason="duplicate") == ("INACTIVE", "duplicate", "rejected")
-    assert of(state="rejected") == ("INACTIVE", "Rejected in farmer profile", "rejected")
+    # rejected is no inactive record (decided 10 Dec 2026): not in the register, a rejected submission instead
+    assert transformer(data([farmer(1, state="rejected", rejection_reason="duplicate")])).farmers == []
     # disabled wins, whatever the state; an old rejection reason does not stay on an approved farmer
     assert of(disabled=datetime(2025, 3, 1), disabled_reason="dead")[:2] == ("INACTIVE", "dead")
     assert of(state="approved", rejection_reason="was rejected once")[:2] == ("ACTIVE", None)
+    # archived (decided 8 Dec 2026): ARCHIVED, Gen2's own status for it, whatever the state or disabling
+    assert of(active=False, disabled=datetime(2025, 3, 1), disabled_reason="dead") == \
+        ("ARCHIVED", "Archived in farmer profile", "approved")
+
+
+def test_an_archived_person_is_archived_with_their_records(transformer):
+    """Decided 8 Dec 2026: an archived farmer is migrated ARCHIVED, and so are their records; in a household that is
+    not, their member record is ARCHIVED, unless they are its head (the household keeps its head)."""
+    memberships = [{"id": 11, "household_id": 9, "farmer_id": 1, "kinds": "Head"},
+                   {"id": 12, "household_id": 9, "farmer_id": 2, "kinds": "Son"}]
+    households = [{"id": 9, "name": "hh", "create_date": datetime(2025, 1, 1), "write_date": datetime(2025, 1, 1),
+                   "creator": "clerk"}]
+    out = transformer(data([farmer(1), farmer(2, active=False)], households=households, memberships=memberships,
+                           phones=[phone(1, 2, "0911000002", "primary")], lands=[land(1, 2)], crops=[crop(1, 2, "Teff")]))
+    status = lambda rows: [(r["internal_record_id"], r["record_status"]) for r in rows]  # noqa: E731
+    from farmer_profile.transform import record_id
+    assert status(out.farmers) == [(record_id("farmer", 1), "ACTIVE"), (record_id("farmer", 2), "ARCHIVED")]
+    assert out.households[0]["record_status"] == "ACTIVE"
+    assert [(m["is_head"], m["record_status"]) for m in out.members] == [(True, "ACTIVE"), (False, "ARCHIVED")]
+    assert {r["record_status"] for r in out.phones + out.lands + out.crops} == {"ARCHIVED"}
+    # everyone archived: the household too
+    out = transformer(data([farmer(1, active=False), farmer(2, active=False)], households=households,
+                           memberships=memberships))
+    assert {(r["record_status"], r["record_status_reason"]) for r in out.households + out.members} == \
+        {("ARCHIVED", "Everyone in it is archived in farmer profile"), ("ARCHIVED", "Archived in farmer profile")}
+    assert out.households[0]["record_status_reason"] == "Everyone in it is archived in farmer profile"
 
 
 def test_records_follow_their_farmer(transformer):
-    out = transformer(data([farmer(1, state="rejected")], phones=[phone(1, 1, "0911000001", "primary")],
+    out = transformer(data([farmer(1, disabled=datetime(2025, 3, 1), disabled_reason="moved")], phones=[phone(1, 1, "0911000001", "primary")],
                            lands=[land(1, 1)], crops=[crop(1, 1, "Teff")]))
     rows = [out.farmers[0], out.phones[0], out.lands[0], out.crops[0], out.households[0], out.members[0]]
-    assert {(r["record_status"], r["record_status_reason"]) for r in rows} == \
-        {("INACTIVE", "Rejected in farmer profile")}
+    assert {(r["record_status"], r["record_status_reason"]) for r in rows} == {("INACTIVE", "moved")}
 
 
 def test_household_is_active_when_one_of_its_farmers_is(transformer):
@@ -525,12 +564,12 @@ def test_household_is_active_when_one_of_its_farmers_is(transformer):
                    {"id": 12, "household_id": 9, "farmer_id": 2, "kinds": "Son"}]
     households = [{"id": 9, "name": "hh", "create_date": datetime(2025, 1, 1), "write_date": datetime(2025, 1, 1),
                    "creator": "clerk"}]
-    out = transformer(data([farmer(1, state="rejected"), farmer(2)], households=households, memberships=memberships))
+    out = transformer(data([farmer(1, disabled=datetime(2025, 3, 1), disabled_reason="moved"), farmer(2)], households=households, memberships=memberships))
     assert out.households[0]["record_status"] == "ACTIVE"
-    # its members take its status: the rejected head stays the active household's head
+    # its members take its status: the disabled head stays the active household's head
     assert [(m["is_head"], m["record_status"]) for m in out.members] == [(True, "ACTIVE"), (False, "ACTIVE")]
     assert [f["record_status"] for f in out.farmers] == ["INACTIVE", "ACTIVE"]
-    out = transformer(data([farmer(1, state="rejected"), farmer(2, state="rejected")], households=households,
+    out = transformer(data([farmer(1, disabled=datetime(2025, 3, 1), disabled_reason="moved"), farmer(2, disabled=datetime(2025, 3, 1), disabled_reason="moved")], households=households,
                            memberships=memberships))
     assert {(r["record_status"], r["record_status_reason"]) for r in out.households + out.members} == \
         {("INACTIVE", "None of its farmers is approved in farmer profile")}
@@ -562,7 +601,7 @@ def test_the_household_record_is_read_its_address_disabled_archived_and_kind(tra
     assert household(disabled=datetime(2025, 3, 1))[1] == {("INACTIVE", "Disabled in farmer profile")}
     # archived, or not a household: loaded INACTIVE and reported
     _, statuses, issues = household(active=False)
-    assert statuses == {("INACTIVE", "Archived in farmer profile")} and issues == [("check", "active")]
+    assert statuses == {("ARCHIVED", "Archived in farmer profile")} and issues == [("check", "active")]
     _, statuses, issues = household(kind="Family")
     assert statuses == {("INACTIVE", "Not a household in farmer profile (group kind Family)")}
     assert issues == [("check", "kind")]
@@ -590,7 +629,7 @@ def test_creator_and_approval_come_from_farmer_profile(transformer):
 
 def test_never_approved_takes_its_last_change(transformer):
     from farmer_profile.transform import MIGRATED_BY
-    out = transformer(data([farmer(1, state="rejected", creator="clerk")], lands=[land(1, 1)]))
+    out = transformer(data([farmer(1, state="in_review", creator="clerk")], lands=[land(1, 1)]))
     f, l = out.farmers[0], out.lands[0]
     assert (f["last_approved_by"], f["last_approved_at"]) == (MIGRATED_BY, datetime(2025, 2, 1))
     assert (l["last_approved_by"], l["last_approved_at"]) == (MIGRATED_BY, datetime(2025, 1, 1))
@@ -746,8 +785,8 @@ def test_the_head_is_the_head_membership_else_the_farmer_marked_head(transformer
     # no Head membership: the farmer marked household head
     for m in memberships["memberships"]:
         m["kinds"] = "Son"
-    out = transformer(data([farmer(1, state="draft"), farmer(2, state="draft", hh_is_household_head="yes")],
-                           **memberships))
+    out = transformer(data([farmer(1, state="draft", hh_is_household_head="no"),
+                            farmer(2, state="draft", hh_is_household_head="yes")], **memberships))
     assert {h["submission_id"] for h in out.intake["Household"]} == {submission_id(2)}
 
 
@@ -757,7 +796,8 @@ def test_a_household_of_drafts_with_no_clear_draft_head_is_held_back(transformer
     for m in memberships["memberships"]:
         m["kinds"] = "Son"  # nobody is the head, and nobody is marked
     with pytest.raises(HouseholdHeld, match="does not say which is its head"):
-        transformer(data([farmer(1, state="draft"), farmer(2, state="draft")], **memberships))
+        transformer(data([farmer(1, state="draft", hh_is_household_head="no"),
+                          farmer(2, state="draft", hh_is_household_head="no")], **memberships))
     # two marked
     with pytest.raises(HouseholdHeld, match="does not say which is its head"):
         transformer(data([farmer(1, state="draft", hh_is_household_head="yes"),
@@ -768,8 +808,8 @@ def test_a_household_of_drafts_with_no_clear_draft_head_is_held_back(transformer
         transformer(data([farmer(1, state="draft"), farmer(2, state="draft"), farmer(3, is_farmer="no")], **memberships))
 
 
-def test_a_draft_beside_only_rejected_farmers_is_reported(transformer):
-    out = transformer(data([farmer(1, state="rejected"), farmer(2, state="draft")], **household_of(1, 2)))
+def test_a_draft_beside_only_disabled_farmers_is_reported(transformer):
+    out = transformer(data([farmer(1, disabled=datetime(2025, 3, 1), disabled_reason="moved"), farmer(2, state="draft")], **household_of(1, 2)))
     assert [h["record_status"] for h in out.households] == ["ACTIVE"]
     assert any(i.severity == "check" and i.entity == "household" and "none of its other farmers" in i.reason
                for i in out.issues)
@@ -821,7 +861,7 @@ def test_what_becomes_of_each_farmer_id(transformer):
         farmer(8, state="approved", farmer_id="FR-0123456782", is_farmer="no"),  # a member only: not counted
     ]))
     assert dict(out.id_counts) == {"carried": 1, "carried_odd": 1, "new_live": 1, "draft_loses": 1, "draft_none": 1,
-                                   "other_carried": 1, "other_new": 1}
+                                   "rejected_loses": 1, "rejected_none": 1}
     assert set(out.id_counts) <= set(ID_KINDS)
 
 
@@ -849,6 +889,59 @@ def test_every_pack_unit_maps_to_itself(models, pack_root):
     for code, node in geo.nodes.items():
         if node["level_mnemonic"] in ("region", "zone", "woreda", "kebele"):
             assert geo.pcode(node["level_mnemonic"], code) == code
+
+
+def test_only_a_farmer_marked_household_head_gets_a_household_of_their_own(transformer):
+    """Decided 9 Dec 2026: in no household in farmer profile, a farmer marked household head gets a household of
+    their own; a farmer who is not gets none (a Farmer record without one); someone who is not a farmer is not
+    migrated."""
+    from farmer_profile.transform import ALONE_NOT_A_FARMER, NO_HOUSEHOLD, record_id
+    out = transformer(data([farmer(1), farmer(2, hh_is_household_head="no"), farmer(3, hh_is_household_head=None),
+                            farmer(4, is_farmer="no")], phones=[phone(1, 2, "0911000002", "primary")],
+                           lands=[land(1, 2)], crops=[crop(1, 2, "Teff")]))
+    assert [h["internal_record_id"] for h in out.households] == [record_id("household", "solo-1")]
+    assert [m["internal_record_id"] for m in out.members] == [record_id("member", "solo-1")]
+    links = {f["internal_record_id"]: f["link_internal_record_id"] for f in out.farmers}
+    assert links == {record_id("farmer", 1): record_id("household", "solo-1"), record_id("farmer", 2): None,
+                     record_id("farmer", 3): None}
+    # the farmer without a household keeps their records
+    assert [r["link_internal_record_id"] for r in out.phones + out.lands + out.crops] == [record_id("farmer", 2)] * 3
+    got = {(i.severity, i.entity, i.odoo_id, i.reason) for i in out.issues if i.field == "household"}
+    assert ("check", "farmer", 2, NO_HOUSEHOLD) in got and ("check", "farmer", 3, NO_HOUSEHOLD) in got
+    assert ("skipped", "household_member", 4, ALONE_NOT_A_FARMER) in got
+
+
+def test_a_farmer_in_a_household_keeps_it_whatever_the_head_mark(transformer):
+    memberships = [{"id": 11, "household_id": 9, "farmer_id": 1, "kinds": "Head"},
+                   {"id": 12, "household_id": 9, "farmer_id": 2, "kinds": "Son"}]
+    households = [{"id": 9, "name": "hh", "create_date": datetime(2025, 1, 1), "write_date": datetime(2025, 1, 1),
+                   "creator": "clerk"}]
+    out = transformer(data([farmer(1), farmer(2, hh_is_household_head="no")], households=households,
+                           memberships=memberships))
+    from farmer_profile.transform import record_id
+    assert {f["link_internal_record_id"] for f in out.farmers} == {record_id("household", 9)}
+    assert len(out.members) == 2
+
+
+def test_a_rejected_farmer_is_a_rejected_submission(transformer):
+    """Decided 10 Dec 2026: rejected is no inactive record. A farmer rejected in farmer profile goes to the farmer intake
+    form as Gen2 rejects a submission: FINAL, REJECTED, by whom and when, the reason in its remarks; no Farmer ID."""
+    from farmer_profile.transform import is_rejected, record_id, submission_id
+    rejected = farmer(1, state="rejected", rejection_reason="Photo is not clear", farmer_id="FR-0123456789",
+                      rejected_by="approver.am", rejected_at=datetime(2025, 4, 2, 9, 30))
+    out = transformer(data([rejected], lands=[land(1, 1)], crops=[crop(1, 1, "Teff")]))
+    assert out.farmers == [] and out.lands == [] and out.crops == []
+    [sub] = out.submissions
+    assert (sub["submission_id"], sub["draft_status"], sub["approval_status"]) == (submission_id(1), "FINAL", "REJECTED")
+    assert (sub["approved_by"], sub["approved_at"]) == ("approver.am", datetime(2025, 4, 2, 9, 30))
+    assert "Photo is not clear" in sub["remarks"] and "FR-0123456789" in sub["remarks"]
+    [f] = out.intake["Farmer"]
+    assert f["internal_record_id"] == record_id("farmer", 1) and f["functional_record_id"] is None
+    assert len(out.intake["Land"]) == 1 and len(out.intake["Crop"]) == 1
+    # disabled or archived wins: those stay in the register
+    assert not is_rejected(farmer(1, state="rejected", disabled=datetime(2025, 3, 1)))
+    assert not is_rejected(farmer(1, state="rejected", active=False))
+    assert not is_rejected(farmer(1, state="rejected", is_farmer="no"))
 
 
 def test_where_the_farmers_and_households_go_is_counted(transformer):

@@ -33,9 +33,18 @@ FAYDA = re.compile(r"^([0-9]{12}|[0-9]{16})$")
 MASK = "*" * 12
 # Farmer profile's states whose farmer is ACTIVE in Gen2: approved, or approved with a change asked for since
 ACTIVE_STATES = {"approved", "update_requested"}
+# In no household in farmer profile (decided 9 Dec 2026): only a farmer marked household head gets one of their own
+NO_HOUSEHOLD = ("in no household in farmer profile, and not marked household head: no household in Gen2 (a Farmer "
+                "record without one; Gen2 asks for one when the farmer is next registered or approved)")
+ALONE_NOT_A_FARMER = ("not a farmer, and in no household in farmer profile: not migrated (a household member needs a "
+                      "household)")
+# Archived in farmer profile: Gen2's own status for it (decided 8 Dec 2026)
+ARCHIVED = ("ARCHIVED", "Archived in farmer profile")
 # A farmer in this state (not disabled) is a draft: Gen2's register has no draft status, so a draft farmer is
 # loaded as a submission of Gen2's farmer intake form, to be approved there
 DRAFT_STATE = "draft"
+# A farmer in this state (not disabled, not archived) was rejected: it goes to the intake form, REJECTED (is_rejected)
+REJECTED_STATE = "rejected"
 # What becomes of a farmer's Farmer ID, in the order the summary lists them
 ID_KINDS = {
     "carried": "farmers whose Farmer ID is carried over (FR- and 10 digits)",
@@ -44,21 +53,27 @@ ID_KINDS = {
     "draft_loses": "draft farmers with a Farmer ID: it is NOT carried over (the register has none; Gen2 issues a new one "
                    "when the submission is approved)",
     "draft_none": "draft farmers with no Farmer ID: Gen2 issues one when the submission is approved",
-    "other_carried": "rejected or disabled farmers whose Farmer ID is carried over (INACTIVE in the register)",
-    "other_new": "rejected or disabled farmers with no Farmer ID: they have none in Gen2 either",
+    "rejected_loses": "rejected farmers with a Farmer ID: it is NOT carried over (a rejected submission of the farmer "
+                      "intake form has none)",
+    "rejected_none": "rejected farmers with no Farmer ID",
+    "other_carried": "disabled or archived farmers whose Farmer ID is carried over (INACTIVE or ARCHIVED in the register)",
+    "other_new": "disabled or archived farmers with no Farmer ID: they have none in Gen2 either",
 }
 # Where the farmers and households go, in the order the summary lists them (the households held back are counted
 # from the households that failed)
 PLACEMENT = {
-    "farmers_register": "farmers in the register (live; rejected or disabled ones INACTIVE)",
-    "farmers_draft": "draft farmers: a submission each in the farmer intake form, approved there",
+    "farmers_register": "farmers in the register (live; disabled ones INACTIVE, archived ones ARCHIVED)",
+    "farmers_draft": "draft and rejected farmers: a submission each in the farmer intake form (a draft is approved there, "
+                     "a rejected one is REJECTED)",
     "households_register": "households in the register",
     "households_single": "households inside the submission of the draft who is their only farmer",
     "households_head": "households of drafts only, inside the submission of their head",
     "drafts_linking": "drafts that are not their household's head: their submission links to the head's household",
-    "households_kept": "households with a draft that stay in the register (a live or rejected farmer is in them): "
-                       "the drafts link to them",
-    "solo": "people in no household in farmer profile: given a household of their own, as its head",
+    "households_kept": "households with a draft that stay in the register (a live, disabled or archived farmer is in "
+                       "them): the drafts link to them",
+    "solo": "farmers in no household in farmer profile, marked household head: given a household of their own",
+    "no_household": "farmers in no household in farmer profile, not marked household head: no household",
+    "alone_not_migrated": "people who are not farmers, in no household: not migrated",
 }
 # Gen2's Farmer ingestion intake form and the Farmer register it feeds (farmer-extension, register-metadata
 # g2p_intake_form_definitions.sql). load.check_intake_form confirms the target has them.
@@ -174,8 +189,14 @@ def approval(farmer):
 
 
 def status(farmer) -> tuple:
-    """(record_status, record_status_reason) of a farmer. Gen2 has no draft or rejected status: a
-    farmer who is not approved is INACTIVE, with farmer profile's reason."""
+    """(record_status, record_status_reason) of a farmer in the register (decided 8 Dec 2026, issue 31). It follows
+    farmer profile's approval state: approved, or approved with a change asked for since, is ACTIVE (legacy_state
+    keeps the state). A draft goes to the intake form instead (is_draft, #67), and so does a rejected farmer, as a
+    submission Gen2 rejected (is_rejected, decided 10 Dec 2026); one that is here anyway is INACTIVE. Disabled (the record, not a disability) is INACTIVE with
+    its reason, as Gen2 disables a record; archived is ARCHIVED, Gen2's own status for it. Archived first, then
+    disabled, then the state."""
+    if farmer.get("active") is False:
+        return ARCHIVED
     if farmer["disabled"] is not None:
         return "INACTIVE", farmer["disabled_reason"] or "Disabled in farmer profile"
     state = str(farmer["state"] or "draft").lower()
@@ -192,16 +213,45 @@ def _entity(pid, farmers) -> str:
 
 
 def is_farmer(person) -> bool:
-    """Gen1's "Are you a farmer?": yes, or not answered. Anyone else is a household member only
-    (the mapping sheet, Farmer tab row 7)."""
-    return C.yes_no(person["is_farmer"]) is not False
+    """Gen1's "Are you a farmer?" answered yes (source.FARMER; decided 8 Dec 2026). No, or no answer, is not a
+    farmer: a household member only (the mapping sheet, Farmer tab row 7)."""
+    return C.yes_no(person["is_farmer"]) is True
 
 
 def is_draft(person) -> bool:
-    """A farmer whose farmer profile state is draft (or empty), not disabled: Gen2's register has no
-    draft status, so such a farmer is loaded into Gen2's farmer intake form, not its register."""
-    return (is_farmer(person) and person["disabled"] is None
+    """A farmer whose farmer profile state is draft (or empty), not disabled and not archived: Gen2's register has
+    no draft status, so such a farmer is loaded into Gen2's farmer intake form, not its register. An archived one
+    is no draft waiting for approval: it goes to the register, ARCHIVED (status)."""
+    return (is_farmer(person) and person["disabled"] is None and person.get("active") is not False
             and str(person["state"] or DRAFT_STATE).strip().lower() == DRAFT_STATE)
+
+
+def is_rejected(person) -> bool:
+    """A farmer rejected in farmer profile, not disabled and not archived (decided 10 Dec 2026): rejected is no
+    inactive record. Gen2's farmer intake form has the same outcome, a submission it rejected, so such a farmer goes
+    there as one: submitted (FINAL) and REJECTED, by whom and when farmer profile rejected it, with its reason."""
+    return (is_farmer(person) and person["disabled"] is None and person.get("active") is not False
+            and str(person["state"] or "").strip().lower() == REJECTED_STATE)
+
+
+def _xy_points(text):
+    """[[lon, lat], ...] from farmer profile's other shape format, "lon,lat; lon,lat; ..." (x,y pairs, longitude
+    first), or None when the text is not that, or a point is off the globe."""
+    points = []
+    for pair in str(text).replace("\n", ";").split(";"):
+        if not pair.strip():
+            continue
+        parts = [x.strip() for x in pair.split(",")]
+        if len(parts) != 2:
+            return None
+        try:
+            lon, lat = float(parts[0]), float(parts[1])
+        except ValueError:
+            return None
+        if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+            return None
+        points.append([lon, lat])
+    return points or None
 
 
 def fayda(value):
@@ -365,22 +415,34 @@ class Transformer:
                 self.issue("check", _entity(fid, farmers), fid, "household", ", ".join(map(str, gids)),
                            "in several households in farmer profile: linked to the lowest household id")
         for fid, person in people.items():
-            if fid not in farmers:
+            alone = fid not in household_of
+            if fid not in farmers and not alone:
                 self.issue("check", "household_member", fid, "is_farmer", person["is_farmer"],
                            "not a farmer in farmer profile: a household member only, no Farmer record")
-                if clean_farmer_id(person["farmer_id"]):
-                    self.issue("dropped", "household_member", fid, "farmer_id", None, "not a farmer: no Farmer record "
-                               "to carry the Farmer ID (its number stays reserved in Gen2's ID generator)")
-            if fid not in household_of:
+            if fid not in farmers and clean_farmer_id(person["farmer_id"]):
+                self.issue("dropped", "household_member", fid, "farmer_id", None, "not a farmer: no Farmer record "
+                           "to carry the Farmer ID (its number stays reserved in Gen2's ID generator)")
+            if not alone:
+                continue
+            # In no household in farmer profile (decided 9 Dec 2026): a farmer marked household head gets a household
+            # of their own, as its head; a farmer who is not gets none (a Farmer record without a household); someone
+            # who is not a farmer has nothing to be a member of, and is not migrated
+            if fid in farmers and C.yes_no(person["hh_is_household_head"]) is True:
                 out.placement["solo"] += 1
                 household_of[fid] = record_id("household", f"solo-{fid}")
                 members_of[f"solo-{fid}"] = [{"id": f"solo-{fid}", "household_id": f"solo-{fid}", "farmer_id": fid,
                                               "kinds": "Head"}]
-                self.issue("check", _entity(fid, farmers), fid, "household", None,
-                           "in no household in farmer profile: given a household of their own, as its head")
-                if C.yes_no(person["hh_is_household_head"]) is False:
-                    self.issue("check", _entity(fid, farmers), fid, "hh_is_household_head", person["hh_is_household_head"],
-                               "marked as not the household head, but in no household: is the head of the one given")
+                self.issue("check", "farmer", fid, "household", None,
+                           "in no household in farmer profile, and marked household head: given a household of their "
+                           "own, as its head")
+            elif fid in farmers:
+                out.placement["no_household"] += 1
+                household_of[fid] = None
+                self.issue("check", "farmer", fid, "household", person["hh_is_household_head"],
+                           NO_HOUSEHOLD)
+            else:
+                out.placement["alone_not_migrated"] += 1
+                self.issue("skipped", "household_member", fid, "household", None, ALONE_NOT_A_FARMER)
 
         for gid, memberships in members_of.items():
             self.household(gid, groups.get(gid), memberships, people, ids, details)
@@ -433,6 +495,8 @@ class Transformer:
             number = clean_farmer_id(f["farmer_id"])
             if is_draft(f):
                 out["draft_loses" if number else "draft_none"] += 1
+            elif is_rejected(f):
+                out["rejected_loses" if number else "rejected_none"] += 1
             elif f["disabled"] is None and str(f["state"] or "").strip().lower() in ("approved", "update_requested"):
                 out["carried" if number_of(number) else "carried_odd" if number else "new_live"] += 1
             else:
@@ -446,7 +510,8 @@ class Transformer:
         livestock, farm inputs and memberships go into the same submission. The household goes into it too when
         that farmer is its only farmer, or its head when all its farmers are drafts (the other drafts' submissions
         link to it); otherwise it stays in the register and the draft farmers link to it."""
-        drafts = {fid: f for fid, f in farmers.items() if is_draft(f)}
+        # the rejected ones go there too, as submissions Gen2 rejected (is_rejected)
+        drafts = {fid: f for fid, f in farmers.items() if is_draft(f) or is_rejected(f)}
         if not drafts:
             return
         farmer_of = {record_id("farmer", fid): fid for fid in drafts}
@@ -505,16 +570,25 @@ class Transformer:
         for fid, f in drafts.items():
             number = clean_farmer_id(f["farmer_id"])
             created = f["create_date"] or datetime.utcnow()
-            out.submissions.append({
+            farmer_id = f"Gen 1 Farmer ID {number}" if number else "no Gen 1 Farmer ID"
+            row = {
                 "submission_id": submission_id(fid), "application_reference": application_reference(fid),
                 "form_id": INTAKE_FORM_ID, "register_id": INTAKE_REGISTER_ID, "draft_status": "DRAFT",
                 "approval_status": "PENDING", "submission_source": SUBMISSION_SOURCE,
                 "register_ingest_process_status": "NOT_APPLICABLE", "number_of_verifications_required": 1,
                 "number_of_verifications_done": 0,
-                "remarks": "Migrated from Gen 1 draft farmer, " + (f"Gen 1 Farmer ID {number}" if number
-                                                                  else "no Gen 1 Farmer ID"),
+                "remarks": "Migrated from Gen 1 draft farmer, " + farmer_id,
                 "first_created_at": created, "last_updated_at": created,
-                "created_by": f["creator"] or MIGRATED_BY})
+                "created_by": f["creator"] or MIGRATED_BY, "approved_by": None, "approved_at": None}
+            if is_rejected(f):
+                # as Gen2 rejects a submission: submitted, REJECTED, by whom and when (approved_by, approved_at)
+                reason = (f.get("rejection_reason") or "").strip()
+                row.update(draft_status="FINAL", approval_status="REJECTED",
+                           approved_by=f.get("rejected_by") or MIGRATED_BY,
+                           approved_at=f.get("rejected_at") or f["write_date"] or created,
+                           remarks="Migrated from Gen 1 rejected farmer" + (f" ({reason})" if reason else "")
+                                   + ", " + farmer_id)
+            out.submissions.append(row)
 
     @staticmethod
     def draft_head(gid, memberships, farmers, drafts):
@@ -667,7 +741,7 @@ class Transformer:
             "has_national_id": C.yes_no(f["has_national_id"]) if f["has_national_id"] else bool(foundational),
             "is_household_head": C.yes_no(f["hh_is_household_head"]),
             "is_psnp_user": f["is_psnp_user"],
-            "is_farmer": C.yes_no(f["is_farmer"]) if f["is_farmer"] else True,
+            "is_farmer": C.yes_no(f["is_farmer"]),  # always yes: only a yes gets a Farmer record
             "occupation": f["occupation"] or None, "address_line_1": f["address"] or None,
             "email": f["email"], "registration_date": f["registration_date"],
             # the main income: the only one, or the first of several by the mapping sheet's priority (issue 34)
@@ -722,7 +796,8 @@ class Transformer:
         return {**dict(zip(AMHARIC_NAMES, amharic, strict=True)), **dict(zip(LOCAL_NAMES, other, strict=True))}
 
     def foundational(self, fid, reg_ids, entity="farmer"):
-        """The Fayda ID: the UID (FIN), else the FAN, without spaces. One that is not 12 or 16
+        """The Fayda ID: the FAN, else the UID (FIN), without spaces (FAN first: decided 10 Dec 2026; Gen2 keeps
+        one). One that is not 12 or 16
         digits is left out and reported."""
         valid = {}
         for kind in ("UID", "FAN"):
@@ -733,14 +808,14 @@ class Transformer:
                 self.issue("dropped", entity, fid, "foundational_id", reg_ids.get(kind),
                            f"{kind} is not 12 or 16 digits: left out")
         if len(valid) == 2:
-            self.issue("check", entity, fid, "foundational_id", None, "has both FIN (UID) and FAN: FIN kept")
-        return valid.get("UID") or valid.get("FAN")
+            self.issue("check", entity, fid, "foundational_id", None, "has both FIN (UID) and FAN: FAN kept")
+        return valid.get("FAN") or valid.get("UID")
 
     def household(self, gid, group, memberships, people, ids, details):
         members = [(m, people.get(m["farmer_id"])) for m in memberships]
         missing = [m["farmer_id"] for m, f in members if f is None]
         for fid in missing:
-            self.issue("skipped", "household_member", fid, "individual", None, "member is not an active person")
+            self.issue("skipped", "household_member", fid, "individual", None, "member is not a registrant in farmer profile")
         members = [(m, f) for m, f in members if f is not None]
         heads = [(m, f) for m, f in members if "head" in (m.get("kinds") or "").lower().split(",")]
         if len(heads) != 1:
@@ -765,6 +840,8 @@ class Transformer:
                 own = ("ACTIVE", None)
             elif len(statuses) == 1:
                 own = statuses[0]
+            elif all(s == "ARCHIVED" for s, _ in statuses):
+                own = ("ARCHIVED", "Everyone in it is archived in farmer profile")
             else:
                 own = ("INACTIVE", "None of its farmers is approved in farmer profile")
         row = _base("household", gid, created, written, creator=creator, approval=approval(head), status=own)
@@ -788,8 +865,11 @@ class Transformer:
             kinds = [k for k in (m.get("kinds") or "").split(",") if k and k.lower() != "head"]
             relationship = C.HEAD if is_head else self.code("household_member", m["id"], "kind",
                                                             kinds[0] if kinds else None, C.RELATIONSHIP)
+            # a member takes the household's status, so it keeps its head; one archived in farmer profile is
+            # ARCHIVED (the head stays as the household is)
+            member_status = ARCHIVED if f.get("active") is False and not is_head else own
             member = _base("member", m["id"], f["create_date"], f["write_date"], link=row["internal_record_id"],
-                           creator=f["creator"], approval=approval(f), status=own)
+                           creator=f["creator"], approval=approval(f), status=member_status)
             member.update({
                 "first_name": f["given_name"], "middle_name": f["family_name"], "last_name": f["gf_name_eng"],
                 **self.names(f),
@@ -803,16 +883,16 @@ class Transformer:
 
     def household_status(self, gid, group):
         """(record_status, reason) the household (group) itself calls for, None when it calls for none (its
-        farmers decide). Disabled: INACTIVE with its reason (the mapping sheet's Household tab). Archived, or of
-        a kind that is not Household, while a farmer in it is active: loaded INACTIVE, and reported."""
+        farmers decide). Disabled: INACTIVE with its reason (the mapping sheet's Household tab). Archived:
+        ARCHIVED, reported when someone in it is not. Of a kind that is not Household: INACTIVE, reported."""
         if not group:
             return None
         if group.get("disabled") is not None:
             return "INACTIVE", group.get("disabled_reason") or "Disabled in farmer profile"
         if group.get("active") is False:
             self.issue("check", "household", gid, "active", False,
-                       "archived in farmer profile, but has an active member: loaded INACTIVE")
-            return "INACTIVE", "Archived in farmer profile"
+                       "archived in farmer profile, but has a member who is not: loaded ARCHIVED")
+            return ARCHIVED
         kind = _answer(group.get("kind"))
         if kind and kind.lower() not in HOUSEHOLD_KINDS:
             self.issue("check", "household", gid, "kind", kind,
@@ -893,7 +973,8 @@ class Transformer:
         return out
 
     def shape(self, land) -> dict:
-        """Odoo keeps [[lat, lon], ...]; the registry a GeoJSON Polygon, [lon, lat], closed."""
+        """Odoo keeps [[lat, lon], ...], or on some lands text "lon,lat; lon,lat; ..." (x,y pairs, longitude first:
+        read too, decided 10 Dec 2026); the registry a GeoJSON Polygon, [lon, lat], closed."""
         import json
         text = land["polygon_data"]
         if not text:
@@ -901,8 +982,12 @@ class Transformer:
         try:
             points = [[float(lon), float(lat)] for lat, lon in json.loads(text)]
         except (ValueError, TypeError):
-            self.issue("dropped", "land", land["id"], "polygon_data", text[:60], "not a list of [lat, lon] points")
-            return {}
+            points = _xy_points(text)
+            if points is None:
+                self.issue("dropped", "land", land["id"], "polygon_data", text[:60],
+                           "neither a list of [lat, lon] points nor 'lon,lat; lon,lat' text")
+                return {}
+            self.issue("check", "land", land["id"], "polygon_data", text[:60], "read from 'lon,lat; lon,lat' text")
         if len(points) < 3:
             self.issue("dropped", "land", land["id"], "polygon_data", len(points), "fewer than 3 points")
             return {}

@@ -17,7 +17,7 @@ def test_every_record_is_in_one_group(world):
     world.farmers(8)
     world.household(9001, 1, 2, 3)
     world.source("INSERT INTO g2p_group_membership (id, \"group\", individual, is_ended) VALUES (77, 9001, 4, true)")
-    world.source("UPDATE res_partner SET active = false WHERE id = 6")
+    world.source("UPDATE res_partner SET active = false WHERE id = 6")  # archived: loaded ARCHIVED, with its records
     world.source("UPDATE res_partner SET birthdate = '20023-01-01' WHERE id = 7")
     world.source("UPDATE g2p_phone_number SET disabled = now() WHERE id = 8")
     world.source("INSERT INTO g2p_phone_number (id, partner_id, phone_no) VALUES (900, 1, '12')")
@@ -32,27 +32,25 @@ def test_every_record_is_in_one_group(world):
     world.farmers(1, 600)
     code, out = world.health()
     assert code == 3, out[-3000:]  # a household failed
-    assert groups(world, "farmer") == {"loaded": 7, "failed": 1, "out_of_scope": 1, "not_reached": 1}
+    assert groups(world, "farmer") == {"loaded": 8, "failed": 1, "not_reached": 1}
     assert groups(world, "household") == {"loaded": 1}
     assert groups(world, "member") == {"loaded": 3, "out_of_scope": 1}
-    assert groups(world, "phone") == {"loaded": 6, "failed": 1, "left_out": 1, "out_of_scope": 2, "not_reached": 1}
-    assert groups(world, "land") == {"loaded": 12, "failed": 2, "not_added": 1, "out_of_scope": 2, "not_reached": 2}
+    assert groups(world, "phone") == {"loaded": 7, "failed": 1, "left_out": 1, "out_of_scope": 1, "not_reached": 1}
+    assert groups(world, "land") == {"loaded": 14, "failed": 2, "not_added": 1, "not_reached": 2}
     assert groups(world, "crop") == {"loaded": 2}  # a crop of a farmer with no land too
     assert groups(world, "livestock") == {"loaded": 1} and groups(world, "farm_inputs") == {"loaded": 1}
     for kind in ("farmer", "household", "member", "phone", "land", "crop", "livestock", "farm_inputs", "membership"):
         assert sum(groups(world, kind).values()) == world.measured("In Gen1", kind)[0]
     assert world.measured("Households that failed to load", "household") == (1, None, "RED")
     from farmer_profile.health import MADE
-    assert world.measured(MADE, "household")[0] == 4 and world.measured(MADE, "land")[0] == 0
+    assert world.measured(MADE, "household")[0] == 5 and world.measured(MADE, "land")[0] == 0
     sheet = workbook(world)["Reconciliation"]
     adds_up = [c.value for c in sheet[1]].index("Adds up")
     assert [r[adds_up].value for r in sheet.iter_rows(min_row=2, max_row=7)] == ["yes"] * 6
     assert sorted(world.rows("SELECT record_type, split_value, count FROM migration_report.measure WHERE metric = "
                              "'Out of scope, by reason' AND snapshot_id = (SELECT max(snapshot_id) FROM "
                              "migration_report.snapshot)")) == [
-        ("farmer", "The farmer is archived in Gen1", 1), ("land", "The farmer is archived in Gen1", 2),
-        ("member", "The membership has ended in Gen1", 1), ("phone", "The farmer is archived in Gen1", 1),
-        ("phone", "The number is disabled in Gen1", 1)]
+        ("member", "The membership has ended in Gen1", 1), ("phone", "The number is disabled in Gen1", 1)]
 
 
 def test_a_record_that_disappeared_is_unexplained(world):
@@ -170,15 +168,16 @@ def test_lost_values_and_shared_ids(world):
     assert world.measured(*married) == (5, 6, "INFO")          # one left empty, with a reason
     assert world.measured("Values lost without a reason", "farmer")[0] == 0
     assert world.measured("Farmers sharing a Fayda ID with another migrated farmer", "farmer") == (2, None, "AMBER")
-    assert world.measured("FANs not carried: the farmer has a UID too", "farmer")[0] == 1
+    assert world.measured("UIDs (FIN) not carried: the farmer has a FAN too", "farmer")[0] == 1
     # a rejected farmer is not approved: INACTIVE in Gen2 (issue #10)
-    assert world.measured("Gen1 status to Gen2 status", "farmer", "rejected -> INACTIVE")[0] == 1
+    # rejected is no inactive record (10 Dec 2026): a rejected submission of the farmer intake form
+    assert world.measured("Gen1 status to Gen2 status", "farmer", "rejected -> REJECTED (farmer intake form)")[0] == 1
     assert world.measured("Gen1 status to Gen2 status", "farmer", "approved -> ACTIVE")[0] == 5
     world.rows("UPDATE g2p_register_farmers SET marital_status = NULL WHERE first_name = 'Abebe2'")
-    # a farmer registered in Gen2 itself, and one edited there
+    # a farmer registered in Gen2 itself with farmer 3's FAN (the Fayda ID farmer 3 carries: FAN first), and one edited there
     world.rows("INSERT INTO g2p_register_farmers SELECT (jsonb_populate_record(NULL::g2p_register_farmers, to_jsonb(f) || "
                "'{\"internal_record_id\": \"new\", \"created_by\": \"staff\", \"functional_record_id\": null, "
-               "\"foundational_id\": \"222222222222\"}')).* FROM g2p_register_farmers f WHERE first_name = 'Abebe6'")
+               "\"foundational_id\": \"3333333333333333\"}')).* FROM g2p_register_farmers f WHERE first_name = 'Abebe6'")
     world.rows("UPDATE g2p_register_farmers SET marital_status = NULL WHERE first_name = 'Abebe5'")
     world.edited("farmers", "first_name = 'Abebe5'")
     world.health()
@@ -234,12 +233,13 @@ def test_values_added_as_other(world):
 
 
 def test_people_who_are_not_farmers_are_household_members_only(world):
-    """#28 and #32: someone who answered no to "Are you a farmer?" has a member record with their details,
-    and no Farmer record; every person is counted once."""
+    """#28 and #32: someone who answered no to "Are you a farmer?", or did not answer (only a yes is a farmer), has a
+    member record with their details, and no Farmer record; every person is counted once."""
     from farmer_profile.transform import record_id
     world.farmers(4)
     world.household(900, 1, 2)
-    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id IN (2, 4)")  # one in a household, one alone
+    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 2")  # in a household
+    world.source("UPDATE res_partner SET is_farmer = NULL WHERE id = 4")  # alone, not answered: not migrated
     world.source("UPDATE res_partner SET is_farmer = 'yes', martial_status = 'married' WHERE id = 1")
     world.source("UPDATE res_partner SET martial_status = 'married' WHERE id = 2")
     world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 2, 1, '1234 5678 9012')")
@@ -257,9 +257,10 @@ def test_people_who_are_not_farmers_are_household_members_only(world):
     code, out = world.verify()
     assert code == 0, out[-4000:]
     world.health()
-    assert world.measured("People: in Gen2 once, as a Farmer or a household member", "person") == (4, 4, "GREEN")
-    assert world.measured("Farmers (a farmer: yes or not answered): Farmer records", "person") == (2, 2, "GREEN")
-    assert world.measured("Not farmers (a farmer: no): household members only", "person") == (2, 2, "GREEN")
+    # 4 is not a farmer and in no household: nothing to be a member of, so not migrated and not counted
+    assert world.measured("People: in Gen2 once, as a Farmer or a household member", "person") == (3, 3, "GREEN")
+    assert world.measured("Farmers (a farmer: yes): Farmer records", "person") == (2, 2, "GREEN")
+    assert world.measured("Not farmers (a farmer: no or not answered): household members only", "person") == (1, 1, "GREEN")
     assert world.measured("Farmer records of people who are not farmers", "farmer")[::2] == (0, "GREEN")
     assert groups(world, "farmer") == {"loaded": 2, "out_of_scope": 2}
     assert groups(world, "phone") == {"loaded": 2, "out_of_scope": 2}
@@ -408,7 +409,7 @@ def test_the_overview_says_what_to_do_and_where(world):
     """Every problem on the Overview has its meaning and leads to the cell that holds its number."""
     from farmer_profile.health_guide import GUIDE
     world.farmers(7)
-    world.source("UPDATE res_partner SET active = false WHERE id = 7")
+    world.source("UPDATE g2p_phone_number SET disabled = now() WHERE partner_id = 7")  # out of scope: a disabled number
     world.source("UPDATE res_partner SET birthdate = '20023-01-01' WHERE id = 3")
     world.source("INSERT INTO g2p_phone_number (id, partner_id, phone_no) VALUES (900, 1, '12')")
     world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 1, '1234 5678 9012'), (2, 2, 1, '1234 5678 9012')")

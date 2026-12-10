@@ -242,10 +242,13 @@ def test_a_farmer_in_two_households_is_one_unit(world):
 
 
 def test_a_farmer_marked_not_head_is_reported(world):
+    """In no household and not marked household head: no household in Gen2 (decided 9 Dec 2026), and reported."""
+    from farmer_profile.transform import NO_HOUSEHOLD
     world.farmers(2)
     world.source("UPDATE res_partner SET hh_is_household_head = 'no' WHERE id = 1")
     world.migrate()
-    assert [k for k, r in world.issues("check") if "not the household head" in r] == ["solo-1"]
+    assert [k for k, r in world.issues("check") if r == NO_HOUSEHOLD] == ["solo-1"]
+    assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE link_internal_record_id IS NULL") == 1
 
 
 def test_a_dry_run_keeps_nothing(world):
@@ -289,7 +292,7 @@ def test_a_household_that_failed_and_is_gone_is_retired(world):
     world.farmers(60)
     world.source("UPDATE res_partner SET birthdate = '20023-01-01' WHERE id = 10")
     world.migrate()
-    world.source("UPDATE res_partner SET active = false WHERE id = 10")
+    world.source("UPDATE res_partner SET is_registrant = false WHERE id = 10")  # gone (archived ones stay: ARCHIVED)
     assert world.migrate()[0] == 0
     assert "solo-10" not in world.progress() and not world.issues("failed")
 

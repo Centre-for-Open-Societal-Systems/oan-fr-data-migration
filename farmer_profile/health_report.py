@@ -214,7 +214,7 @@ def _summary(ws, data):
     reg, drafts = _find(measures, H.FARMERS_IN_REGISTER, "farmer"), _find(measures, H.FARMER_DRAFTS, "farmer")
     if reg and drafts:
         ws.append([f"Of the {reg.total:,} farmers in Gen2, {reg.count:,} are in the register and {drafts.count:,} are "
-                   "drafts in the farmer intake form."])
+                   "in the farmer intake form (drafts waiting for approval, and rejected farmers)."])
     ws.append([])
     for kind, name, what in (
             ("farmer", "Farmers", "the farmer or any of their phones, lands, crops, livestock, farm inputs or membership"),

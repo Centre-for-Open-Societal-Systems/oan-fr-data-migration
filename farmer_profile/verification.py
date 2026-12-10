@@ -27,6 +27,7 @@ from . import fieldmap as F
 from .finalize import GEN1_NUMBERS_ONLY
 from .tracking import mine
 from .codes import COMMODITY_ALIASES, yes_no
+from .delta import REMOVED_REASON
 from .transform import FARM_INPUT_FIELDS, FAYDA, MASK, MEMBERSHIP_FIELDS, cooperative_name, is_farmer, record_id
 
 PASS, FAIL, WARN = "PASS", "FAIL", "WARN"
@@ -297,9 +298,11 @@ class Direct:
 
         members = collections.Counter(record_id("household", m["household_id"]) for m in data["memberships"]
                                       if m["farmer_id"] in fids)
+        # a member record a later run set inactive (the person left the household) is no membership any more
         found = {r["hh"]: r["n"] for r in q(
             "SELECT link_internal_record_id AS hh, count(*) AS n FROM {t}household_members "
-            "WHERE link_internal_record_id = ANY(:ids) GROUP BY 1", "hh", ids=list(members))}
+            "WHERE link_internal_record_id = ANY(:ids) AND record_status_reason IS DISTINCT FROM :removed GROUP BY 1",
+            "hh", ids=list(members), removed=REMOVED_REASON)}
         for hh, n in members.items():
             self._count("household members = active memberships", n == found.get(hh, 0), f"{hh}: {n} / {found.get(hh, 0)}")
 
@@ -363,17 +366,20 @@ def structure_checks(one, models, checks, mine):
     t = lambda reg: getattr(models, f"G2PRegister{reg}").__tablename__
     ti = lambda reg: getattr(models, f"G2PIntakeForm{reg}").__tablename__  # noqa: E731
     for child, parent in _LINKS:
-        n = one(f"SELECT count(*) FROM {t(child)} c WHERE {mine('c')} AND NOT EXISTS "
+        # a farmer in no household in farmer profile, not marked household head, has none (decided 9 Dec 2026):
+        # an empty link is no broken one
+        optional = " AND c.link_internal_record_id IS NOT NULL" if (child, parent) == ("Farmer", "Household") else ""
+        n = one(f"SELECT count(*) FROM {t(child)} c WHERE {mine('c')}{optional} AND NOT EXISTS "
                 f"(SELECT 1 FROM {t(parent)} p WHERE p.internal_record_id = c.link_internal_record_id)")
         # a draft farmer's rows are in the farmer intake form: their parent is in the same form (another
         # submission's, for a household of drafts only: the head's) or already in the register
-        n += one(f"SELECT count(*) FROM {ti(child)} c WHERE {mine('c')} AND NOT EXISTS "
+        n += one(f"SELECT count(*) FROM {ti(child)} c WHERE {mine('c')}{optional} AND NOT EXISTS "
                  f"(SELECT 1 FROM {ti(parent)} p WHERE p.internal_record_id = c.link_internal_record_id) AND NOT EXISTS "
                  f"(SELECT 1 FROM {t(parent)} p WHERE p.internal_record_id = c.link_internal_record_id)")
         checks.add("Registry", f"every {child} links to a {parent}", 0, n)
 
-    # records set inactive (no longer in farmer profile) are no household's head or farmer's number
-    live = lambda x: f"{x}.record_status IS DISTINCT FROM 'INACTIVE'"  # noqa: E731
+    # records set inactive (no longer in farmer profile) or archived are no household's head or farmer's number
+    live = lambda x: f"coalesce({x}.record_status, '') NOT IN ('INACTIVE', 'ARCHIVED')"  # noqa: E731
     n = one(f"""SELECT count(*) FROM {t('Household')} h WHERE {mine('h')} AND {live('h')} AND
                 (SELECT count(*) FROM {t('HouseholdMember')} m
                   WHERE m.link_internal_record_id = h.internal_record_id AND m.is_head AND {live('m')}) <> 1""")

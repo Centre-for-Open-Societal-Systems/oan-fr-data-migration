@@ -95,7 +95,7 @@ CHANGE_ACTIONS = [
                     "a person decided so (migrate --overwrite). Before: the registry's value"),
     ("ADDED", "a record added to a household that was in"),
     ("ACTIVE_AGAIN", "a record that is back in farmer profile, made active again"),
-    ("SET_INACTIVE", "a record farmer profile no longer has, set inactive"),
+    ("SET_INACTIVE", "a record farmer profile no longer has, set inactive; or one it has archived, set archived"),
     ("KEPT", "a record farmer profile no longer has, kept as it is by a person's decision")]
 
 

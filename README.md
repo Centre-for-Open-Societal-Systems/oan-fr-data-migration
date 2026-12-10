@@ -378,10 +378,11 @@ production over the network:
 | a value changed (name, phone type, land size, ...) | **written over** with farmer profile's |
 | a new phone, land, crop or member | added to the household |
 | a member left, moved or became head | memberships rebuilt: the old ones INACTIVE, the new ones added |
-| archived or deleted, a phone disabled, a land or crop removed | **set INACTIVE**, never deleted |
-| archived, then restored | active again |
+| deleted, a phone disabled, a land or crop removed | **set INACTIVE**, never deleted |
+| archived | **set ARCHIVED** (its records too); restored: its status again |
 | approved (a draft or rejected farmer) | active, with the time and user of the approval |
 | rejected or set back to draft | **set INACTIVE**, with the reason |
+| disabled, then enabled again | **set INACTIVE** with the reason, then its status again |
 
 > **Farmer profile wins, unless the registry has edited the household.** A
 > household that staff have changed in the registry since it was migrated is not
@@ -434,7 +435,7 @@ household the registry has edited (a warning, not a failure).
 ## Stopping, resuming and fixing
 
 **The household is migrated whole or not at all:** the household, its members, and
-their phones, lands and crops. A farmer in no household is one of their own.
+their phones, lands and crops. A person in no household is one of their own.
 Households that share a member go together. Batches are a matter of speed only.
 
 **To go on after a stop, a crash or a fix, run the same command again.** What is
@@ -457,7 +458,7 @@ What happens to each household:
 | new, or failed before | migrated |
 | already in, the same in farmer profile | skipped, without preparing it again |
 | already in, **changed** in farmer profile since | **updated in the registry**, unless the registry has edited it since: then a **conflict**, not touched |
-| no longer in farmer profile (archived, deleted, no longer in its household) | **set INACTIVE** at the end of an `--all` run, unless the registry has edited the household: a conflict |
+| no longer in farmer profile (deleted, no longer in its household) | **set INACTIVE** at the end of an `--all` run, unless the registry has edited the household: a conflict |
 | in the registry from before these tables existed | adopted, if all its records are there; reported if only some are |
 
 Kinds of issue: `failed` (household left out), `conflict` (changed in both: not
@@ -775,10 +776,10 @@ Record history (`g2p_register_history_*`) is written after the load by
 
 ## How it works
 
-1. **Select.** `source.py` picks the farmers in scope: `res_partner` rows that
-   are registrants, are not groups, and are active. They are ordered by
-   household. `units()` groups them into whole households, which are never split
-   between batches. Archived partners are not migrated.
+1. **Select.** `source.py` picks the people in scope: `res_partner` rows that
+   are registrants and are not groups, archived ones included (they are loaded
+   `ARCHIVED`). They are ordered by household. `units()` groups them into whole
+   households, which are never split between batches.
 2. **Read.** For each batch, it reads those farmers with every member of
    their households, their ids, income sources, phone numbers, lands, crops
    and enumerators.
@@ -847,8 +848,14 @@ These are reported per record, so each can be revisited:
   commodity is Gen1's code, which is the `CROP_COMMODITY` code, except `malt`,
   which is `malt_barley`. A person who is not a farmer has no Farmer record
   to hang them on: their answers are reported and not migrated.
-- **Households.** A farmer in no household gets a household of their own, as
-  its head.
+- **Households (decided 9 Dec 2026).** Only a farmer who is in a household in
+  farmer profile, or is marked household head, has one in Gen2: a farmer in no
+  household who is marked head gets a household of their own, as its head; one
+  who is not marked head (no, or no answer) gets none, a Farmer record without
+  a household (Gen2 asks for one when such a farmer is next registered, and a
+  draft's submission needs one before it is approved). Someone who is not a
+  farmer and in no household has nothing to be a member of: not migrated, and
+  reported.
 - **Household head.** The head is taken from the `Head` membership. If there
   isn't exactly one, it is the member marked household head, else the first
   member.
@@ -869,18 +876,23 @@ These are reported per record, so each can be revisited:
   `odk_member_id`: their RID, ODK farmer ID, Mavuno Farmer ID or PSUT is reported the
   same way. A person with two different IDs
   of one type keeps the first, and is reported as "check".
-- **Record status.** Every Odoo state is migrated, kept in `legacy_state`.
+- **Record status (decided 8 Dec 2026, issue 31).** Every Odoo state is migrated, kept in `legacy_state`.
   Gen2's register has no draft or rejected status, so only an approved farmer
   (or one approved with a change asked for since, `update_requested`) is
-  `ACTIVE` there. A rejected or disabled farmer is `INACTIVE`, with the reason
-  in `record_status_reason`: the rejection or disabling reason, or "Not
-  approved in farmer profile (rejected)". A farmer's phones, lands and crops
+  `ACTIVE` there. A disabled farmer (the record, not a disability: as Gen2
+  disables a record) is `INACTIVE`, with the disabling reason in
+  `record_status_reason`. A rejected farmer is not in the register: it goes to
+  the farmer intake form as a rejected submission (below). An archived farmer is migrated too, `ARCHIVED`,
+  Gen2's own status for it, with their phones, lands and crops; a household
+  archived in farmer profile, or whose people all are, is `ARCHIVED`, and a
+  member archived in farmer profile is `ARCHIVED` (unless it is the head). A farmer's phones, lands and crops
   follow the farmer. A household is `ACTIVE` when one of its farmers is live or
   a draft (its own Gen 1 state is not used: in production every household is a
   draft), and its members take the household's status, so an active household
   keeps its head.
 - **Draft farmers go to Gen2's farmer intake form, not the register.** A farmer
-  whose state is draft (or empty), not disabled, is written as a submission of
+  (a yes to "Are you a farmer?") whose state is draft (or empty), not disabled
+  and not archived, is written as a submission of
   the farmer intake form (`g2p_intake_form_submissions`, `draft_status` DRAFT,
   `approval_status` PENDING, `submission_source` PARTNER, `application_reference`
   `GEN1-<Odoo id>`), with their phones, lands, crops, livestock, farm inputs and
@@ -912,6 +924,16 @@ These are reported per record, so each can be revisited:
   drafts that link to a head's household, the households that stay in the register
   for their drafts, the people given a household of their own, and the households
   held back.
+- **Rejected farmers go there too, as rejected submissions (decided 10 Dec
+  2026).** Rejected is no inactive record: Gen2's farmer intake form has the
+  same outcome, a submission it rejected. A farmer rejected in farmer profile
+  (a yes, not disabled, not archived) is written like a draft, but submitted
+  and decided as Gen2 decides one: `draft_status` FINAL, `approval_status`
+  REJECTED, `approved_by` and `approved_at` the farmer profile user who
+  rejected it and when (Odoo's tracking of the state, as for an approval), and
+  the rejection reason in `remarks`. Like a draft, it loses the Farmer ID. Its
+  records are counted with the drafts' in the report and health check.
+
 
 The Gen1 row id is written to Gen2's `legacy_id` on every farmer and household (text, e.g. `538`), so a Gen2
 record can be traced back to its Gen1 record; a household made for a farmer in no household has none, and
@@ -924,10 +946,11 @@ row id").
   farmer's household, members, phones, lands and crops take the farmer's (a
   household its head's). A farmer never approved takes its last change, and
   `farmer-profile-migration`.
-- **Foundational id.** It is the UID (FIN), else the FAN, without spaces (farmer
-  profile writes a FIN as `0000 0000 0000`). Gen2 takes 12 or 16 digits only:
-  a value that is not is left out and reported, and the FAN is used when the
-  UID is not valid. `national_id_masked` is twelve `*` and its last four
+- **Foundational id.** It is the FAN, else the UID (FIN), without spaces (FAN
+  first, decided 10 Dec 2026; farmer profile writes a FIN as `0000 0000 0000`).
+  Gen2 keeps one Fayda ID and takes 12 or 16 digits only: a value that is not is
+  left out and reported, and the UID is used when the FAN is not valid. A
+  farmer with both keeps the FAN; that is reported. `national_id_masked` is twelve `*` and its last four
   digits.
 - **Crop disease.** Each crop keeps all distinct `INFESTATION_AGENT` codes.
   A disease without its own code becomes `AGENT_OTHER` and its name is reported.
