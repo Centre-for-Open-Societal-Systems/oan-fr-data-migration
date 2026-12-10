@@ -158,7 +158,7 @@ compared by `verify` or `health`.
 | Archived farmers, disabled phone numbers and ended memberships are not migrated | They stay in Gen1 only | Confirmation before the production load; archived farmers: issue 10 |
 | The same person as two records isn't detected | Duplicates in Gen2. The report counts shared Fayda IDs, RIDs and ODK IDs only | The duplicates work, before the load |
 | Gen2 could generate a number a Gen1 farmer has | A household that fails, or one number for two people | Reserve Gen1's numbers in the generator (planned) |
-| Some ID values have no place in Gen2, e.g. the FAN of a farmer who has a UID | They stay in Gen1 only | Accept, or keep them elsewhere |
+| Some ID values have no place in Gen2, e.g. the UID of a farmer who has a FAN | They stay in Gen1 only | Accept, or keep them elsewhere |
 | Some Gen1 values have no Gen2 code, e.g. land ownership "family gift" | Left empty | Mapping or Master Data, before the load |
 | Not yet tried: the live Master Data Service, the Kubernetes Job, real household groups | Surprises in production | The rehearsal (phase 2) |
 | Documents are copied but not yet linked to their records | Files nobody can open from a farmer or land | Build the linking, then check 9 |

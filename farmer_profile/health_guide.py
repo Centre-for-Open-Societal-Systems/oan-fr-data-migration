@@ -298,8 +298,9 @@ GUIDE = {
     "ODK farmer IDs that arrived": ("Of the farmers who had an ODK form number in Gen1, how many have it in Gen2.", _BROKEN),
     "Mavuno Farmer IDs that arrived": (
         "Of the farmers who had a Mavuno Farmer ID in Gen1, how many have it in Gen2, as the Pula ID.", _BROKEN),
-    "FANs not carried: the farmer has a UID too": (
-        "These farmers have two Fayda IDs in Gen1, a UID and a FAN. Gen2 keeps one, the UID. The FAN is in Gen1 only.", ""),
+    "UIDs (FIN) not carried: the farmer has a FAN too": (
+        "These farmers have two Fayda IDs in Gen1, a UID (FIN) and a FAN. Gen2 keeps one, the FAN (decided 10 Dec 2026). "
+        "The UID is in Gen1 only.", ""),
     "PSUT IDs that arrived": ("Of the farmers with a valid-length PSUT in Gen1, how many have the same ID in Gen2.", _BROKEN),
     "Gen1 IDs not carried: their type has no Gen2 column": (
         "These ID types have no Gen2 column, so their values stay in Gen1. migration-report.xlsx, sheet Issues, "

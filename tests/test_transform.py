@@ -504,10 +504,10 @@ def test_fayda_id_that_is_not_12_or_16_digits_is_left_out(transformer):
     out = transformer(data([farmer(1)], ids=reg_ids(1, UID="1234-5678-9012", FAN="1111 2222 3333 4444")))
     assert out.farmers[0]["foundational_id"] == "1111222233334444"
     assert [i.reason for i in out.issues if i.field == "foundational_id"] == ["UID is not 12 or 16 digits: left out"]
-    # both valid: the FIN is kept, and that is reported
+    # both valid: the FAN is kept (decided 10 Dec 2026), and that is reported
     out = transformer(data([farmer(1)], ids=reg_ids(1, UID="123456789012", FAN="1111222233334444")))
-    assert out.farmers[0]["foundational_id"] == "123456789012"
-    assert [i.reason for i in out.issues if i.field == "foundational_id"] == ["has both FIN (UID) and FAN: FIN kept"]
+    assert out.farmers[0]["foundational_id"] == "1111222233334444"
+    assert [i.reason for i in out.issues if i.field == "foundational_id"] == ["has both FIN (UID) and FAN: FAN kept"]
 
 
 def test_only_an_approved_farmer_is_active(transformer):

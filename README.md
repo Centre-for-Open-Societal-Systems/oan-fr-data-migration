@@ -894,10 +894,11 @@ These are reported per record, so each can be revisited:
   farmer's household, members, phones, lands and crops take the farmer's (a
   household its head's). A farmer never approved takes its last change, and
   `farmer-profile-migration`.
-- **Foundational id.** It is the UID (FIN), else the FAN, without spaces (farmer
-  profile writes a FIN as `0000 0000 0000`). Gen2 takes 12 or 16 digits only:
-  a value that is not is left out and reported, and the FAN is used when the
-  UID is not valid. `national_id_masked` is twelve `*` and its last four
+- **Foundational id.** It is the FAN, else the UID (FIN), without spaces (FAN
+  first, decided 10 Dec 2026; farmer profile writes a FIN as `0000 0000 0000`).
+  Gen2 keeps one Fayda ID and takes 12 or 16 digits only: a value that is not is
+  left out and reported, and the UID is used when the FAN is not valid. A
+  farmer with both keeps the FAN; that is reported. `national_id_masked` is twelve `*` and its last four
   digits.
 - **Crop disease.** Each crop keeps all distinct `INFESTATION_AGENT` codes.
   A disease without its own code becomes `AGENT_OTHER` and its name is reported.

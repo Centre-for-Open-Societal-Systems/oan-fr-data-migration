@@ -954,7 +954,7 @@ class Health:
             self.all_of(IDS, metric, same, all_, blocking=blocking, record_type="farmer")
         self.fayda_ids(base)
         lost = self.one(f"SELECT count(*) FILTER (WHERE p.uid IS NOT NULL AND p.fan IS NOT NULL) {base}")
-        self.add(IDS, "FANs not carried: the farmer has a UID too", lost, record_type="farmer")
+        self.add(IDS, "UIDs (FIN) not carried: the farmer has a FAN too", lost, record_type="farmer")
         other = self.one(f"SELECT coalesce(sum(p.other_ids), 0) {base}")
         self.add(IDS, "Gen1 IDs not carried: their type has no Gen2 column", int(other), record_type="farmer")
         # a person who is not a farmer has only a household member record: no RID, farmer ODK or Mavuno column
@@ -979,8 +979,9 @@ class Health:
         12 or 16 digits (the migration's rule, written again here so that this is a check): one that is
         valid must have arrived, and one that is not is left out, which stays red until it is put right in
         Gen1 or signed off. farmers: the FROM and WHERE of the migrated farmers."""
-        expected = (f"coalesce(CASE WHEN p.uid ~ '{FAYDA_SHAPE}' THEN p.uid END, "
-                    f"CASE WHEN p.fan ~ '{FAYDA_SHAPE}' THEN p.fan END)")
+        # the FAN first, else the UID (transform.foundational, decided 10 Dec 2026)
+        expected = (f"coalesce(CASE WHEN p.fan ~ '{FAYDA_SHAPE}' THEN p.fan END, "
+                    f"CASE WHEN p.uid ~ '{FAYDA_SHAPE}' THEN p.uid END)")
         # a household member carries their person's IDs; a person with no farmer record is a member only
         members = ("FROM migration.migrated_record m LEFT JOIN h_gen1 g ON m.kind = 'member' AND g.kind = 'member' "
                    "AND g.odoo_id = m.odoo_id JOIN h_person p ON p.farmer_id = coalesce(g.farmer_id, m.odoo_id) "

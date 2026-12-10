@@ -168,7 +168,7 @@ def test_lost_values_and_shared_ids(world):
     assert world.measured(*married) == (5, 6, "INFO")          # one left empty, with a reason
     assert world.measured("Values lost without a reason", "farmer")[0] == 0
     assert world.measured("Farmers sharing a Fayda ID with another migrated farmer", "farmer") == (2, None, "AMBER")
-    assert world.measured("FANs not carried: the farmer has a UID too", "farmer")[0] == 1
+    assert world.measured("UIDs (FIN) not carried: the farmer has a FAN too", "farmer")[0] == 1
     # a rejected farmer is not approved: INACTIVE in Gen2 (issue #10)
     # rejected is no inactive record (10 Dec 2026): a rejected submission of the farmer intake form
     assert world.measured("Gen1 status to Gen2 status", "farmer", "rejected -> REJECTED (farmer intake form)")[0] == 1

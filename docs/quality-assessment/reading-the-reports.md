@@ -308,7 +308,7 @@ on another farmer, and no farmer in Gen2 that the migration did not load.
 | RIDs that arrived | 100% |  | Of the farmers who had a Fayda registration number (RID) in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
 | ODK farmer IDs that arrived | 100% |  | Of the farmers who had an ODK form number in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
 | Mavuno Farmer IDs that arrived | 100% |  | Of the farmers who had a Mavuno Farmer ID in Gen1, how many have it in Gen2, as the Pula ID. | Ask the migration team to find out why. |
-| FANs not carried: the farmer has a UID too | none |  | These farmers have two Fayda IDs in Gen1, a UID and a FAN. Gen2 keeps one, the UID. The FAN is in Gen1 only. |  |
+| UIDs (FIN) not carried: the farmer has a FAN too | none |  | These farmers have two Fayda IDs in Gen1, a UID (FIN) and a FAN. Gen2 keeps one, the FAN (decided 10 Dec 2026). The UID is in Gen1 only. |  |
 | PSUT IDs that arrived | 100% | **yes** | Of the farmers with a valid-length PSUT in Gen1, how many have the same ID in Gen2. | Ask the migration team to find out why. |
 | Gen1 IDs not carried: their type has no Gen2 column | none |  | These ID types have no Gen2 column, so their values stay in Gen1. migration-report.xlsx, sheet Issues, names the farmers and the types, never the IDs. |  |
 | Gen1 IDs not carried: the person is not a farmer, and their member record has no column for the type | none |  | A person who answered no to 'Are you a farmer?' is in Gen2 as a household member only, and that record has columns for the Fayda ID and the ODK member ID, not for the RID, the ODK farmer ID, Mavuno Farmer ID or PSUT. These IDs stay in Gen1 only. migration-report.xlsx, sheet Issues, names the people and the types, never the IDs. | Correct the answer in Gen1 if the person is a farmer, or accept it. |
@@ -318,6 +318,7 @@ on another farmer, and no farmer in Gen2 that the migration did not load.
 | Farmers with a number, waiting in Gen2's queue for another | 0 | **yes** | These farmers have their number, and Gen2 has also been asked to give them one. Gen2 would write the new number over the one they have. | Ask the registry team to remove these requests from Gen2's queue before its worker runs. |
 | Gen1 numbers that another farmer has in Gen2 | 0 | **yes** | A Gen2 farmer has a number (FR-...) that belongs to another person in Gen1. Two people have one number. | Ask the migration team: decide whose number it is. |
 | Farmers in Gen2 the migration did not load | 0 |  | Farmers in Gen2 that are not from Gen1. The migration assumes Gen2 had no farmers of its own when it started, so these are flagged: their numbers and data were not checked against Gen1. | Find out where they come from: registered in Gen2 directly, or loaded in another way. |
+
 
 
 ### By region, source and status

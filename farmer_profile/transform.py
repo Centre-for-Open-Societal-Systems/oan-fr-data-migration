@@ -736,7 +736,8 @@ class Transformer:
         return {**dict(zip(AMHARIC_NAMES, amharic, strict=True)), **dict(zip(LOCAL_NAMES, other, strict=True))}
 
     def foundational(self, fid, reg_ids, entity="farmer"):
-        """The Fayda ID: the UID (FIN), else the FAN, without spaces. One that is not 12 or 16
+        """The Fayda ID: the FAN, else the UID (FIN), without spaces (FAN first: decided 10 Dec 2026; Gen2 keeps
+        one). One that is not 12 or 16
         digits is left out and reported."""
         valid = {}
         for kind in ("UID", "FAN"):
@@ -747,8 +748,8 @@ class Transformer:
                 self.issue("dropped", entity, fid, "foundational_id", reg_ids.get(kind),
                            f"{kind} is not 12 or 16 digits: left out")
         if len(valid) == 2:
-            self.issue("check", entity, fid, "foundational_id", None, "has both FIN (UID) and FAN: FIN kept")
-        return valid.get("UID") or valid.get("FAN")
+            self.issue("check", entity, fid, "foundational_id", None, "has both FIN (UID) and FAN: FAN kept")
+        return valid.get("FAN") or valid.get("UID")
 
     def household(self, gid, group, memberships, people, ids, details):
         members = [(m, people.get(m["farmer_id"])) for m in memberships]
