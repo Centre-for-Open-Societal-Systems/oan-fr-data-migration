@@ -24,11 +24,7 @@ FARMING_TYPE = {"crop_farming": "crop_farming", "livestock_farming": "livestock_
                 "mixed_farming": "mixed_farming"}
 LAND_OWNERSHIP = {"owner": "owner", "tenant": "tenant", "crop_share": "crop_share", "family_gift": "family_gift"}
 CURRENT_LAND_USE = {"agricultural": "AGRICULTURAL", "residential": "RESIDENTIAL",
-                    "grazing": "GRAZING", "forest": "FOREST",
-                    # farmer profile's own words (the land's form, and the land records NRLAIS gave it) for the
-                    # same uses; Fallow, Mixed, Built up area, Wood Land and Undefined wait for a decision
-                    "crop production": "AGRICULTURAL", "rain fed annual crops": "AGRICULTURAL",
-                    "rain fed perennial crops": "AGRICULTURAL", "natural forest": "FOREST"}
+                    "grazing": "GRAZING", "forest": "FOREST"}
 # g2p_land_information.means_of_acquisition (free text in farmer profile)
 MEANS_OF_ACQUISITION = {"inheritance": "MOA_INHERITANCE", "inherited": "MOA_INHERITANCE",
                         "donation": "MOA_DONATION_GIFT", "gift": "MOA_DONATION_GIFT", "donation_gift": "MOA_DONATION_GIFT", "donation_or_gift": "MOA_DONATION_GIFT",
@@ -40,8 +36,7 @@ MEANS_OF_ACQUISITION = {"inheritance": "MOA_INHERITANCE", "inherited": "MOA_INHE
                         # says what they mean or Master Data gets a value for them
                         "reallocation": "MOA_REALLOCATION",
                         "divorce": "MOA_DIVORCE_SETTLEMENT", "divorce_settlement": "MOA_DIVORCE_SETTLEMENT"}
-SOIL_FERTILITY = {"high": "SF_HIGH", "medium": "SF_MEDIUM", "moderate": "SF_MEDIUM", "average": "SF_MEDIUM",
-                  "low": "SF_LOW", "lower": "SF_LOW"}
+SOIL_FERTILITY = {"high": "SF_HIGH", "medium": "SF_MEDIUM", "moderate": "SF_MEDIUM", "low": "SF_LOW"}
 # g2p_hh_income names (the pack's names are Gen1's too: Crop Production is crop)
 INCOME = {"crop production": "crop", "livestock production": "livestock",
           "government/ ngo support": "gov_ngo", "government/ngo support": "gov_ngo",
@@ -70,13 +65,6 @@ RELATIONSHIP = {"head": "Head", "wife - head": "Wife - Head", "husband - head": 
 # Gen1 primary commodity codes whose Master Data code differs: Gen1 has Malt Barley as `malt` here and as
 # `malt_barley` in its crop list; Master Data has `malt_barley`
 COMMODITY_ALIASES = {"malt": "malt_barley"}
-# farmer profile's crop names (g2p_crop.name) the pack spells otherwise, by their key (_key) without what is in
-# brackets; the rest match by name, without the Latin name in brackets, or without spaces ("Buck wheat")
-CROP_ALIASES = {"tef": "teff", "sweet hot pepper": "pepper", "majoram oregano": "marjoram oregano",
-                "brachiaria brizantha cv xaraes descriptors": "brachiaria", "camelina sativa": "camelina",
-                "irish potato": "potato", "kororima": "korerima", "speare mint": "spearmint",
-                "lemmon grass": "lemongrass", "noug": "nug", "oats": "oat", "tobaco": "tobacco",
-                "rose scented geranium": "geranium"}
 
 
 def yes_no(value):
@@ -137,24 +125,9 @@ class PackCodes:
         return index
 
     def crop(self, name):
-        """farmer profile's crop name -> its code: as written, then without the Latin name in brackets
-        ("Bread wheat (Triticum aestivum L.)"), the first of "A/B", a known other spelling (CROP_ALIASES),
-        and each of these without spaces ("Buck wheat", "Water melon")."""
         if not name:
             return None
-        found = self.crops.get(_key(name)) or self.crops.get(_key("crop " + str(name)))
-        if found:
-            return found
-        short = _key(re.sub(r"\([^)]*\)?", " ", str(name)))
-        first = _key(re.split(r"[/,]", str(name))[0])
-        compact = {k.replace(" ", ""): code for k, code in self.crops.items()}
-        for key in dict.fromkeys(k for k in (short, first, CROP_ALIASES.get(short), CROP_ALIASES.get(first)) if k):
-            for candidate in (key, "crop " + key):
-                if candidate in self.crops:
-                    return self.crops[candidate]
-                if candidate.replace(" ", "") in compact:
-                    return compact[candidate.replace(" ", "")]
-        return None
+        return self.crops.get(_key(name)) or self.crops.get(_key("crop " + str(name)))
 
     def season(self, name):
         if not name:

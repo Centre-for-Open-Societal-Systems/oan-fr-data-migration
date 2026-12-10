@@ -17,8 +17,8 @@ import psycopg2
 # issue 31: every household again; 6: a farmer in no household gets one of their own only when marked household
 # head, someone alone who is not a farmer is not migrated, decided 9 Dec 2026; 7: a rejected farmer is a rejected
 # submission of the farmer intake form, decided 10 Dec 2026; 8: land shapes in 'lon,lat' text are read;
-# 9: the FAN before the UID)
-FINGERPRINT_VERSION = 9
+# 9: the FAN before the UID; 10: no translation of Gen1's words to codes of this branch's own any more)
+FINGERPRINT_VERSION = 10
 
 # key: "household-<lowest group id>" or "solo-<partner id>"
 Unit = collections.namedtuple("Unit", "key farmers households")

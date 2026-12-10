@@ -245,8 +245,8 @@ g2p.land.information | total_land_area | M | Land.land_size, Land.area_in_hectar
 g2p.land.information | certficate_provided | R | Land.certificate_provided | whether the land has a certificate file (land_certificate), as Gen2 sets it
 g2p.land.information | year_of_acquisition | M | Land.year_of_acquisition | the year
 g2p.land.information | polygon_data | M | Land.shape_coordinates_json, Land.shape_type | GeoJSON Polygon, [lon, lat], closed; from [[lat, lon], ...] or from 'lon,lat; lon,lat' text (decided 10 Dec 2026)
-g2p.land.information | current_land_use | M | Land.current_land_use | CURRENT_LAND_USE; Crop production and Rain fed annual or perennial crops: AGRICULTURAL, Natural Forest: FOREST; Fallow, Mixed, Built up area, Wood Land, Undefined: no code yet (a decision)
-g2p.land.information | soil_fertility | M | Land.soil_fertility | SOIL_FERTILITY; Average: Medium, Lower: Low
+g2p.land.information | current_land_use | M | Land.current_land_use | CURRENT_LAND_USE
+g2p.land.information | soil_fertility | M | Land.soil_fertility |
 g2p.land.information | means_of_acquisition | M | Land.means_of_acquisition | free text, by its spellings (codes.MEANS_OF_ACQUISITION); only reallocation is Reallocation; allocation and land redistribution have no Gen2 value: left empty and reported (issue 30)
 g2p.land.information | remark | M | Land.remark |
 g2p.land.information | land_kebele | M | Land.land_kebele, Land.geo_lowest_level_value_id, Land.geo_code_hierarchy_json | P-code; the land's location from it, else (no kebele, or none in Master Data) its farmer's location
@@ -262,7 +262,7 @@ g2p.land.information | review_tag_ids | W | | farmer review
 g2p.land.information | review_remark_ids | W | | farmer review
 
 g2p.crop.information | partner_id | M | Crop.link_internal_record_id | the farmer: a crop belongs to the farmer, in Gen2 as in farmer profile
-g2p.crop.information | crop | M | Crop.commodity | CROP_COMMODITY, by name: without the Latin name in brackets, the first of A/B, or another spelling (codes.CROP_ALIASES)
+g2p.crop.information | crop | M | Crop.commodity | CROP_COMMODITY
 g2p.crop.information | season | M | Crop.season | CROP_SEASON
 g2p.crop.information | collected_gc | M | Crop.planted_date |
 g2p.crop.information | collected_ec | M | Crop.planted_date_ec | computed from collected_gc when empty
