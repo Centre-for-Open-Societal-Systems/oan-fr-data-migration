@@ -54,7 +54,7 @@ SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.fam
        p.gender, p.birthdate, p.age_int, p.martial_status, p.education, p.is_disabled, p.farming_type,
        p.has_personal_phone, p.has_national_id, p.hh_is_household_head, p.is_psnp_user, p.email,
        p.registration_date, p.partner_latitude, p.partner_longitude, p.farmer_id, p.state, p.rejection_reason,
-       p.odk_instance_id, NULL::boolean AS is_duplicated, p.size_of_family, p.number_of_children_in_family,
+       p.odk_instance_id, (to_jsonb(p)->>'is_duplicated')::boolean AS is_duplicated, p.size_of_family, p.number_of_children_in_family,
        p.number_of_males_in_family, p.number_of_females_in_family, p.other_family_member_own_land,
        p.other_farmer_in_hh, p.father_included, p.mother_included, p.create_date, p.write_date,
        p.is_farmer, p.occupation, p.address, p.first_name_other, p.family_name_other, p.gf_name_other,
@@ -367,7 +367,7 @@ def read_units(conn, some_units: list[Unit]) -> list[tuple]:
 # Only what the migration uses counts. Left out: Odoo's own dates, the age Odoo
 # recomputes from the birth date, and a location's name when it has a code
 # (renaming a region is not a change to every farmer in it).
-_NOT_COUNTED = {"create_date", "write_date", "start_date", "status", "is_ended", "is_duplicated"}
+_NOT_COUNTED = {"create_date", "write_date", "start_date", "status", "is_ended"}
 
 
 def fingerprint(data: dict) -> dict:
@@ -377,6 +377,10 @@ def fingerprint(data: dict) -> dict:
         lines = []
         for row in rows:
             kept = {k: v for k, v in row.items() if k not in _NOT_COUNTED}
+            # is_duplicated counts only when set: a record loaded before the flag was read has it empty in Gen2,
+            # and one without a flag is not a change (so the flagged ones are written again, the others are not)
+            if kept.get("is_duplicated") is None:
+                kept.pop("is_duplicated", None)
             if part == "households":
                 kept.pop("name", None)
             if part == "farmers":

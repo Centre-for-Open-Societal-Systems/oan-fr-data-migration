@@ -395,6 +395,10 @@ class Transformer:
         # every active person; only those who are farmers get a Farmer record, everyone is a member
         people = {f["id"]: f for f in data["farmers"]}
         farmers = {pid: p for pid, p in people.items() if is_farmer(p)}
+        for fid, f in farmers.items():
+            if f["is_duplicated"] is True and str(f["state"] or "").strip().lower() in ACTIVE_STATES:
+                self.issue("check", "farmer", fid, "is_duplicated", True,
+                           "flagged as a duplicate in farmer profile, and approved: worth a look")
         groups = {h["id"]: h for h in data["households"]}
         # what a person's Farmer and member records share, worked out (and reported) once
         details = {pid: self.details(pid, p, pid in farmers, ids.get(pid, {}), phones.get(pid, []))
