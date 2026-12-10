@@ -47,12 +47,9 @@ off unless asked).
 | Base64 text in the database, with or without a `data:image/...;base64,` prefix | `db_datas` | decoded, then written |
 | A file in Odoo's filestore (Odoo's default: **Gen1 production keeps every photo there**) | `store_fname` | read from `--filestore`, then written |
 
-Measured in Gen1 production on 10 Dec 2026 (read only): every one of the
-2.8 million photo rows (the original and Odoo's four copies) is in the
-filestore, none in the database. 560,375 active people have an original:
-14.3 GB in all. About 3,000 people have Odoo's copies but no original
-(565,731 `image_1024` rows, 562,695 `image_1920`). So a production run needs
-`--filestore` (see "Gen1 production" below).
+In Gen1 production every photo row, the original and Odoo's four copies, is in
+the filestore, none in the database. So a production run needs `--filestore`
+(see "Gen1 production" below).
 
 Before writing anything, the tool checks each photo against Odoo's own
 `checksum` (SHA-1). The format is taken from the file's first bytes, not from
@@ -150,9 +147,8 @@ tool reads it, never writes to it. Two ways to give it to the tool:
 - **A copy of the filestore** on the machine that runs the tool (only the
   files the photo rows name are read).
 
-Disk for the run folder: the originals (14.3 GB on 10 Dec 2026) plus at most
-100 KB per farmer for the Gen2 photos, so up to about 70 GB for 560,000
-farmers. See "Disk space and personal data" below.
+The run folder needs disk for every original plus at most 100 KB per farmer:
+get the size first with the query in "Disk space and personal data" below.
 
 ### The run folder
 

@@ -29,7 +29,7 @@ spec:
         command: [python, photos_to_garage.py, run,
                   --filestore, /odoo/data/filestore/socialregistrydb,
                   --out, /out]
-        # add --resized-when-no-original to give the ~3,000 people without an original Odoo's 1024 copy
+        # add --resized-when-no-original to give a person without an original Odoo's 1024 copy
         envFrom: [{secretRef: {name: gen1-photos}}]
         resources: {requests: {cpu: "2", memory: 1Gi}, limits: {memory: 3Gi}}
         volumeMounts:
@@ -38,5 +38,5 @@ spec:
       volumes:
       - name: odoo
         persistentVolumeClaim: {claimName: <Odoo's data volume claim>, readOnly: true}
-      - name: out  # the run folder: every photo (personal data), up to ~70 GB; keep manifest.csv and the summaries
+      - name: out  # the run folder: every photo (personal data), sized as README.md says; keep manifest.csv and the summaries
         persistentVolumeClaim: {claimName: <a volume for the run folder>}
