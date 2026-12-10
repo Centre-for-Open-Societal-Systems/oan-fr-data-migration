@@ -22,7 +22,8 @@ gen1_photos/
   garage.py                 Garage: listing, parallel upload, check
   manifest.py               the run folder's files
   link.py                   link and verify: Garage -> Gen2 document -> the farmer's photo
-tests/                      unit tests, and test_local.sh (end to end)
+tests/                      unit tests, test_export.py (export on a test database), test_local.sh (end to end)
+deploy/job-production.yaml  example: the photos of Gen1 production, beside Odoo, reading its filestore
 dev/                        local testing only:
   seed_sample_farmers.py    sample farmers with photos in a local farmer profile
   sample-images/            the photos it uses by default
@@ -35,13 +36,23 @@ dev/                        local testing only:
 `res.partner.image_1920` is an attachment field: the photo is a row in
 `ir_attachment` with `res_model = 'res.partner'`, `res_field = 'image_1920'`
 and `res_id` the farmer. The rows for `image_1024` down to `image_128` are
-copies Odoo resized from it. They are not taken.
+copies Odoo resized from it. They are not taken, with one exception:
+`--resized-when-no-original` gives a person who has no `image_1920` Odoo's
+`image_1024` copy instead, the largest Gen1 still has (listed in `resized.csv`;
+off unless asked).
 
 | Stored as | Where | What the tool does |
 |---|---|---|
-| Raw image bytes in the database (`ir_attachment.location=db`, Gen1 prod) | `db_datas` | written to a file as they are |
+| Raw image bytes in the database (`ir_attachment.location=db`: Gen1 staging, registry-development) | `db_datas` | written to a file as they are |
 | Base64 text in the database, with or without a `data:image/...;base64,` prefix | `db_datas` | decoded, then written |
-| A file in Odoo's filestore | `store_fname` | read from `--filestore`, then written |
+| A file in Odoo's filestore (Odoo's default: **Gen1 production keeps every photo there**) | `store_fname` | read from `--filestore`, then written |
+
+Measured in Gen1 production on 10 Dec 2026 (read only): every one of the
+2.8 million photo rows (the original and Odoo's four copies) is in the
+filestore, none in the database. 560,375 active people have an original:
+14.3 GB in all. About 3,000 people have Odoo's copies but no original
+(565,731 `image_1024` rows, 562,695 `image_1920`). So a production run needs
+`--filestore` (see "Gen1 production" below).
 
 Before writing anything, the tool checks each photo against Odoo's own
 `checksum` (SHA-1). The format is taken from the file's first bytes, not from
@@ -117,9 +128,31 @@ python photos_to_garage.py export                       # files + manifest only
 python photos_to_garage.py upload --run out/photos-<date-time>
 ```
 
-`--filestore <Odoo data dir>/filestore/<database>` is only needed for photos
-kept in the filestore, not in the database. Without it, such photos are listed
-as `no_data`. `--workers` (default 16) sets the number of parallel uploads.
+`--filestore <Odoo data dir>/filestore/<database>` is needed for photos kept in
+the filestore, not in the database: every photo in Gen1 production. Without it,
+such photos are listed as `no_data`. `--resized-when-no-original` takes Odoo's
+1024 copy for a person with no original (see above). `--workers` (default 16)
+sets the number of parallel uploads.
+
+### Gen1 production
+
+Gen1 production keeps its photos in Odoo's filestore, on the Odoo
+deployment's data volume (`ati-fp-odoo`, namespace `prod`). The farmer profile
+image keeps Odoo's data in `/bitnami/odoo/data`, so the filestore of the
+database `socialregistrydb` is `<volume>/data/filestore/socialregistrydb`. The
+tool reads it, never writes to it. Two ways to give it to the tool:
+
+- **A Job beside Odoo** that mounts Odoo's volume read only:
+  `deploy/job-production.yaml` is an example. Fill in the volume's claim name,
+  which `kubectl -n prod get deploy ati-fp-odoo -o jsonpath='{.spec.template.spec.volumes}'`
+  shows. If the volume can be mounted by one node only (ReadWriteOnce), the
+  Job has to run on Odoo's node.
+- **A copy of the filestore** on the machine that runs the tool (only the
+  files the photo rows name are read).
+
+Disk for the run folder: the originals (14.3 GB on 10 Dec 2026) plus at most
+100 KB per farmer for the Gen2 photos, so up to about 70 GB for 560,000
+farmers. See "Disk space and personal data" below.
 
 ### The run folder
 
@@ -143,7 +176,7 @@ the total size of the photos in Gen1 plus about 100 KB per farmer, for example:
 SELECT pg_size_pretty(sum(a.file_size)), count(*)
   FROM ir_attachment a JOIN res_partner p ON p.id = a.res_id
  WHERE a.res_model = 'res.partner' AND a.res_field = 'image_1920'
-   AND p.is_registrant AND NOT p.is_group AND p.active;
+   AND p.is_registrant AND NOT p.is_group;
 ```
 
 The run folder holds every farmer's photo, so it is personal data: run it on a
@@ -267,9 +300,14 @@ SELECT partner_id, farmer_id, functional_record_id, gen2_document_id, garage_key
 ## Tests
 
 ```sh
-python -m pytest gen1-photos-to-garage/tests   # unit tests
+python -m pytest gen1-photos-to-garage/tests   # unit tests; test_export.py too when TEST_PG is set
 ./gen1-photos-to-garage/tests/test_local.sh     # end to end, Docker: 50 checks
 ```
+
+`test_export.py` runs `export` on a test database it makes and drops
+(`gen1_photos_test`, on the PostgreSQL that `TEST_PG` names, as `tests/db`
+does): photos in the filestore and in the database, archived people, and
+`--resized-when-no-original`.
 
 `test_local.sh` uses `postgres:16`, `dxflrs/garage:v2.1.0` and
 `python:3.12-slim`. It needs no real data, and it removes its containers when
