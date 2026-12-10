@@ -15,13 +15,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from farmer_profile.codes import pack_lists  # noqa: E402
 from farmer_profile.masterdata import MasterData  # noqa: E402
 
 
 def build(pack, drop):
     master = MasterData.from_pack(pack)
-    values = [{"attribute_id": a, "value_code": c} for a, codes in sorted(master.codes.items())
-              for c in sorted(codes) if c not in drop]
+    # with their display names, as Master Data serves them (codes.AS_LISTED matches by name)
+    names = {(a, v.get("value_code")): v.get("value_display") for a, rows in pack_lists(pack).items() for v in rows
+             if isinstance(v, dict)}
+    values = [{"attribute_id": a, "value_code": c, "value_display": names.get((a, c))}
+              for a, codes in sorted(master.codes.items()) for c in sorted(codes) if c not in drop]
     levels, geo = {}, {}
     for node in master.nodes.values():
         if node["level_value_id"] in drop:

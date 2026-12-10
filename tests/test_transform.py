@@ -266,7 +266,7 @@ def test_land_location_is_its_own_kebele_else_its_farmers(transformer):
 
 
 def test_land_codes_and_shape(transformer):
-    out = transformer(data([farmer(1)], lands=[land(1, 1, means_of_acquisition="Rent", soil_fertility="High",
+    out = transformer(data([farmer(1)], lands=[land(1, 1, means_of_acquisition="Renting or leasing", soil_fertility="High",
                                                     polygon_data="[[9.0, 38.0], [9.1, 38.0], [9.1, 38.1]]")]))
     l = out.lands[0]
     assert l["means_of_acquisition"] == "MOA_RENTING_LEASING" and l["soil_fertility"] == "SF_HIGH"
@@ -332,7 +332,39 @@ def test_means_of_acquisition_allocation_is_not_guessed(transformer):
     out = transformer(data([farmer(1)], lands=lands))
     assert [l["means_of_acquisition"] for l in out.lands] == [None, None, "MOA_REALLOCATION"]
     assert [(i.severity, i.entity, i.odoo_id, i.value) for i in out.issues if i.field == "means_of_acquisition"] == \
-        [("dropped", "land", 1, "allocation"), ("dropped", "land", 2, "land_redistribution")]
+        [("dropped", "land", 1, "Allocation"), ("dropped", "land", 2, "Land redistribution")]
+
+
+def test_land_values_are_master_datas_own_never_a_synonym(transformer):
+    """Decided 10 Dec 2026: land use, means of acquisition and soil fertility are kept only as one of Master Data's
+    values, by code or name (case and spaces aside). A synonym is not translated: left empty and reported, as
+    farmer profile wrote it."""
+    lands = [land(1, 1, current_land_use="agricultural", means_of_acquisition=" inheritance ", soil_fertility="MEDIUM"),
+             land(2, 1, current_land_use="Rain fed annual crops", means_of_acquisition="Gift", soil_fertility="Moderate"),
+             land(3, 1, current_land_use="Grazing", means_of_acquisition="Rent", soil_fertility="Average"),
+             land(4, 1, current_land_use="   ", means_of_acquisition="MOA_INHERITANCE", soil_fertility=None)]
+    out = transformer(data([farmer(1)], lands=lands))
+    assert [(l["current_land_use"], l["means_of_acquisition"], l["soil_fertility"]) for l in out.lands] == [
+        ("AGRICULTURAL", "MOA_INHERITANCE", "SF_MEDIUM"), (None, None, None), ("GRAZING", None, None),
+        (None, "MOA_INHERITANCE", None)]
+    assert sorted((i.odoo_id, i.field, i.value) for i in out.issues if i.entity == "land") == [
+        (2, "current_land_use", "Rain fed annual crops"), (2, "means_of_acquisition", "Gift"),
+        (2, "soil_fertility", "Moderate"), (3, "means_of_acquisition", "Rent"), (3, "soil_fertility", "Average")]
+
+
+def test_land_values_follow_the_names_master_data_has(models, pack_root):
+    """The names come from Master Data in the run, not from the code: a value Master Data adds is found at once."""
+    from farmer_profile.codes import PackCodes, by_name
+    from farmer_profile.geo import Geo
+    from farmer_profile.masterdata import MasterData
+    from farmer_profile.transform import Transformer
+    master = MasterData.from_pack(pack_root)
+    master.names["MEANS_OF_ACQUISITION"] = by_name([{"value_code": "MOA_LAND_REDISTRIBUTION",
+                                                     "value_display": "Land redistribution"}])
+    t = Transformer(PackCodes(pack_root), Geo(pack_root, master.nodes), master)
+    out = t(data([farmer(1)], lands=[land(1, 1, means_of_acquisition="Land redistribution"),
+                                     land(2, 1, means_of_acquisition="Inheritance")]))
+    assert [l["means_of_acquisition"] for l in out.lands] == ["MOA_LAND_REDISTRIBUTION", None]
 
 
 def test_values_added_as_other_are_reported(transformer):
