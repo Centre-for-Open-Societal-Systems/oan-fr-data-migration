@@ -41,7 +41,10 @@ def main():
     ap.add_argument("--out", default=os.environ.get("REPORT_DIR", "out"), help="where new run folders go")
     ap.add_argument("--ids", nargs="+", help="only these Odoo partner ids")
     ap.add_argument("--limit", type=int, help="only the first N photos")
-    ap.add_argument("--filestore", help="Odoo filestore folder of this database, for photos not in the database")
+    ap.add_argument("--filestore", help="Odoo filestore folder of this database, for photos not in the database "
+                                        "(Gen1 production keeps every photo there)")
+    ap.add_argument("--resized-when-no-original", action="store_true",
+                    help="a person with no original (image_1920) takes Odoo's 1024 copy; listed in resized.csv")
     ap.add_argument("--workers", type=int, default=16, help="parallel uploads (default 16)")
     ap.add_argument("--overwrite", action="store_true", help="replace an object in Garage that differs")
     ap.add_argument("--dry-run", action="store_true", help="link: decide and report, write nothing to Gen2")
