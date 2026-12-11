@@ -54,7 +54,7 @@ SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.fam
        p.gender, p.birthdate, p.age_int, p.martial_status, p.education, p.is_disabled, p.farming_type,
        p.has_personal_phone, p.has_national_id, p.hh_is_household_head, p.is_psnp_user, p.email,
        p.registration_date, p.partner_latitude, p.partner_longitude, p.farmer_id, p.state, p.rejection_reason,
-       p.odk_instance_id, (to_jsonb(p)->>'is_duplicated')::boolean AS is_duplicated, p.size_of_family, p.number_of_children_in_family,
+       p.odk_instance_id, {is_duplicated} AS is_duplicated, p.size_of_family, p.number_of_children_in_family,
        p.number_of_males_in_family, p.number_of_females_in_family, p.other_family_member_own_land,
        p.other_farmer_in_hh, p.father_included, p.mother_included, p.create_date, p.write_date,
        p.is_farmer, p.occupation, p.address, p.first_name_other, p.family_name_other, p.gf_name_other,
@@ -103,6 +103,14 @@ SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.fam
   LEFT JOIN g2p_primary_commodity pcm ON pcm.id = p.primary_commodity
  WHERE p.id = ANY(%s) AND p.is_registrant AND NOT p.is_group
 """
+
+
+def _is_duplicated(cur) -> str:
+    """What FARMERS reads for {is_duplicated}: the column where res_partner has it (production does), else empty (a
+    farmer profile without it, such as the dev one). Looked up in the catalogue, so no row is read for it."""
+    cur.execute("SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('res_partner') AND attname = 'is_duplicated' "
+                "AND attnum > 0 AND NOT attisdropped")
+    return "p.is_duplicated" if cur.fetchone() else "NULL::boolean"
 
 
 def _rows(cur, sql, params=()):
@@ -157,7 +165,7 @@ def read(conn, farmer_ids: list[int]) -> dict:
               FROM res_partner p LEFT JOIN res_users u ON u.id = p.create_uid
               LEFT JOIN g2p_group_kind k ON k.id = p.kind
              WHERE p.id = ANY(%s)""", (sorted({m["household_id"] for m in memberships}),))
-        farmers = _rows(cur, FARMERS, (everyone,))
+        farmers = _rows(cur, FARMERS.replace("{is_duplicated}", _is_duplicated(cur)), (everyone,))
         ids = _rows(cur, """
             SELECT r.partner_id, t.name AS id_type, r.value, r.status
               FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type
