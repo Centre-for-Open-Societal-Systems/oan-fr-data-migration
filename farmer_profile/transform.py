@@ -261,6 +261,16 @@ def fayda(value):
     return re.sub(r"\s+", "", str(value)) or None
 
 
+def fayda_shape(value) -> str:
+    """What a Fayda ID is made of, without the ID (issue 66): '8 digits', '12 digits, 2 other characters'.
+    Spaces do not count."""
+    text = fayda(value) or ""
+    digits = len(re.findall(r"[0-9]", text))
+    other = len(text) - digits
+    out = f"{digits} digit{'' if digits == 1 else 's'}"
+    return out + (f", {other} other character{'' if other == 1 else 's'}" if other else "")
+
+
 def masked(foundational):
     return MASK + foundational[-4:] if foundational else None
 
@@ -799,7 +809,7 @@ class Transformer:
             if value and FAYDA.match(value):
                 valid[kind] = value
             elif value:
-                self.issue("dropped", entity, fid, "foundational_id", reg_ids.get(kind),
+                self.issue("dropped", entity, fid, "foundational_id", fayda_shape(value),
                            f"{kind} is not 12 or 16 digits: left out")
         if len(valid) == 2:
             self.issue("check", entity, fid, "foundational_id", None, "has both FIN (UID) and FAN: FAN kept")

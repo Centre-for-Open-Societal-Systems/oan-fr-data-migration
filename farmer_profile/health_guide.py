@@ -295,7 +295,7 @@ GUIDE = {
         "Fayda IDs in Gen1 that are not 12 digits (a FIN) or 16 digits (a FAN), so Gen2 cannot take them. The person has no "
         "Fayda ID in Gen2. Counted in Gen1 itself, for farmers and for household members. A recorded reason does not clear it: it stays red "
         "until each ID is corrected in Gen1 or someone signs the person off.",
-        "migration-report.xlsx, sheet Issues, names the people and shows the ID as it is typed in Gen1. Have the ID corrected in Gen1 and load again, "
+        "migration-report.xlsx, sheet Issues, names the people and says how many digits (and other characters) the ID has, not the ID itself: look the ID up in Gen1. Have it corrected in Gen1 and load again, "
         "or get the person signed off."),
     "RIDs that arrived": ("Of the farmers who had a Fayda registration number (RID) in Gen1, how many have it in Gen2.", _BROKEN),
     "ODK farmer IDs that arrived": ("Of the farmers who had an ODK form number in Gen1, how many have it in Gen2.", _BROKEN),

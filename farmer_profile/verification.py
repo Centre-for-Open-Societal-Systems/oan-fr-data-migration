@@ -27,7 +27,7 @@ from . import fieldmap as F
 from .finalize import GEN1_NUMBERS_ONLY
 from .tracking import mine
 from .codes import COMMODITY_ALIASES, yes_no
-from .delta import REMOVED_REASON
+from .delta import HIDDEN, REDACTED, REMOVED_REASON
 from .transform import FARM_INPUT_FIELDS, FAYDA, MASK, MEMBERSHIP_FIELDS, cooperative_name, is_farmer, record_id
 
 PASS, FAIL, WARN = "PASS", "FAIL", "WARN"
@@ -47,6 +47,11 @@ class Checks:
         self.rows.append({"group": group, "check": check, "expected": expected, "found": found,
                           "result": result, "detail": detail})
         return result
+
+
+def shown(column, value):
+    """A value as the reports and differences.csv show it: a person's ID as REDACTED (issue 66)."""
+    return REDACTED if column in HIDDEN and value is not None else value
 
 
 def norm(v):
@@ -115,11 +120,12 @@ class Comparison:
                 stat["compared"] += 1
                 if norm(want) != norm(have):
                     stat["differ"] += 1
+                    want, have = shown(column, norm(want)), shown(column, norm(have))
                     if not stat["example"]:
-                        stat["example"] = f"{row['internal_record_id']}: expected {norm(want)!r}, found {norm(have)!r}"[:300]
+                        stat["example"] = f"{row['internal_record_id']}: expected {want!r}, found {have!r}"[:300]
                     self.differences.append({"register": register, "record_id": row["internal_record_id"],
                                              "odoo_id": odoo_of.get(row["internal_record_id"]), "column": column,
-                                             "expected": norm(want), "found": norm(have)})
+                                             "expected": want, "found": have})
 
     def column_rows(self):
         return [{"register": r, "column": c, **s} for (r, c), s in sorted(self.columns.items())]
@@ -213,7 +219,8 @@ class Direct:
                                  t["middle_name_local"]),
                                 ("own-language grandfather's name = gf_name_other", f["gf_name_other"], t["last_name_local"]),
                                 ("Pula ID = Mavuno Farmer ID", mavuno.get(f["id"]), t["pula_id"])):
-                self._count(label, norm(a) == norm(b), f"{tag}: {norm(a)!r} / {norm(b)!r}")
+                column = "pula_id" if label.startswith("Pula ID") else ""
+                self._count(label, norm(a) == norm(b), f"{tag}: {shown(column, norm(a))!r} / {shown(column, norm(b))!r}")
             if f["gender"]:
                 self._count("gender = gender", str(f["gender"]).upper() == str(t["gender"] or "").upper(),
                             f"{tag}: {f['gender']!r} / {t['gender']!r}")
