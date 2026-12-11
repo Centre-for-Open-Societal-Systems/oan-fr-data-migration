@@ -261,6 +261,10 @@ def fayda(value):
     return re.sub(r"\s+", "", str(value)) or None
 
 
+# The statuses of a Fayda ID in Gen2's form (farmer-registry PR 402)
+FAYDA_STATUSES = ("valid", "invalid")
+
+
 def fayda_shape(value) -> str:
     """What a Fayda ID is made of, without the ID (issue 66): '8 digits', '12 digits, 2 other characters'.
     Spaces do not count."""
@@ -835,8 +839,14 @@ class Transformer:
         fin = fayda(reg_ids.get("UID"))
         kind = "FAN" if fayda(reg_ids.get("FAN")) == foundational else "UID"
         row = self.fayda_rows.get((fid, kind), {}) if foundational else {}
+        id_status = row.get("status") or None
+        if id_status not in (None, *FAYDA_STATUSES):
+            if self.has_column("Farmer", "foundational_id_status"):
+                self.issue("dropped", "farmer", fid, "foundational_id_status", id_status,
+                           "not a status Gen2 has (valid or invalid): left empty")
+            id_status = None
         return {"fin": fin if fin and len(fin) == 12 and FAYDA.match(fin) else None,
-                "foundational_id_status": row.get("status") or None,
+                "foundational_id_status": id_status,
                 "foundational_id_expiry_date": row.get("expiry_date"),
                 "fayda_validated": {"true": True, "false": False}.get(row.get("fayda_processed")),
                 "fayda_response": row.get("fayda_response_status") or None}

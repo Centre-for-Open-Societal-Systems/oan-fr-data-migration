@@ -562,6 +562,19 @@ def test_the_fin_is_kept_out_of_the_reports_like_every_id():
     assert "fin" in HIDDEN and shown("fin", "123456789012") == "[redacted]"
 
 
+def test_a_fayda_id_status_gen2_does_not_have_is_left_empty_and_reported(transformer, monkeypatch):
+    def run(status):
+        out = transformer(data([farmer(1)], ids=[with_the_id("FAN", "1111222233334444", status=status)]))
+        return (out.farmers[0].get("foundational_id_status"),
+                [(i.severity, i.value) for i in out.issues if i.field == "foundational_id_status"])
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: True))
+    assert [run(s) for s in ("valid", "invalid", None, "", "Valid", "expired")] == [
+        ("valid", []), ("invalid", []), (None, []), (None, []), (None, [("dropped", "Valid")]), (None, [("dropped", "expired")])]
+    # a registry without the field has nothing to report
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: False))
+    assert run("expired") == (None, [])
+
+
 def test_a_registry_without_the_data_migration_fields_gets_none_of_them(transformer, monkeypatch):
     monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: False))
     out = transformer(data([farmer(1, is_orphan="yes", source_dbs=["8028"])], phones=[phone(1, 1, "0911000001")],

@@ -156,3 +156,32 @@ def test_what_gen1_has_for_the_registrys_data_migration_fields_is_read(world):
                          record_id("member", "solo-2"))) == "2024-05-01"
     code, out = world.verify()
     assert code == 0, out[-3000:]
+
+
+def test_a_fayda_ids_new_status_is_a_change(world):
+    """Only the status of a Fayda ID changes in farmer profile: the next run loads that household again. Setting none,
+    and the status of a membership, are no change."""
+    from farmer_profile import source
+    world.farmers(3)
+    world.household(900, 1, 2)
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (9, 1, 1, '123456789012'), (10, 3, 1, '222222222222')")
+    parts = lambda: source.fingerprint(source.read(world.gen1, [1, 2, 3]))  # noqa: E731
+    before = parts()
+    world.source("UPDATE g2p_reg_id SET status = '' WHERE id = 9")
+    world.source("UPDATE g2p_group_membership SET status = 'inactive'")
+    assert parts() == before
+    world.source("UPDATE g2p_reg_id SET status = 'valid' WHERE id = 9")
+    valid = parts()
+    assert source.changed_parts(before, valid) == ["ids"]
+    assert world.migrate()[0] == 0
+    kept = "SELECT household_key, fingerprint::text FROM migration.household_progress ORDER BY 1"
+    loaded = dict(world.rows(kept))
+    world.source("UPDATE g2p_reg_id SET status = 'invalid' WHERE id = 9")
+    assert source.changed_parts(valid, parts()) == ["ids"]
+    assert world.migrate()[0] == 0
+    again = dict(world.rows(kept))
+    assert [key for key in loaded if loaded[key] != again[key]] == ["household-900"]
+    if world.one("SELECT count(*) FROM information_schema.columns WHERE table_name = 'g2p_register_farmers' "
+                 "AND column_name = 'foundational_id_status'"):
+        assert world.one("SELECT foundational_id_status FROM g2p_register_farmers WHERE internal_record_id = %s",
+                         record_id("farmer", 1)) == "invalid"

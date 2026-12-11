@@ -400,6 +400,8 @@ def fingerprint(data: dict) -> dict:
             for field in _COUNTED_WHEN_SET:
                 if kept.get(field) is None:
                     kept.pop(field, None)
+            if part == "ids" and row.get("status"):  # the Fayda ID's status; a membership's does not count
+                kept["status"] = row["status"]
             if part == "households":
                 kept.pop("name", None)
             if part == "farmers":
