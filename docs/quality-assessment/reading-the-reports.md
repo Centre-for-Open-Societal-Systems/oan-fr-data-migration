@@ -305,7 +305,7 @@ on another farmer, and no farmer in Gen2 that the migration did not load.
 | Migrated records with both IDs saved | 100% | **yes** | The record's Gen1 ID and its Gen2 ID are saved side by side, so that one can be found from the other. | Ask the migration team: a record without them cannot be traced back to Gen1. |
 | Gen1 Farmer IDs that arrived unchanged | 100% | **yes** | Of the farmers who had a number (FR-...) in Gen1, how many have the same number in Gen2. | Ask the migration team to find out why. |
 | Fayda IDs (UID or FAN) that arrived | 100% | **yes** | Of the farmers and the household members who had a valid Fayda ID in Gen1 (12 or 16 digits; spaces do not matter), how many have it in Gen2. The UID is kept; the FAN only when the UID is not valid. | Ask the migration team to find out why. |
-| Gen1 Fayda IDs left out: not 12 or 16 digits | 0 | **yes** | Fayda IDs in Gen1 that are not 12 digits (a FIN) or 16 digits (a FAN), so Gen2 cannot take them. The person has no Fayda ID in Gen2. Counted in Gen1 itself, for farmers and for household members. A recorded reason does not clear it: it stays red until each ID is corrected in Gen1 or someone signs the person off. | migration-report.xlsx, sheet Issues, names the people and shows the ID as it is typed in Gen1. Have the ID corrected in Gen1 and load again, or get the person signed off. |
+| Gen1 Fayda IDs left out: not 12 or 16 digits | 0 | **yes** | Fayda IDs in Gen1 that are not 12 digits (a FIN) or 16 digits (a FAN), so Gen2 cannot take them. The person has no Fayda ID in Gen2. Counted in Gen1 itself, for farmers and for household members. A recorded reason does not clear it: it stays red until each ID is corrected in Gen1 or someone signs the person off. | migration-report.xlsx, sheet Issues, names the people and says how many digits (and other characters) the ID has, not the ID itself: look the ID up in Gen1. Have it corrected in Gen1 and load again, or get the person signed off. |
 | RIDs that arrived | 100% |  | Of the farmers who had a Fayda registration number (RID) in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
 | ODK farmer IDs that arrived | 100% |  | Of the farmers who had an ODK form number in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
 | Mavuno Farmer IDs that arrived | 100% |  | Of the farmers who had a Mavuno Farmer ID in Gen1, how many have it in Gen2, as the Pula ID. | Ask the migration team to find out why. |
@@ -372,7 +372,7 @@ The tables above, in the workbook.
 | **Summary** | You want the figures of this run | Run details; households loaded, failed and left; records per register; issues by kind; fields with data that has nowhere to go in Gen2 |
 | **Failed households** | The health report says households failed | One row per household: its farmers' Gen1 IDs, the kind of error, what it said, how often it was tried |
 | **Conflicts** | The health report says conflicts are not settled | One row per household (or per record no longer in Gen1) that changed in Gen1 and was edited in Gen2 too. Gen2 was not touched |
-| **Updated** | You want to know what a later run changed | One row per value written over (`UPDATED`), value written over an edit made in Gen2 because a person ran `--overwrite` (`OVERWRITTEN`: Before is what staff had entered), record added to a household that was in (`ADDED`) or record made active again (`ACTIVE_AGAIN`): the household, the record, the field, the value before and after |
+| **Updated** | You want to know what a later run changed | One row per value written over (`UPDATED`), value written over an edit made in Gen2 because a person ran `--overwrite` (`OVERWRITTEN`: Before is what staff had entered), record added to a household that was in (`ADDED`) or record made active again (`ACTIVE_AGAIN`): the household, the record, the field, the value before and after. A person's ID (Fayda ID, RID, ODK ack ID, Mavuno Farmer ID, PSUT) shows `[redacted]` in place of each value: the row says the ID changed, not what it was or became |
 | **Set inactive** | You want to know what is no longer in Gen1 | One row per record set inactive (`SET_INACTIVE`), or kept as it is by a person's decision (`KEPT`) |
 | **Not compared** | The health report says households were not compared | Households in Gen2 that could not be compared with Gen1. They are not updated |
 | **Issues summary** | You want to know what is most common | Issues grouped by reason, the most frequent first |
@@ -429,7 +429,7 @@ After such a run, read the reports as after the first load, and also:
 | **Summary** | Pass or fail, and how many checks and values |
 | **Checks** | Each check, what was expected and found. Filter Result to `FAIL` |
 | **Columns** | For each column: how many values were compared, and how many differ |
-| **Differences** | Each value that differs: the record, its Gen1 ID, what was expected, what Gen2 has |
+| **Differences** | Each value that differs: the record, its Gen1 ID, what was expected, what Gen2 has. A person's ID (Fayda ID, RID, ODK ack ID, Mavuno Farmer ID, PSUT) shows `[redacted]`: the row says it differs, not what it is |
 
 ## What do I do when...
 

@@ -495,16 +495,27 @@ def test_fayda_id_loses_its_spaces_and_is_masked(transformer):
     assert (f["foundational_id"], f["national_id_masked"]) == ("1111222233334444", "************4444")
 
 
+def test_fayda_shape_tells_what_an_id_is_made_of_without_it():
+    from farmer_profile.transform import fayda_shape
+    assert fayda_shape("1234 5678") == "8 digits"
+    assert fayda_shape("1234-5678-9012") == "12 digits, 2 other characters"
+    assert fayda_shape("12345678901O") == "11 digits, 1 other character"
+    assert fayda_shape("7") == "1 digit"
+    assert fayda_shape("ABC") == "0 digits, 3 other characters"
+
+
 def test_fayda_id_that_is_not_12_or_16_digits_is_left_out(transformer):
     out = transformer(data([farmer(1)], ids=reg_ids(1, UID="1234 5678")))
     f = out.farmers[0]
     assert f["foundational_id"] is None and f["national_id_masked"] is None and f["has_national_id"] is False
+    # issue 66: the issue says what the ID is made of, not the ID
     assert [(i.severity, i.field, i.value) for i in out.issues if i.field == "foundational_id"] == \
-        [("dropped", "foundational_id", "1234 5678")]
+        [("dropped", "foundational_id", "8 digits")]
     # an invalid UID gives way to a valid FAN
     out = transformer(data([farmer(1)], ids=reg_ids(1, UID="1234-5678-9012", FAN="1111 2222 3333 4444")))
     assert out.farmers[0]["foundational_id"] == "1111222233334444"
-    assert [i.reason for i in out.issues if i.field == "foundational_id"] == ["UID is not 12 or 16 digits: left out"]
+    assert [(i.value, i.reason) for i in out.issues if i.field == "foundational_id"] == \
+        [("12 digits, 2 other characters", "UID is not 12 or 16 digits: left out")]
     # both valid: the FAN is kept (decided 10 Dec 2026), and that is reported, unless the registry has a FIN field
     out = transformer(data([farmer(1)], ids=reg_ids(1, UID="123456789012", FAN="1111222233334444")))
     assert out.farmers[0]["foundational_id"] == "1111222233334444"
@@ -543,6 +554,12 @@ def test_the_registrys_data_migration_fields(transformer, monkeypatch):
     for rows in ([], [with_the_id("UID", "12 34", status="valid", fayda_processed="true")]):
         f = transformer(data([farmer(1)], ids=rows)).farmers[0]
         assert [f[c] for c in MIGRATION_FIELDS] == [None] * 7
+
+
+def test_the_fin_is_kept_out_of_the_reports_like_every_id():
+    from farmer_profile.delta import HIDDEN
+    from farmer_profile.verification import shown
+    assert "fin" in HIDDEN and shown("fin", "123456789012") == "[redacted]"
 
 
 def test_a_registry_without_the_data_migration_fields_gets_none_of_them(transformer, monkeypatch):

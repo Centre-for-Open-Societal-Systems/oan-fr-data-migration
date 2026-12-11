@@ -40,6 +40,10 @@ IF_EMPTY = {("Farmer", "functional_record_id")}
 # Written over, not listed as changes: they follow from the others. Who created and who last
 # approved the record are farmer profile's users: a later approval there is brought too.
 QUIET = {"search_text", "record_name", "last_approved_at", "last_approved_by", "created_by", "geo_code_hierarchy_json"}
+# A person's IDs: a change is listed without the values, REDACTED in place of each one there is (issue 66).
+# national_id_masked, which shows only the Fayda ID's last 4 digits, is listed as it is.
+HIDDEN = {"foundational_id", "fin", "rid", "odk_farmer_id", "odk_member_id", "pula_id", "psut"}
+REDACTED = "[redacted]"
 REMOVED_REASON = "No longer in farmer profile (migration)"
 
 
@@ -137,9 +141,9 @@ def write(cur, prepared: load.Prepared) -> list[tuple]:
         for gen2_id, field, old, new in diffs:
             if field == "record_status":
                 out.append(("ACTIVE_AGAIN" if new == "ACTIVE" else "SET_INACTIVE", gen2_id, field, old, new))
-            elif field == "psut":
-                out.append(("UPDATED", gen2_id, field, None if old is None else "[redacted]",
-                            None if new is None else "[redacted]"))
+            elif field in HIDDEN:
+                out.append(("UPDATED", gen2_id, field, None if old is None else REDACTED,
+                            None if new is None else REDACTED))
             elif field not in QUIET:
                 out.append(("UPDATED", gen2_id, field, old, new))
     return out + write_intake(cur, prepared)

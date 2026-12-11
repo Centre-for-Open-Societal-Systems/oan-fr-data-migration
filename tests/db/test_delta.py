@@ -262,6 +262,56 @@ def test_verify_lists_a_household_whose_members_changed_before_a_rerun(world):
     assert at and "household-9001" in lines[at[0] + 1], out[-4000:]  # the households, on the next line
 
 
+def test_a_changed_id_is_recorded_without_its_values(world):
+    """Issue 66: a person's IDs are not in migration.change or the report, only that they changed. The masked
+    Fayda ID, which shows its last 4 digits, is recorded as it is."""
+    world.source("INSERT INTO g2p_id_type VALUES (4, 'Mavuno Farmer ID'), (5, 'Farmer ODK ACK ID'), "
+                 "(6, 'Member ODK ACK ID'), (621, 'PSUT')")
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 1, '1234 5678 9012'), "
+                 "(2, 1, 3, 'RID-1'), (3, 1, 5, 'ODK-F1'), (4, 1, 6, 'ODK-M1'), (5, 1, 621, 'PSUT-1')")
+    start(world)
+    world.source("UPDATE g2p_reg_id SET value = CASE id WHEN 1 THEN '1234 5678 9013' ELSE value || 'b' END")
+    world.source("DELETE FROM g2p_reg_id WHERE id = 5")  # PSUT removed
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (6, 1, 4, 'MV-1')")  # Mavuno added
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.one("SELECT rid FROM g2p_register_farmers WHERE rid IS NOT NULL") == "RID-1b"
+    hidden = "[redacted]"
+    rows = world.rows("SELECT kind, field, old_value, new_value FROM migration.change WHERE action = 'UPDATED' "
+                      "AND field IN ('foundational_id', 'rid', 'odk_farmer_id', 'odk_member_id', 'pula_id', 'psut', "
+                      "'national_id_masked')")
+    assert sorted(rows) == sorted([
+        ("farmer", "foundational_id", hidden, hidden), ("farmer", "rid", hidden, hidden),
+        ("farmer", "odk_farmer_id", hidden, hidden), ("farmer", "pula_id", None, hidden),
+        ("farmer", "psut", hidden, None), ("farmer", "national_id_masked", "*" * 12 + "9012", "*" * 12 + "9013"),
+        ("member", "foundational_id", hidden, hidden), ("member", "odk_member_id", hidden, hidden)])
+    secrets = ("5678", "RID-", "ODK-", "MV-", "PSUT-")
+    logged = world.rows("SELECT coalesce(old_value, '') || ' ' || coalesce(new_value, '') FROM migration.change")
+    assert not [v for (v,) in logged if any(s in v for s in secrets)]
+    wb = openpyxl.load_workbook(world.folder() / "migration-report.xlsx")
+    shown = [" ".join(str(c.value) for c in r) for r in wb["Updated"].iter_rows(min_row=2)]
+    assert any("rid" in v and hidden in v for v in shown)
+    assert not [v for v in shown if any(s in v for s in secrets)]
+
+
+def test_verify_shows_no_id_value(world):
+    """Issue 66: an ID that differs in Gen2 is in verify's files as [redacted], not as the ID."""
+    world.source("INSERT INTO g2p_id_type VALUES (4, 'Mavuno Farmer ID')")
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 3, 'RID-1'), (2, 1, 4, 'MV-1')")
+    start(world)
+    world.rows("UPDATE g2p_register_farmers SET rid = 'RID-9', pula_id = 'MV-9' WHERE rid = 'RID-1'")
+    code, out = world.verify()
+    assert code == 1, out[-3000:]
+    folder = sorted((world.tmp / "out").glob("*-verify*"))[-1]
+    differences = (folder / "differences.csv").read_text()
+    assert "rid,[redacted],[redacted]" in differences
+    wb = openpyxl.load_workbook(folder / "verify-report.xlsx")
+    shown = " ".join(str(c.value) for ws in wb for row in ws.iter_rows() for c in row) + " ".join(
+        f.read_text(errors="replace") for f in folder.iterdir() if f.suffix != ".xlsx")
+    assert "[redacted]" in shown
+    assert not [s for s in ("RID-", "MV-") if s in shown]
+
+
 def test_the_report_lists_them(world):
     start(world)
     world.edited("farmers", "first_name = 'Abebe12'")

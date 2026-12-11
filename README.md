@@ -231,7 +231,14 @@ the folders are the record of every run. `out/` is not committed.
 | `migration.sql` | migrate with `sql` / `--sql-out` | The load as one SQL transaction, to review and run with psql (`./run.sh apply` locally) |
 | `health-report.xlsx` | health | The health metrics: Overview, Reconciliation, Run health, Quality, IDs, the splits, Trend. Counts only |
 | `verify-report.xlsx` | verify | Sheets: Summary with the verdict, Checks, Columns (values compared per column), Differences |
-| `differences.csv` | verify | Every value that differs |
+| `differences.csv` | verify | Every value that differs (a person's ID as `[redacted]`, here and in the report) |
+
+A person's IDs (Fayda ID, RID, ODK ack IDs, Mavuno Farmer ID, PSUT) are not
+written into these files (issue 66): a change to one and a difference in one show
+`[redacted]`, and a Fayda ID left out for its length is described by how many
+digits it has. `national_id_masked` (twelve `*` and the last four digits) is
+shown. Two files do hold them: `migration.sql`, which is the load itself, and
+the evidence file `history.py` writes for one farmer on request.
 
 **In the registry database,** written by `migrate` or `apply`, never by a dry
 run, `sql` or `verify`:
@@ -423,7 +430,12 @@ household shows as updated once, and households edited in the registry since as
 conflicts. The
 completion scores of updated farmers are queued to be computed again. Each
 value written over, record added and record set inactive is in the table
-`migration.change` and in the report's sheets Updated and Set inactive. Updates
+`migration.change` and in the report's sheets Updated and Set inactive. A
+change to a person's ID (`foundational_id`, `rid`, `odk_farmer_id`,
+`odk_member_id`, `pula_id` or `psut`) is listed without the values: each one is
+`[redacted]`, and an empty one stays empty, so an ID added, changed or removed
+can still be told apart. `national_id_masked` (the Fayda ID's last 4 digits) is
+listed as it is. Updates
 write no record history themselves: run `history.py apply` after the delta, and
 the changes farmer profile logged become versions (see [Record history](#record-history)).
 
@@ -952,7 +964,8 @@ row id").
 - **Foundational id.** It is the FAN, else the UID (FIN), without spaces (FAN
   first, decided 10 Dec 2026; farmer profile writes a FIN as `0000 0000 0000`).
   Gen2 keeps one Fayda ID and takes 12 or 16 digits only: a value that is not is
-  left out and reported, and the UID is used when the FAN is not valid. A
+  left out and reported (by how many digits and other characters it has, not the
+  ID), and the UID is used when the FAN is not valid. A
   farmer with both keeps the FAN, and the UID in Gen2's `fin` (a registry
   without that column: reported). `national_id_masked` is twelve `*` and its last four
   digits.
