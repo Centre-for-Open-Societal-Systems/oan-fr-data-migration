@@ -100,20 +100,27 @@ def test_open_text_of_a_land_is_kept_whatever_list_the_form_offers(world):
                for column, attribute in (("current_land_use", "CURRENT_LAND_USE"), ("soil_fertility", "SOIL_FERTILITY"),
                                          ("means_of_acquisition", "MEANS_OF_ACQUISITION"),
                                          ("land_ownership_type", "LAND_OWNERSHIP_TYPE"))]
+    world.rows("""INSERT INTO g2p_register_definitions (register_id, register_mnemonic, register_subject, register_description,
+                    register_rank, functional_id_generation_required, register_purpose, has_image, dedup_is_enabled,
+                    dedup_threshold_score, completion_score_required, outgest_applicable, requires_registrant_authentication)
+                  VALUES ('r-land', 'Land', 'Lands', '', 3, false, 'REGISTER', false, false, 0, false, false, false)""")
     world.rows("""INSERT INTO g2p_register_sections (section_id, register_id, section_register_id, section_mnemonic,
                     is_core_section, documents_required, no_of_verifications_required, is_list, section_weightage,
                     cr_auto_approve_for_bene_portal, cr_auto_approve_for_agent_portal, cr_auto_approve_for_staff_portal,
                     cr_auto_approve_for_partner, section_ui_schema)
-                  SELECT 's1', register_id, register_id, 's', true, false, 0, false, 1, false, false, false, false, %s
-                    FROM g2p_register_definitions WHERE register_mnemonic = 'Land'""", json.dumps({"widgets": widgets}))
-    assert world.one("SELECT count(*) FROM g2p_register_sections") == 1
-    world.farmers(1)
-    world.source("UPDATE g2p_land_information SET current_land_use = 'Rain fed annual crops', soil_fertility = ' Average ', "
-                 "means_of_acquisition = 'Gift'")
-    code, out = world.migrate()
-    assert code == 0, out[-3000:]
-    assert world.rows("SELECT DISTINCT current_land_use, soil_fertility, means_of_acquisition FROM g2p_register_lands") == [
-        ("Rain fed annual crops", " Average ", "Gift")]
-    assert world.rows("SELECT field, value FROM migration.issue WHERE entity = 'land'") == []
-    code, out = world.verify()
-    assert code == 0, out[-3000:]
+                  VALUES ('s1', 'r-land', 'r-land', 's', true, false, 0, false, 1, false, false, false, false, %s)""",
+               json.dumps({"widgets": widgets}))
+    try:
+        world.farmers(1)
+        world.source("UPDATE g2p_land_information SET current_land_use = 'Rain fed annual crops', soil_fertility = ' Average ', "
+                     "means_of_acquisition = 'Gift'")
+        code, out = world.migrate()
+        assert code == 0, out[-3000:]
+        assert world.rows("SELECT DISTINCT current_land_use, soil_fertility, means_of_acquisition FROM g2p_register_lands") == [
+            ("Rain fed annual crops", " Average ", "Gift")]
+        assert world.rows("SELECT field, value FROM migration.issue WHERE entity = 'land'") == []
+        code, out = world.verify()
+        assert code == 0, out[-3000:]
+    finally:  # the world keeps the register definitions from one test to the next
+        world.rows("DELETE FROM g2p_register_sections")
+        world.rows("DELETE FROM g2p_register_definitions WHERE register_id = 'r-land'")
