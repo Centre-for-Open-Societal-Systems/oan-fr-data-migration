@@ -23,20 +23,9 @@ EDUCATION = {"illiterate": "illiterate", "read_write": "read_write", "read_and_w
 FARMING_TYPE = {"crop_farming": "crop_farming", "livestock_farming": "livestock_farming",
                 "mixed_farming": "mixed_farming"}
 LAND_OWNERSHIP = {"owner": "owner", "tenant": "tenant", "crop_share": "crop_share", "family_gift": "family_gift"}
-CURRENT_LAND_USE = {"agricultural": "AGRICULTURAL", "residential": "RESIDENTIAL",
-                    "grazing": "GRAZING", "forest": "FOREST"}
-# g2p_land_information.means_of_acquisition (free text in farmer profile)
-MEANS_OF_ACQUISITION = {"inheritance": "MOA_INHERITANCE", "inherited": "MOA_INHERITANCE",
-                        "donation": "MOA_DONATION_GIFT", "gift": "MOA_DONATION_GIFT", "donation_gift": "MOA_DONATION_GIFT", "donation_or_gift": "MOA_DONATION_GIFT",
-                        "expropriation": "MOA_EXPROPRIATION", "rent": "MOA_RENTING_LEASING",
-                        "renting": "MOA_RENTING_LEASING", "lease": "MOA_RENTING_LEASING",
-                        "leasing": "MOA_RENTING_LEASING", "renting_leasing": "MOA_RENTING_LEASING", "renting_or_leasing": "MOA_RENTING_LEASING",
-                        # Only "reallocation" is Reallocation. "allocation" and Gen1's typed "land redistribution"
-                        # have no value in Gen2's list: they are left empty and reported (issue 30), until ATI
-                        # says what they mean or Master Data gets a value for them
-                        "reallocation": "MOA_REALLOCATION",
-                        "divorce": "MOA_DIVORCE_SETTLEMENT", "divorce_settlement": "MOA_DIVORCE_SETTLEMENT"}
-SOIL_FERTILITY = {"high": "SF_HIGH", "medium": "SF_MEDIUM", "moderate": "SF_MEDIUM", "low": "SF_LOW"}
+# Open text in farmer profile, and kept as it is there (decided 11 Dec 2026): no code list, no check, nothing reported.
+# The registry's form may still offer a Master Data list for them. register -> columns
+OPEN_TEXT = {"Land": ("current_land_use", "means_of_acquisition", "soil_fertility")}
 # g2p_hh_income names (the pack's names are Gen1's too: Crop Production is crop)
 INCOME = {"crop production": "crop", "livestock production": "livestock",
           "government/ ngo support": "gov_ngo", "government/ngo support": "gov_ngo",

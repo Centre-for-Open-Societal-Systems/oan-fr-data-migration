@@ -1,4 +1,6 @@
 """Livestock, farm inputs and the IDs of a household member: what the health report counts and verify compares."""
+import json
+
 from farmer_profile.transform import record_id
 
 ID_MEMBER_METRIC = "Gen1 IDs not carried: the person is not a farmer, and their member record has no column for the type"
@@ -89,3 +91,36 @@ def test_migration_loads_psut_and_every_disease_code(world):
     assert set(world.one("SELECT disease_type FROM g2p_register_livestocks")) == {"anthrax", "blackleg"}
     world.health()
     assert world.measured("PSUT IDs that arrived", "farmer")[0] == 1
+
+
+def test_open_text_of_a_land_is_kept_whatever_list_the_form_offers(world):
+    """Gen2's form offers Master Data lists for these three, and farmer profile has its own words: they are loaded as
+    they are with nothing reported, and verify does not check them against the lists."""
+    widgets = [{"widget-data-path": column, "widget-data-source": {"params": {"attribute_id": attribute}}}
+               for column, attribute in (("current_land_use", "CURRENT_LAND_USE"), ("soil_fertility", "SOIL_FERTILITY"),
+                                         ("means_of_acquisition", "MEANS_OF_ACQUISITION"),
+                                         ("land_ownership_type", "LAND_OWNERSHIP_TYPE"))]
+    world.rows("""INSERT INTO g2p_register_definitions (register_id, register_mnemonic, register_subject, register_description,
+                    register_rank, functional_id_generation_required, register_purpose, has_image, dedup_is_enabled,
+                    dedup_threshold_score, completion_score_required, outgest_applicable, requires_registrant_authentication)
+                  VALUES ('r-land', 'Land', 'Lands', '', 3, false, 'REGISTER', false, false, 0, false, false, false)""")
+    world.rows("""INSERT INTO g2p_register_sections (section_id, register_id, section_register_id, section_mnemonic,
+                    is_core_section, documents_required, no_of_verifications_required, is_list, section_weightage,
+                    cr_auto_approve_for_bene_portal, cr_auto_approve_for_agent_portal, cr_auto_approve_for_staff_portal,
+                    cr_auto_approve_for_partner, section_ui_schema)
+                  VALUES ('s1', 'r-land', 'r-land', 's', true, false, 0, false, 1, false, false, false, false, %s)""",
+               json.dumps({"widgets": widgets}))
+    try:
+        world.farmers(1)
+        world.source("UPDATE g2p_land_information SET current_land_use = 'Rain fed annual crops', soil_fertility = ' Average ', "
+                     "means_of_acquisition = 'Gift'")
+        code, out = world.migrate()
+        assert code == 0, out[-3000:]
+        assert world.rows("SELECT DISTINCT current_land_use, soil_fertility, means_of_acquisition FROM g2p_register_lands") == [
+            ("Rain fed annual crops", " Average ", "Gift")]
+        assert world.rows("SELECT field, value FROM migration.issue WHERE entity = 'land'") == []
+        code, out = world.verify()
+        assert code == 0, out[-3000:]
+    finally:  # the world keeps the register definitions from one test to the next
+        world.rows("DELETE FROM g2p_register_sections")
+        world.rows("DELETE FROM g2p_register_definitions WHERE register_id = 'r-land'")

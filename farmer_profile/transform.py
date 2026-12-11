@@ -269,12 +269,6 @@ def _name(*parts):
     return " ".join(str(p).strip() for p in parts if p and str(p).strip()) or None
 
 
-def _key(value):
-    """Free text as a code-list key: lower case, words joined by _ (as farmer profile's selections)."""
-    text = str(value or "").strip().lower()
-    return "_".join(text.replace("/", " ").split()) or None
-
-
 def _float(value):
     return float(value) if value not in (None, "") else None
 
@@ -949,10 +943,7 @@ class Transformer:
                 # As Gen2 sets it on every save: whether the land has a certificate file
                 "certificate_provided": bool(l["has_certificate"]),
                 "year_of_acquisition": year.year if isinstance(year, date) else None,
-                "current_land_use": self.code("land", l["id"], "current_land_use", l["current_land_use"], C.CURRENT_LAND_USE),
-                "means_of_acquisition": self.code("land", l["id"], "means_of_acquisition",
-                                                  _key(l["means_of_acquisition"]), C.MEANS_OF_ACQUISITION),
-                "soil_fertility": self.code("land", l["id"], "soil_fertility", _key(l["soil_fertility"]), C.SOIL_FERTILITY),
+                **{column: l[column] or None for column in C.OPEN_TEXT["Land"]},  # as farmer profile has it
                 "remark": l["remark"],
                 "land_kebele": self.geo.pcode("kebele", l["kebele_code"]),
             })

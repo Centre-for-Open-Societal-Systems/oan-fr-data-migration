@@ -25,6 +25,8 @@ from pathlib import Path
 
 from sqlalchemy import text
 
+from .codes import OPEN_TEXT
+
 _ENV = {"MDS_API_URL": "MASTER_DATA_API_URL", "MDS_TOKEN_URL": "MASTER_DATA_TOKEN_URL",
         "MDS_CLIENT_ID": "MASTER_DATA_CLIENT_ID", "MDS_CLIENT_SECRET": "MASTER_DATA_CLIENT_SECRET"}
 # The registry reads its settings under the running service's prefix: in this
@@ -98,12 +100,14 @@ class MasterData:
         return cls(dict(codes), nodes, f"country pack {pack_root} (--pack-only: NOT checked against Master Data)")
 
     def load_bindings(self, engine):
-        """Which code list each register column uses, from the registry's section metadata."""
+        """Which code list each register column uses, from the registry's section metadata. Open text (codes.OPEN_TEXT)
+        has none, whatever the form offers for it."""
         with engine.connect() as conn:
             registers = dict(conn.execute(text("SELECT register_id, register_mnemonic FROM g2p_register_definitions")).all())
             for register_id, column, attribute in conn.execute(text(BINDINGS)).all():
-                if registers.get(register_id):
-                    self.bindings.setdefault((registers[register_id], column), set()).add(attribute)
+                register = registers.get(register_id)
+                if register and column not in OPEN_TEXT.get(register, ()):
+                    self.bindings.setdefault((register, column), set()).add(attribute)
         return self
 
     def allowed(self, register, column):

@@ -269,7 +269,7 @@ def test_land_codes_and_shape(transformer):
     out = transformer(data([farmer(1)], lands=[land(1, 1, means_of_acquisition="Rent", soil_fertility="High",
                                                     polygon_data="[[9.0, 38.0], [9.1, 38.0], [9.1, 38.1]]")]))
     l = out.lands[0]
-    assert l["means_of_acquisition"] == "MOA_RENTING_LEASING" and l["soil_fertility"] == "SF_HIGH"
+    assert l["means_of_acquisition"] == "Rent" and l["soil_fertility"] == "High"
     assert l["shape_coordinates_json"]["coordinates"][0][0] == [38.0, 9.0]
     assert l["shape_coordinates_json"]["coordinates"][0][-1] == [38.0, 9.0]
     assert out.farmers[0]["total_land_area"] == 1.5
@@ -324,15 +324,16 @@ def test_the_main_income_is_the_first_by_the_mapping_sheets_priority(transformer
     assert main("Shop")[0] == "shop"
 
 
-def test_means_of_acquisition_allocation_is_not_guessed(transformer):
-    """Issue #30: allocation and land redistribution are not reallocation; Gen2 has no value for them, so they are
-    left empty and reported."""
-    lands = [land(1, 1, means_of_acquisition="Allocation"), land(2, 1, means_of_acquisition="Land redistribution"),
-             land(3, 1, means_of_acquisition="Reallocation")]
+def test_open_text_of_a_land_is_kept_as_gen1_has_it(transformer):
+    """Decided 11 Dec 2026: land use, means of acquisition and soil fertility are open text. Whatever farmer profile has
+    is kept, with nothing reported; empty stays empty."""
+    lands = [land(1, 1, current_land_use="Rain fed annual crops", means_of_acquisition="Land redistribution", soil_fertility="80"),
+             land(2, 1, current_land_use="Agricultural", means_of_acquisition="Gift", soil_fertility=" Average "),
+             land(3, 1, current_land_use="", means_of_acquisition=None, soil_fertility="")]
     out = transformer(data([farmer(1)], lands=lands))
-    assert [l["means_of_acquisition"] for l in out.lands] == [None, None, "MOA_REALLOCATION"]
-    assert [(i.severity, i.entity, i.odoo_id, i.value) for i in out.issues if i.field == "means_of_acquisition"] == \
-        [("dropped", "land", 1, "allocation"), ("dropped", "land", 2, "land_redistribution")]
+    assert [(l["current_land_use"], l["means_of_acquisition"], l["soil_fertility"]) for l in out.lands] == [
+        ("Rain fed annual crops", "Land redistribution", "80"), ("Agricultural", "Gift", " Average "), (None, None, None)]
+    assert [i for i in out.issues if i.entity == "land"] == []
 
 
 def test_values_added_as_other_are_reported(transformer):

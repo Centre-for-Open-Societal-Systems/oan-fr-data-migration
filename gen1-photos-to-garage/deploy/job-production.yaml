@@ -1,0 +1,43 @@
+# Example: the farmer photos of Gen1 production (export + upload), in Gen1's namespace, reading Odoo's filestore
+# from Odoo's own data volume, read only. Gen1 production keeps every photo in the filestore (README.md, "Gen1
+# production"). Fill in the <...> values before applying; nothing here writes to Gen1.
+# Not run yet: try it on a few people first (--limit 100).
+#
+#   kubectl -n <namespace> get deploy ati-fp-odoo -o jsonpath='{.spec.template.spec.volumes}'   # the claim name
+#   kubectl -n <namespace> create secret generic gen1-photos --from-env-file=photos.env          # see below
+#   kubectl -n <namespace> apply -f job-production.yaml
+#   kubectl -n <namespace> logs -f job/gen1-photos-to-garage
+#
+# photos.env (README.md, "Set up"): SOURCE_DSN (read-only user), GARAGE_ENDPOINT, GARAGE_ACCESS_KEY_ID,
+# GARAGE_SECRET_ACCESS_KEY, GARAGE_BUCKET, and PHOTO_PREFIX / ORIGINAL_PREFIX if not the defaults.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gen1-photos-to-garage
+  namespace: <Gen1's namespace>
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 604800
+  template:
+    spec:
+      restartPolicy: Never
+      # If Odoo's volume is ReadWriteOnce, run on Odoo's node:
+      # nodeSelector: {kubernetes.io/hostname: <Odoo's node>}
+      containers:
+      - name: photos
+        image: <the migration image, which holds this tool in /migration/gen1-photos-to-garage>
+        workingDir: /migration/gen1-photos-to-garage
+        command: [python, photos_to_garage.py, run,
+                  --filestore, /odoo/data/filestore/socialregistrydb,
+                  --out, /out]
+        # add --resized-when-no-original to give a person without an original Odoo's 1024 copy
+        envFrom: [{secretRef: {name: gen1-photos}}]
+        resources: {requests: {cpu: "2", memory: 1Gi}, limits: {memory: 3Gi}}
+        volumeMounts:
+        - {name: odoo, mountPath: /odoo, readOnly: true}
+        - {name: out, mountPath: /out}
+      volumes:
+      - name: odoo
+        persistentVolumeClaim: {claimName: <Odoo's data volume claim>, readOnly: true}
+      - name: out  # the run folder: every photo (personal data), sized as README.md says; keep manifest.csv and the summaries
+        persistentVolumeClaim: {claimName: <a volume for the run folder>}
