@@ -91,7 +91,7 @@ res.partner | disabled | M | Farmer.record_status, Household.record_status | a d
 res.partner | disabled_reason | M | Farmer.record_status_reason, Household.record_status_reason | for a disabled farmer or household
 res.partner | disabled_by | N | | who disabled the farmer
 res.partner | odk_instance_id | M | Farmer.odk_instance_id |
-res.partner | is_duplicated | M | Farmer.is_duplicated |
+res.partner | is_duplicated | M | Farmer.is_duplicated | true, false or empty, as in Gen 1 (a Gen 1 database without the column gives empty); an approved farmer flagged as a duplicate is reported
 res.partner | rec_import_source | M | Farmer.import_source | the source's name
 res.partner | region | M | Farmer.region_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json, HouseholdMember.geo_code_hierarchy_json | the Gen 1 code is the Master Data unit ID (one to one)
 res.partner | zone | M | Farmer.zone_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json, HouseholdMember.geo_code_hierarchy_json |

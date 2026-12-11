@@ -972,3 +972,25 @@ def test_the_fingerprint_changes_when_the_row_id_part_is_missing_from_an_old_one
     old = {k: v for k, v in now.items() if k != "legacy_id"}
     assert source.changed_parts(old, now) == ["legacy_id"]
     assert source.changed_parts(now, source.fingerprint({"farmers": [{"id": 7}], "households": [{"id": 70}]})) == []
+
+
+def test_is_duplicated_is_carried_as_gen1_has_it_and_an_approved_duplicate_is_reported(transformer):
+    out = transformer(data([farmer(1, state="approved", is_duplicated=True), farmer(2, state="approved", is_duplicated=False),
+                            farmer(3, state="approved", is_duplicated=None),
+                            farmer(4, state="draft", is_duplicated=True),
+                            farmer(5, state="approved", is_duplicated=True, active=False),
+                            farmer(6, state="approved", is_duplicated=True, disabled=datetime(2025, 3, 1))]))
+    flags = {r["legacy_id"]: r["is_duplicated"] for r in out.farmers}
+    assert flags == {"1": True, "2": False, "3": None, "5": True, "6": True}
+    # only an approved farmer that is ACTIVE in Gen2 is reported: not a draft, an archived or a disabled one
+    assert [(i.severity, i.odoo_id) for i in out.issues if i.field == "is_duplicated"] == [("check", 1)]
+
+
+def test_the_fingerprint_counts_is_duplicated_only_when_it_is_set():
+    from farmer_profile import source
+    base = {"id": 7, "given_name": "A"}
+    unset = source.fingerprint({"farmers": [{**base, "is_duplicated": None}]})
+    assert unset == source.fingerprint({"farmers": [base]})   # records loaded before the flag was read: unchanged
+    assert source.changed_parts(unset, source.fingerprint({"farmers": [{**base, "is_duplicated": True}]})) == ["farmers"]
+    assert source.changed_parts(source.fingerprint({"farmers": [{**base, "is_duplicated": False}]}),
+                                source.fingerprint({"farmers": [{**base, "is_duplicated": True}]})) == ["farmers"]
