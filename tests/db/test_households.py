@@ -89,6 +89,7 @@ def test_only_a_lone_farmer_marked_household_head_gets_a_household(world):
 def test_a_household_without_exactly_one_head_is_not_migrated_and_its_farmers_are(world):
     """Decided 11 Dec 2026. 900: nobody has the Head membership, two are marked head, 2 is not a farmer. 901: nobody is
     the head in any way. 902: no Head membership, but 5 alone is marked head: migrated. 903: two Head memberships."""
+    from farmer_profile import source
     from farmer_profile.health import HOUSEHOLDS_NO_HEAD, NO_HEAD as REASON
     from farmer_profile.transform import NO_HEAD, NO_HEAD_NOT_A_FARMER
     world.farmers(7)
@@ -108,6 +109,7 @@ def test_a_household_without_exactly_one_head_is_not_migrated_and_its_farmers_ar
             "households WHERE record_status = 'ACTIVE'", "farmers WHERE link_internal_record_id IS NULL", "farmers",
             "household_members WHERE record_status = 'ACTIVE'"))
 
+    assert source.headless(world.gen1) == [900, 901, 903]
     assert placed() == (1, 4, 6, 2)
     assert world.one("SELECT household_head FROM g2p_register_households") == "Abebe5 Kebede Tola"
     assert world.one("SELECT count(*) FROM g2p_register_lands") == 12  # two of each farmer

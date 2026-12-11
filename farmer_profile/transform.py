@@ -376,6 +376,23 @@ class HouseholdHeld(Exception):
     tries it again."""
 
 
+HEAD_MEMBERSHIP, MARKED_HEAD = "Head membership", "member marked household head"
+
+
+def head_of(gid, memberships, people) -> tuple[dict, str]:
+    """(the membership of a household's head, how farmer profile says so): the only Head membership, or else the only
+    member marked household head. people: the people in scope. A household with neither is not read (source.HEADED,
+    the same rule in SQL): should the two ever differ, it is held back, and no head is guessed."""
+    members = [m for m in memberships if m["farmer_id"] in people]
+    heads, how = [m for m in members if "head" in (m.get("kinds") or "").lower().split(",")], HEAD_MEMBERSHIP
+    if len(heads) != 1:
+        heads, how = [m for m in members if C.yes_no(people[m["farmer_id"]]["hh_is_household_head"])], MARKED_HEAD
+    if len(heads) != 1:
+        raise HouseholdHeld(f"household {gid}: farmer profile does not say which is its head (no single Head membership, "
+                            "no single member marked household head): set one in farmer profile")
+    return heads[0], how
+
+
 class Transformer:
     def __init__(self, pack_codes: C.PackCodes, geo, master=None):
         """master: masterdata.MasterData. Every coded value is checked against
@@ -499,7 +516,7 @@ class Transformer:
                 self.issue("skipped", "farm_inputs", pid, "partner_id", None, NOT_A_FARMER)
             if _member_answered(people[pid]):
                 self.issue("skipped", "membership", pid, "partner_id", None, NOT_A_FARMER_MEMBERSHIP)
-        self.route(out, farmers, members_of, household_of)
+        self.route(out, people, farmers, members_of, household_of)
         out.id_counts.update(self.id_kinds(farmers))
         out.placement.update({"farmers_register": len(out.farmers), "farmers_draft": len(out.intake.get("Farmer", [])),
                               "households_register": len(out.households)})
@@ -530,7 +547,7 @@ class Transformer:
                 out["other_carried" if number else "other_new"] += 1
         return out
 
-    def route(self, out, farmers, members_of, household_of):
+    def route(self, out, people, farmers, members_of, household_of):
         """Draft farmers go to Gen2's farmer intake form, as a submission each, not to its register.
         A draft farmer loses the Farmer ID: Gen2 gives one when the submission is approved (the number stays
         reserved in its ID generator, and the submission's remarks carry it). The farmer's phones, lands, crops,
@@ -555,7 +572,7 @@ class Transformer:
                 continue
             others = [fid for fid in members if fid not in drafts]
             if not others and len(waiting) > 1:
-                head = self.draft_head(gid, memberships, farmers, drafts)
+                head = self.draft_head(gid, memberships, people, drafts)
                 if head in inside.values():
                     raise HouseholdHeld(f"household {gid}: its head, farmer {head}, is the head of another household "
                                         "whose farmers are all drafts, and a submission holds one household")
@@ -618,24 +635,15 @@ class Transformer:
             out.submissions.append(row)
 
     @staticmethod
-    def draft_head(gid, memberships, farmers, drafts):
-        """The draft farmer whose submission carries a household of drafts only: its Head membership, else the one
-        farmer marked household head. When Gen1 does not say, or says a person who is not a draft farmer, the
-        household is held back (HouseholdHeld) until farmer profile does."""
-        heads = [m["farmer_id"] for m in memberships if "head" in (m.get("kinds") or "").lower().split(",")]
-        how = "Head membership"
-        if len(heads) != 1:
-            heads = [m["farmer_id"] for m in memberships
-                     if m["farmer_id"] in farmers and C.yes_no(farmers[m["farmer_id"]]["hh_is_household_head"])]
-            how = "farmer marked household head"
-            if len(heads) != 1:
-                raise HouseholdHeld(f"household {gid}: all its farmers are drafts, and farmer profile does not say "
-                                    "which is its head (no single Head membership, no single farmer marked household "
-                                    "head): set one in farmer profile")
-        if heads[0] not in drafts:
+    def draft_head(gid, memberships, people, drafts):
+        """The draft farmer whose submission carries a household of drafts only: its head. When that is a person who is
+        not a draft farmer, the household is held back (HouseholdHeld) until farmer profile says another."""
+        membership, how = head_of(gid, memberships, people)
+        head = membership["farmer_id"]
+        if head not in drafts:
             raise HouseholdHeld(f"household {gid}: all its farmers are drafts, but its head (the {how}, "
-                                f"{heads[0]}) is not one of them: set a draft farmer as its head in farmer profile")
-        return heads[0]
+                                f"{head}) is not one of them: set a draft farmer as its head in farmer profile")
+        return head
 
     def details(self, pid, person, farmer: bool, reg_ids, phone_rows) -> dict:
         """What a person's Farmer and member records share: their Fayda ID, phone numbers,
@@ -869,13 +877,11 @@ class Transformer:
         for fid in missing:
             self.issue("skipped", "household_member", fid, "individual", None, "member is not a registrant in farmer profile")
         members = [(m, f) for m, f in members if f is not None]
-        heads = [(m, f) for m, f in members if "head" in (m.get("kinds") or "").lower().split(",")]
-        if len(heads) != 1:
-            flagged = [(m, f) for m, f in members if C.yes_no(f["hh_is_household_head"])]
-            heads = flagged[:1] if len(flagged) == 1 else members[:1]
-            self.issue("check", "household", gid, "head", len(heads), "no single Head membership: head taken from "
-                       + ("the farmer marked head" if len(flagged) == 1 else "the first member"))
-        head_membership, head = heads[0]
+        head_membership, how = head_of(gid, memberships, people)
+        head = people[head_membership["farmer_id"]]
+        if how == MARKED_HEAD:
+            self.issue("check", "household", gid, "head", head["id"], "no single Head membership: head taken from the "
+                       + MARKED_HEAD)
         created = (group or {}).get("create_date") or head["create_date"]
         written = (group or {}).get("write_date") or head["write_date"]
         creator = (group or {}).get("creator") or head["creator"]

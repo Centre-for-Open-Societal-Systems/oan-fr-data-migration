@@ -134,23 +134,24 @@ IN_SCOPE = "p.is_registrant AND NOT p.is_group"
 # The households to migrate: the ones farmer profile has one head for, the only Head membership, or else the only member
 # marked household head (decided 11 Dec 2026). Any other is not migrated, and its people are read as in no household
 # ("headless"), so a farmer in it is migrated without one. Add a condition on m to look at some households only.
-HEADED = """
+_HOUSEHOLDS = """
     SELECT m."group" FROM g2p_group_membership m JOIN res_partner p ON p.id = m.individual
      WHERE NOT coalesce(m.is_ended, false) AND m."group" IS NOT NULL AND """ + IN_SCOPE + """{}
      GROUP BY 1
-    HAVING count(*) FILTER (WHERE EXISTS (
+    HAVING """
+_ONE_HEAD = """(count(*) FILTER (WHERE EXISTS (
                  SELECT 1 FROM g2p_group_membership_g2p_group_membership_kind_rel rel
                    JOIN g2p_group_membership_kind k ON k.id = rel.g2p_group_membership_kind_id
                   WHERE rel.g2p_group_membership_id = m.id AND lower(k.name) = 'head')) = 1
-        OR count(*) FILTER (WHERE lower(btrim(p.hh_is_household_head)) IN ('yes', 'true', '1')) = 1"""
+        OR count(*) FILTER (WHERE lower(btrim(p.hh_is_household_head)) IN ('yes', 'true', '1')) = 1)"""
+HEADED = _HOUSEHOLDS + _ONE_HEAD
 
 
 def headless(conn) -> list[int]:
-    """The households with people in scope in them that are not migrated: farmer profile does not have one head for them."""
+    """The households with people in scope in them that are not migrated: farmer profile does not have one head for them.
+    In one pass over the memberships: NOT IN (HEADED) can be worked out anew for each of them."""
     with conn.cursor() as cur:
-        cur.execute("SELECT DISTINCT m.\"group\" FROM g2p_group_membership m JOIN res_partner p ON p.id = m.individual "
-                    "WHERE NOT coalesce(m.is_ended, false) AND m.\"group\" IS NOT NULL AND " + IN_SCOPE
-                    + " AND m.\"group\" NOT IN (" + HEADED.format("") + ") ORDER BY 1")
+        cur.execute(_HOUSEHOLDS.format("") + "NOT " + _ONE_HEAD + " ORDER BY 1")
         return [r[0] for r in cur.fetchall()]
 
 

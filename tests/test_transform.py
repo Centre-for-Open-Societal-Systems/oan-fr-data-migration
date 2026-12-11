@@ -895,10 +895,27 @@ def test_a_household_of_drafts_with_no_clear_draft_head_is_held_back(transformer
     with pytest.raises(HouseholdHeld, match="does not say which is its head"):
         transformer(data([farmer(1, state="draft", hh_is_household_head="yes"),
                           farmer(2, state="draft", hh_is_household_head="yes")], **memberships))
-    # the head is a person who is not a farmer
+    # the head is a person who is not a farmer: by the Head membership, or as the only member marked head
     memberships = household_of(3, 1, 2)
-    with pytest.raises(HouseholdHeld, match="is not one of them"):
-        transformer(data([farmer(1, state="draft"), farmer(2, state="draft"), farmer(3, is_farmer="no")], **memberships))
+    people = [farmer(1, state="draft", hh_is_household_head="no"), farmer(2, state="draft", hh_is_household_head="no"),
+              farmer(3, is_farmer="no", hh_is_household_head="yes")]
+    with pytest.raises(HouseholdHeld, match="the Head membership, 3. is not one of them"):
+        transformer(data(people, **memberships))
+    for m in memberships["memberships"]:
+        m["kinds"] = "Son"
+    with pytest.raises(HouseholdHeld, match="the member marked household head, 3. is not one of them"):
+        transformer(data(people, **memberships))
+
+
+def test_no_head_is_ever_guessed(transformer):
+    """source.HEADED leaves out a household without one head; if one gets here all the same, it is held back."""
+    from farmer_profile.transform import HouseholdHeld
+    for marked in ("no", "yes"):  # nobody is marked head, or both are
+        memberships = household_of(1, 2)
+        for m in memberships["memberships"]:
+            m["kinds"] = "Son"
+        with pytest.raises(HouseholdHeld, match="does not say which is its head"):
+            transformer(data([farmer(i, state="approved", hh_is_household_head=marked) for i in (1, 2)], **memberships))
 
 
 def test_a_household_without_one_head_is_not_migrated_and_its_farmer_is(transformer):

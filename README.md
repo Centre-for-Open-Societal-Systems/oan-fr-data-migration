@@ -900,8 +900,9 @@ These are reported per record, so each can be revisited:
   draft's submission needs one before it is approved). Someone who is not a
   farmer and in no household has nothing to be a member of: not migrated, and
   reported.
-- **Phone numbers (decided 11 Dec 2026).** A number starting 07, 09 or 251 is
-  written as +251. One that is not Ethiopian is left out and reported.
+- **Phone numbers (decided 11 Dec 2026).** A number of 9 digits, after a 251 and
+  a 0 it may start with (0712345678, 251912345678, 912345678), is written as +251
+  and the 9 digits. Any other, such as a foreign number, is left out and reported.
 - **Household head (decided 11 Dec 2026).** The head is the `Head` membership;
   if there isn't exactly one, the one member marked household head. A household
   without either is **not migrated**: its farmers are, without a household, and
@@ -951,7 +952,7 @@ These are reported per record, so each can be revisited:
   submission has the household and all its members, and the other drafts'
   submissions have only the farmer, with `link_internal_record_id` set to that
   household. The head is the draft with the `Head` membership, else the one
-  farmer marked household head. When that person is not a draft farmer, the
+  member marked household head. When that person is not a draft farmer, the
   household is **held back**: it is reported as failed (`HouseholdHeld`) and the
   next run tries it again, once farmer profile says who the head is (the run
   stops at `--max-failures` failed households, 100 by default: raise it if many
