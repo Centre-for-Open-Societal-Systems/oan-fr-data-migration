@@ -953,8 +953,14 @@ row id").
   first, decided 10 Dec 2026; farmer profile writes a FIN as `0000 0000 0000`).
   Gen2 keeps one Fayda ID and takes 12 or 16 digits only: a value that is not is
   left out and reported, and the UID is used when the FAN is not valid. A
-  farmer with both keeps the FAN; that is reported. `national_id_masked` is twelve `*` and its last four
+  farmer with both keeps the FAN, and the UID in Gen2's `fin` (a registry
+  without that column: reported). `national_id_masked` is twelve `*` and its last four
   digits.
+- **Data migration related fields** (farmer-registry PR 402). Where the
+  registry has them, a farmer gets the FIN, the Fayda ID's status, expiry date
+  and Fayda's answer, the source databases and the orphan flag, and a phone
+  gets the date it was collected. Not filled: the NRLAIS check, which Gen2's
+  Land API service sets, and the enrichment, which farmer profile does not have.
 - **Crop disease.** Each crop keeps all distinct `INFESTATION_AGENT` codes.
   A disease without its own code becomes `AGENT_OTHER` and its name is reported.
 
