@@ -899,7 +899,8 @@ def planned_units(dst, src) -> tuple[list, dict, dict]:
 
 def reg_ids(src, farmer_ids):
     """g2p_reg_id rows as source.read() has them, with their own id (a change names it)."""
-    return rows(src, """SELECT r.id, r.partner_id, t.name AS id_type, r.value, r.status
+    return rows(src, """SELECT r.id, r.partner_id, t.name AS id_type, r.value, r.status, r.description, r.expiry_date,
+                          r.fayda_processed, r.fayda_response_status
                           FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type
                          WHERE r.partner_id = ANY(%s) ORDER BY r.id""", (farmer_ids,))
 

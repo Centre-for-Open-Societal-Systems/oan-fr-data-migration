@@ -131,6 +131,29 @@ FARMER = "lower(btrim(coalesce({p}.is_farmer, ''))) = 'yes'"
 IN_SCOPE = "p.is_registrant AND NOT p.is_group"
 
 
+# The households to migrate: the ones farmer profile has one head for, the only Head membership, or else the only member
+# marked household head (decided 11 Dec 2026). Any other is not migrated, and its people are read as in no household
+# ("headless"), so a farmer in it is migrated without one. Add a condition on m to look at some households only.
+HEADED = """
+    SELECT m."group" FROM g2p_group_membership m JOIN res_partner p ON p.id = m.individual
+     WHERE NOT coalesce(m.is_ended, false) AND m."group" IS NOT NULL AND """ + IN_SCOPE + """{}
+     GROUP BY 1
+    HAVING count(*) FILTER (WHERE EXISTS (
+                 SELECT 1 FROM g2p_group_membership_g2p_group_membership_kind_rel rel
+                   JOIN g2p_group_membership_kind k ON k.id = rel.g2p_group_membership_kind_id
+                  WHERE rel.g2p_group_membership_id = m.id AND lower(k.name) = 'head')) = 1
+        OR count(*) FILTER (WHERE lower(btrim(p.hh_is_household_head)) IN ('yes', 'true', '1')) = 1"""
+
+
+def headless(conn) -> list[int]:
+    """The households with people in scope in them that are not migrated: farmer profile does not have one head for them."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT DISTINCT m.\"group\" FROM g2p_group_membership m JOIN res_partner p ON p.id = m.individual "
+                    "WHERE NOT coalesce(m.is_ended, false) AND m.\"group\" IS NOT NULL AND " + IN_SCOPE
+                    + " AND m.\"group\" NOT IN (" + HEADED.format("") + ") ORDER BY 1")
+        return [r[0] for r in cur.fetchall()]
+
+
 def select_farmers(conn, limit=None, ids=None, complete=False) -> list[int]:
     """Odoo ids of the farmers to migrate: the given ids, or every farmer in
     scope (the first `limit` of them; with complete, only those with a
@@ -150,7 +173,9 @@ def select_farmers(conn, limit=None, ids=None, complete=False) -> list[int]:
 
 def read(conn, farmer_ids: list[int]) -> dict:
     with conn.cursor() as cur:
-        # The households of these farmers, and every member of them
+        # The households of these farmers that are migrated, and every member of them
+        theirs = '(SELECT "group" FROM g2p_group_membership WHERE individual = ANY(%s))'
+        headed = HEADED.format(f' AND m."group" IN {theirs}')
         memberships = _rows(cur, """
             SELECT m.id, m."group" AS household_id, m.individual AS farmer_id, m.start_date, m.status, m.is_ended,
                    (SELECT string_agg(k.name, ',' ORDER BY k.name)
@@ -158,9 +183,15 @@ def read(conn, farmer_ids: list[int]) -> dict:
                       JOIN g2p_group_membership_kind k ON k.id = rel.g2p_group_membership_kind_id
                      WHERE rel.g2p_group_membership_id = m.id) AS kinds
               FROM g2p_group_membership m
-             WHERE m."group" IN (SELECT "group" FROM g2p_group_membership WHERE individual = ANY(%s))
+             WHERE m."group" IN (""" + headed + """)
                AND NOT coalesce(m.is_ended, false)
              ORDER BY m."group", m.id""", (farmer_ids,))
+        no_head = _rows(cur, """
+            SELECT m."group" AS household_id, m.individual AS farmer_id
+              FROM g2p_group_membership m
+             WHERE m.individual = ANY(%s) AND NOT coalesce(m.is_ended, false) AND m."group" IS NOT NULL
+               AND m."group" NOT IN (""" + headed + """)
+             ORDER BY 1, 2""", (farmer_ids, farmer_ids))
         everyone = sorted(set(farmer_ids) | {m["farmer_id"] for m in memberships})
         # The household (group) itself: its address, whether it is disabled or archived, and its kind
         households = _rows(cur, """
@@ -171,7 +202,7 @@ def read(conn, farmer_ids: list[int]) -> dict:
              WHERE p.id = ANY(%s)""", (sorted({m["household_id"] for m in memberships}),))
         farmers = _rows(cur, FARMERS.replace("{is_duplicated}", _is_duplicated(cur)), (everyone,))
         ids = _rows(cur, """
-            SELECT r.partner_id, t.name AS id_type, r.value, r.status, r.expiry_date, r.fayda_processed,
+            SELECT r.partner_id, t.name AS id_type, r.value, r.status, r.description, r.expiry_date, r.fayda_processed,
                    r.fayda_response_status
               FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type
              WHERE r.partner_id = ANY(%s) ORDER BY r.id""", (everyone,))
@@ -238,7 +269,7 @@ def read(conn, farmer_ids: list[int]) -> dict:
              ORDER BY 1, 2, 3""", {"p": everyone})
     return {"farmers": farmers, "households": households, "memberships": memberships, "ids": ids,
             "incomes": incomes, "phones": phones, "lands": lands, "crops": crops, "livestock": livestock,
-            "inputs": inputs}
+            "inputs": inputs, "headless": no_head}
 
 
 # -- units --------------------------------------------------------------------------------
@@ -263,7 +294,7 @@ def units(conn, farmer_ids: list[int]) -> tuple[list[Unit], list[int]]:
         people = {r[0] for r in cur.fetchall()}
         cur.execute("""
             SELECT m."group", m.individual FROM g2p_group_membership m JOIN res_partner p ON p.id = m.individual
-             WHERE NOT coalesce(m.is_ended, false) AND """ + IN_SCOPE + """ AND m."group" IS NOT NULL
+             WHERE NOT coalesce(m.is_ended, false) AND """ + IN_SCOPE + """ AND m."group" IN (""" + HEADED.format("") + """)
              ORDER BY 1, 2""")
         parent, members, groups_of = {}, collections.defaultdict(list), collections.defaultdict(list)
 
@@ -334,12 +365,16 @@ def split(data: dict, some_units: list[Unit]) -> dict:
         for row in data[part]:
             if row["partner_id"] in of_farmer:
                 out[of_farmer[row["partner_id"]]][part].append(row)
+    for row in data["headless"]:
+        if row["farmer_id"] in of_farmer:
+            out[of_farmer[row["farmer_id"]]]["headless"].append(row)
     return out
 
 
 def merge(parts: list[dict]) -> dict:
     """The opposite of split."""
-    keys = ("farmers", "households", "memberships", "ids", "incomes", "phones", "lands", "crops", "livestock", "inputs")
+    keys = ("farmers", "households", "memberships", "ids", "incomes", "phones", "lands", "crops", "livestock", "inputs",
+            "headless")
     return {k: [row for p in parts for row in p[k]] for k in keys}
 
 
@@ -384,13 +419,15 @@ _NOT_COUNTED = {"create_date", "write_date", "start_date", "status", "is_ended"}
 
 
 _COUNTED_WHEN_SET = ("is_duplicated", "is_orphan", "source_dbs", "expiry_date", "fayda_processed",
-                     "fayda_response_status", "date_collected")
+                     "fayda_response_status", "date_collected", "description")
 
 
 def fingerprint(data: dict) -> dict:
     """part -> a hash of its rows, e.g. {"farmers": "9f..", "phones": "07.."}."""
     out = {}
     for part, rows in data.items():
+        if part == "headless":  # not migrated: no value of it is in Gen2
+            continue
         lines = []
         for row in rows:
             kept = {k: v for k, v in row.items() if k not in _NOT_COUNTED}

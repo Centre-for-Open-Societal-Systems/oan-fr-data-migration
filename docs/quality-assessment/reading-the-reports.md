@@ -99,10 +99,10 @@ without a target is a number to know (INFO), and not a check.
 | Reconciliation | Is every Gen1 record accounted for? It counts where each one ended up. | 19 | 49 |
 | Run health | Did the loads finish, what failed, and has Gen2 given out numbers and calculated scores? | 29 | 10 |
 | Quality | Are the values in Gen2 right and complete, and are the records linked correctly? | 47 | 36 |
-| IDs | Can every record be traced back to Gen1, and did the IDs people use come across? | 17 | 23 |
+| IDs | Can every record be traced back to Gen1, and did the IDs people use come across? | 18 | 25 |
 | By region, source and status | Is one group of farmers worse off than the others? | 1 | none |
-| Summary | The migration in a few numbers: how many farmers and households arrived completely, partly, or not at all. | 15 | none |
-| **Total** | | **128** | **118** |
+| Summary | The migration in a few numbers: how many farmers and households arrived completely, partly, or not at all. | 16 | none |
+| **Total** | | **130** | **120** |
 
 The numbers are always the same. The colours on the Overview add up to the checks. The metrics of each
 area are listed below, all of them, under the names they have in the workbook.
@@ -294,9 +294,9 @@ What needs attention comes first. The sheet can be filtered by **Result** or **M
 
 Can every record be traced back to Gen1, and did the IDs people use come across?
 
-It has 22 checks: both IDs saved, for each of the nine kinds of record; five kinds of Gen1 ID that should
-be in Gen2 (Farmer ID, RID, ODK farmer ID, Mavuno Farmer ID, land ID); the Fayda ID, which should have arrived and which
-Gen1 should not hold in a form Gen2 refuses (12 or 16 digits), each for farmers and for household members; and four about
+It has 25 checks: both IDs saved, for each of the nine kinds of record; six kinds of Gen1 ID that should
+be in Gen2 (Farmer ID, RID, ODK farmer ID, Mavuno Farmer ID, PSUT, land ID); the Fayda ID (FAN) and the FIN, which should have
+arrived and which Gen1 should not hold in a form Gen2 refuses (a FAN of 16 digits, a FIN of 12), each for farmers and for household members; and four about
 farmer numbers in Gen2's ID generator: every Gen1 number reserved, no farmer waiting to have their number written over, no Gen1 number
 on another farmer, and no farmer in Gen2 that the migration did not load.
 
@@ -304,12 +304,13 @@ on another farmer, and no farmer in Gen2 that the migration did not load.
 |---|---|---|---|---|
 | Migrated records with both IDs saved | 100% | **yes** | The record's Gen1 ID and its Gen2 ID are saved side by side, so that one can be found from the other. | Ask the migration team: a record without them cannot be traced back to Gen1. |
 | Gen1 Farmer IDs that arrived unchanged | 100% | **yes** | Of the farmers who had a number (FR-...) in Gen1, how many have the same number in Gen2. | Ask the migration team to find out why. |
-| Fayda IDs (UID or FAN) that arrived | 100% | **yes** | Of the farmers and the household members who had a valid Fayda ID in Gen1 (12 or 16 digits; spaces do not matter), how many have it in Gen2. The UID is kept; the FAN only when the UID is not valid. | Ask the migration team to find out why. |
-| Gen1 Fayda IDs left out: not 12 or 16 digits | 0 | **yes** | Fayda IDs in Gen1 that are not 12 digits (a FIN) or 16 digits (a FAN), so Gen2 cannot take them. The person has no Fayda ID in Gen2. Counted in Gen1 itself, for farmers and for household members. A recorded reason does not clear it: it stays red until each ID is corrected in Gen1 or someone signs the person off. | migration-report.xlsx, sheet Issues, names the people and says how many digits (and other characters) the ID has, not the ID itself: look the ID up in Gen1. Have it corrected in Gen1 and load again, or get the person signed off. |
+| Fayda IDs (FAN) that arrived | 100% | **yes** | Of the farmers and the household members who had a valid FAN in Gen1 (16 digits; spaces do not matter), how many have it in Gen2, as their Fayda ID. | Ask the migration team to find out why. |
+| FINs (UID) that arrived | 100% | **yes** | Of the farmers and the household members who had a valid FIN in Gen1 (its UID: 12 digits; spaces do not matter), how many have it in Gen2, in the FIN field. A FIN is never the Fayda ID (decided 11 Dec 2026). | Ask the migration team to find out why. |
+| Gen1 Fayda IDs left out: not 16 digits (FAN) or 12 (FIN) | 0 | **yes** | FANs in Gen1 that are not 16 digits and FINs (UIDs) that are not 12, so Gen2 cannot take them. The person does not have that ID in Gen2. Counted in Gen1 itself, for farmers and for household members. A recorded reason does not clear it: it stays red until each ID is corrected in Gen1 or someone signs the person off. | migration-report.xlsx, sheet Issues, names the people and says how many digits (and other characters) the ID has, not the ID itself: look the ID up in Gen1. Have it corrected in Gen1 and load again, or get the person signed off. |
 | RIDs that arrived | 100% |  | Of the farmers who had a Fayda registration number (RID) in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
 | ODK farmer IDs that arrived | 100% |  | Of the farmers who had an ODK form number in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
 | Mavuno Farmer IDs that arrived | 100% |  | Of the farmers who had a Mavuno Farmer ID in Gen1, how many have it in Gen2, as the Pula ID. | Ask the migration team to find out why. |
-| UIDs (FIN) not carried: the farmer has a FAN too | none |  | These farmers have two Fayda IDs in Gen1, a UID (FIN) and a FAN. The FAN is their Fayda ID in Gen2 (decided 10 Dec 2026), and this registry has no FIN field or the UID is not 12 digits. The UID is in Gen1 only. |  |
+| FINs (UID) not carried: Gen2 has no field for them | none |  | This registry has no FIN field on the farmer, or on the household member: their FINs stay in Gen1 only. | Update the registry, then run the migration again. |
 | PSUT IDs that arrived | 100% | **yes** | Of the farmers with a valid-length PSUT in Gen1, how many have the same ID in Gen2. | Ask the migration team to find out why. |
 | Gen1 IDs not carried: their type has no Gen2 column | none |  | These ID types have no Gen2 column, so their values stay in Gen1. migration-report.xlsx, sheet Issues, names the farmers and the types, never the IDs. |  |
 | Gen1 IDs not carried: the person is not a farmer, and their member record has no column for the type | none |  | A person who answered no to 'Are you a farmer?' is in Gen2 as a household member only, and that record has columns for the Fayda ID and the ODK member ID, not for the RID, the ODK farmer ID, Mavuno Farmer ID or PSUT. These IDs stay in Gen1 only. migration-report.xlsx, sheet Issues, names the people and the types, never the IDs. | Correct the answer in Gen1 if the person is a farmer, or accept it. |
@@ -352,6 +353,7 @@ only, and in the database under the area Summary.
 | People who are not farmers: household members only | none |  | People Gen1 has as not a farmer (answered no). They are in Gen2 as household members, with no Farmer record, and are not among the farmers above. | They are checked on the sheet Reconciliation: 'Not farmers'. |
 | Households with no one in them | none |  | Active households in Gen1 with no current member. The migration does not load them: there is nobody to carry. |  |
 | Households with people in them, none a registrant | none |  | Active households whose people are none of them registrants. The migration starts from registrants, so it does not reach them. | Ask the Gen1 team whether these people should be in Gen2. |
+| Households with no single head in Gen1 | none |  | Households with people in them that Gen1 does not have one head for. They are not migrated; a farmer in one is migrated without a household. | Set the head in Gen1: the next run migrates the household. |
 
 
 

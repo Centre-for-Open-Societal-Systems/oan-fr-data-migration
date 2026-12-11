@@ -84,3 +84,53 @@ def test_only_a_lone_farmer_marked_household_head_gets_a_household(world):
     code, out = world.migrate()
     assert code == 0, out[-3000:]
     assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE link_internal_record_id IS NULL") == 1
+
+
+def test_a_household_without_exactly_one_head_is_not_migrated_and_its_farmers_are(world):
+    """Decided 11 Dec 2026. 900: nobody has the Head membership, two are marked head, 2 is not a farmer. 901: nobody is
+    the head in any way. 902: no Head membership, but 5 alone is marked head: migrated. 903: two Head memberships."""
+    from farmer_profile.health import HOUSEHOLDS_NO_HEAD, NO_HEAD as REASON
+    from farmer_profile.transform import NO_HEAD, NO_HEAD_NOT_A_FARMER
+    world.farmers(7)
+    for gid, people in ((900, (1, 2)), (901, (3,)), (902, (4, 5)), (903, (6, 7))):
+        world.household(gid, *people)
+    kind = "UPDATE g2p_group_membership_g2p_group_membership_kind_rel SET g2p_group_membership_kind_id = %s "
+    world.source(kind % 4)
+    world.source(kind % 1 + "WHERE g2p_group_membership_id IN (903006, 903007)")
+    world.source("UPDATE res_partner SET hh_is_household_head = 'no' WHERE id IN (3, 4, 6, 7)")
+    world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 2")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+
+    def placed():
+        """(households in the register, its farmers without a household, all its farmers, household members)"""
+        return tuple(world.one(f"SELECT count(*) FROM g2p_register_{q}") for q in (
+            "households WHERE record_status = 'ACTIVE'", "farmers WHERE link_internal_record_id IS NULL", "farmers",
+            "household_members WHERE record_status = 'ACTIVE'"))
+
+    assert placed() == (1, 4, 6, 2)
+    assert world.one("SELECT household_head FROM g2p_register_households") == "Abebe5 Kebede Tola"
+    assert world.one("SELECT count(*) FROM g2p_register_lands") == 12  # two of each farmer
+    assert [k for k, r in world.issues("check") if r == NO_HEAD] == ["solo-1", "solo-3", "solo-6", "solo-7"]
+    assert [k for k, r in world.issues("skipped") if r == NO_HEAD_NOT_A_FARMER] == ["solo-2"]
+    code, out = world.verify()
+    assert code == 0, out[-3000:]
+    world.health()
+    assert world.measured(HOUSEHOLDS_NO_HEAD, "household")[0] == 3
+    assert world.measured("Out of scope, by reason", "household", REASON)[0] == 3
+    assert world.measured("Out of scope, by reason", "member", REASON)[0] == 5
+    assert world.measured("Loaded, of what should be", "household")[:2] == (1, 1)
+    assert world.measured("Unexplained", "member")[0] == 0
+    # a rerun changes nothing
+    n = world.counts()
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.counts() == n
+    assert world.one("SELECT count(*) FROM migration.change WHERE run_id = (SELECT max(run_id) FROM migration.run)") == 0
+    # Gen1 has a head for 901 now: the next run brings it, and links its farmer
+    world.source(kind % 1 + "WHERE g2p_group_membership_id = 901003")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert placed() == (2, 3, 6, 3)
+    code, out = world.verify()
+    assert code == 0, out[-3000:]

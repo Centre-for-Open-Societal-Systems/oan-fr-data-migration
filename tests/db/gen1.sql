@@ -58,7 +58,7 @@ CREATE TABLE g2p_group_membership_g2p_group_membership_kind_rel (g2p_group_membe
 CREATE TABLE g2p_id_type (id integer PRIMARY KEY, name varchar);
 INSERT INTO g2p_id_type VALUES (1, 'UID'), (2, 'FAN'), (3, 'RID');
 CREATE TABLE g2p_reg_id (id integer PRIMARY KEY, partner_id integer, id_type integer, value varchar, status varchar,
-  expiry_date date, fayda_processed varchar, fayda_response_status text);
+  expiry_date date, fayda_processed varchar, fayda_response_status text, description varchar);
 CREATE TABLE g2p_hh_income (id integer PRIMARY KEY, name varchar);
 CREATE TABLE g2p_hh_income_res_partner_rel (res_partner_id integer, g2p_hh_income_id integer);
 CREATE TABLE g2p_phone_number (id integer PRIMARY KEY, partner_id integer, phone_no varchar, phone_type varchar,

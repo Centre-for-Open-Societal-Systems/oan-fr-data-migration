@@ -288,12 +288,15 @@ GUIDE = {
         "Ask the migration team: a record without them cannot be traced back to Gen1."),
     "Gen1 Farmer IDs that arrived unchanged": (
         "Of the farmers who had a number (FR-...) in Gen1, how many have the same number in Gen2.", _BROKEN),
-    "Fayda IDs (UID or FAN) that arrived": (
-        "Of the farmers and the household members who had a valid Fayda ID in Gen1 (12 or 16 digits; spaces do not matter), "
-        "how many have it in Gen2. The UID is kept; the FAN only when the UID is not valid.", _BROKEN),
-    "Gen1 Fayda IDs left out: not 12 or 16 digits": (
-        "Fayda IDs in Gen1 that are not 12 digits (a FIN) or 16 digits (a FAN), so Gen2 cannot take them. The person has no "
-        "Fayda ID in Gen2. Counted in Gen1 itself, for farmers and for household members. A recorded reason does not clear it: it stays red "
+    "Fayda IDs (FAN) that arrived": (
+        "Of the farmers and the household members who had a valid FAN in Gen1 (16 digits; spaces do not matter), how many have "
+        "it in Gen2, as their Fayda ID.", _BROKEN),
+    "FINs (UID) that arrived": (
+        "Of the farmers and the household members who had a valid FIN in Gen1 (its UID: 12 digits; spaces do not matter), how "
+        "many have it in Gen2, in the FIN field. A FIN is never the Fayda ID (decided 11 Dec 2026).", _BROKEN),
+    "Gen1 Fayda IDs left out: not 16 digits (FAN) or 12 (FIN)": (
+        "FANs in Gen1 that are not 16 digits and FINs (UIDs) that are not 12, so Gen2 cannot take them. The person does not have "
+        "that ID in Gen2. Counted in Gen1 itself, for farmers and for household members. A recorded reason does not clear it: it stays red "
         "until each ID is corrected in Gen1 or someone signs the person off.",
         "migration-report.xlsx, sheet Issues, names the people and says how many digits (and other characters) the ID has, not the ID itself: look the ID up in Gen1. Have it corrected in Gen1 and load again, "
         "or get the person signed off."),
@@ -301,9 +304,9 @@ GUIDE = {
     "ODK farmer IDs that arrived": ("Of the farmers who had an ODK form number in Gen1, how many have it in Gen2.", _BROKEN),
     "Mavuno Farmer IDs that arrived": (
         "Of the farmers who had a Mavuno Farmer ID in Gen1, how many have it in Gen2, as the Pula ID.", _BROKEN),
-    "UIDs (FIN) not carried: the farmer has a FAN too": (
-        "These farmers have two Fayda IDs in Gen1, a UID (FIN) and a FAN. The FAN is their Fayda ID in Gen2 (decided 10 Dec 2026), and this registry has no FIN field or the UID is not 12 digits. "
-        "The UID is in Gen1 only.", ""),
+    "FINs (UID) not carried: Gen2 has no field for them": (
+        "This registry has no FIN field on the farmer, or on the household member: their FINs stay in Gen1 only.",
+        "Update the registry, then run the migration again."),
     "PSUT IDs that arrived": ("Of the farmers with a valid-length PSUT in Gen1, how many have the same ID in Gen2.", _BROKEN),
     "Gen1 IDs not carried: their type has no Gen2 column": (
         "These ID types have no Gen2 column, so their values stay in Gen1. migration-report.xlsx, sheet Issues, "
@@ -384,6 +387,9 @@ GUIDE = {
     "Households with people in them, none a registrant": (
         "Active households whose people are none of them registrants. The migration starts from registrants, so it does "
         "not reach them.", "Ask the Gen1 team whether these people should be in Gen2."),
+    "Households with no single head in Gen1": (
+        "Households with people in them that Gen1 does not have one head for. They are not migrated; a farmer in one is "
+        "migrated without a household.", "Set the head in Gen1: the next run migrates the household."),
 }
 
 # The first metric of each area, in the order above
@@ -433,8 +439,8 @@ CHECKS = {
     "Farmers sharing a Fayda ID with another migrated farmer": ("0", False, 1),
     "Farmers sharing a Fayda ID with a farmer already in Gen2": ("0", False, 1),
     "Migrated records with both IDs saved": ("100%", True, 9), "Gen1 Farmer IDs that arrived unchanged": ("100%", True, 1),
-    "Fayda IDs (UID or FAN) that arrived": ("100%", True, 2), "RIDs that arrived": ("100%", False, 1),
-    "Gen1 Fayda IDs left out: not 12 or 16 digits": ("0", True, 2),
+    "Fayda IDs (FAN) that arrived": ("100%", True, 2), "FINs (UID) that arrived": ("100%", True, 2), "RIDs that arrived": ("100%", False, 1),
+    "Gen1 Fayda IDs left out: not 16 digits (FAN) or 12 (FIN)": ("0", True, 2),
     "ODK farmer IDs that arrived": ("100%", False, 1), "Mavuno Farmer IDs that arrived": ("100%", False, 1), "PSUT IDs that arrived": ("100%", True, 1),
     "Land IDs that arrived": ("100%", False, 1),
     "Gen1 numbers not reserved in Gen2's ID generator": ("0", True, 1),

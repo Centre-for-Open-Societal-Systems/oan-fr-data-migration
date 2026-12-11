@@ -28,7 +28,8 @@ NAMESPACE = uuid.UUID("5b0c7f0e-6f43-4c2e-9a39-6d0f0a7c2f11")
 # Who created or approved a record when farmer profile does not say
 MIGRATED_BY = "farmer-profile-migration"
 # A Fayda ID as Gen2 takes it: a FIN (12 digits) or a FAN (16 digits), no spaces
-FAYDA = re.compile(r"^([0-9]{12}|[0-9]{16})$")
+# The Fayda ID in Gen2 is the FAN; the FIN has a field of its own (decided 11 Dec 2026; farmer-registry PR 408)
+FAN, FIN = re.compile(r"^[0-9]{16}$"), re.compile(r"^[0-9]{12}$")
 # The masked Fayda ID: twelve * and the last four digits (the registry's own form)
 MASK = "*" * 12
 # Farmer profile's states whose farmer is ACTIVE in Gen2: approved, or approved with a change asked for since
@@ -38,6 +39,11 @@ NO_HOUSEHOLD = ("in no household in farmer profile, and not marked household hea
                 "record without one; Gen2 asks for one when the farmer is next registered or approved)")
 ALONE_NOT_A_FARMER = ("not a farmer, and in no household in farmer profile: not migrated (a household member needs a "
                       "household)")
+# In a household farmer profile does not have one head for: it is not migrated (source.HEADED; decided 11 Dec 2026)
+NO_HEAD = ("its household has no one head in farmer profile: the household is not migrated (a Farmer record without "
+           "one; Gen2 asks for one when the farmer is next registered or approved)")
+NO_HEAD_NOT_A_FARMER = ("not a farmer, and its household has no one head in farmer profile: the household is not "
+                        "migrated")
 # Archived in farmer profile: Gen2's own status for it (decided 8 Dec 2026)
 ARCHIVED = ("ARCHIVED", "Archived in farmer profile")
 # A farmer in this state (not disabled) is a draft: Gen2's register has no draft status, so a draft farmer is
@@ -74,6 +80,8 @@ PLACEMENT = {
     "solo": "farmers in no household in farmer profile, marked household head: given a household of their own",
     "no_household": "farmers in no household in farmer profile, not marked household head: no household",
     "alone_not_migrated": "people who are not farmers, in no household: not migrated",
+    "no_head": "farmers whose household has no one head in farmer profile: the household is not migrated",
+    "no_head_not_migrated": "people who are not farmers, in such a household: not migrated",
 }
 # Gen2's Farmer ingestion intake form and the Farmer register it feeds (farmer-extension, register-metadata
 # g2p_intake_form_definitions.sql). load.check_intake_form confirms the target has them.
@@ -261,10 +269,6 @@ def fayda(value):
     return re.sub(r"\s+", "", str(value)) or None
 
 
-# The statuses of a Fayda ID in Gen2's form (farmer-registry PR 402)
-FAYDA_STATUSES = ("valid", "invalid")
-
-
 def fayda_shape(value) -> str:
     """What a Fayda ID is made of, without the ID (issue 66): '8 digits', '12 digits, 2 other characters'.
     Spaces do not count."""
@@ -427,6 +431,7 @@ class Transformer:
             if fid in people and len(set(gids)) > 1:
                 self.issue("check", _entity(fid, farmers), fid, "household", ", ".join(map(str, gids)),
                            "in several households in farmer profile: linked to the lowest household id")
+        no_head = {row["farmer_id"]: row["household_id"] for row in data.get("headless", ())}
         for fid, person in people.items():
             alone = fid not in household_of
             if fid not in farmers and not alone:
@@ -436,6 +441,15 @@ class Transformer:
                 self.issue("dropped", "household_member", fid, "farmer_id", None, "not a farmer: no Farmer record "
                            "to carry the Farmer ID (its number stays reserved in Gen2's ID generator)")
             if not alone:
+                continue
+            if fid in no_head:
+                if fid in farmers:
+                    out.placement["no_head"] += 1
+                    household_of[fid] = None
+                    self.issue("check", "farmer", fid, "household", no_head[fid], NO_HEAD)
+                else:
+                    out.placement["no_head_not_migrated"] += 1
+                    self.issue("skipped", "household_member", fid, "household", no_head[fid], NO_HEAD_NOT_A_FARMER)
                 continue
             # In no household in farmer profile (decided 9 Dec 2026): a farmer marked household head gets a household
             # of their own, as its head; a farmer who is not gets none (a Farmer record without a household); someone
@@ -628,10 +642,10 @@ class Transformer:
         marital status, education and location. Reported once, under the Farmer record when the
         person is a farmer, else under the member record."""
         entity = "farmer" if farmer else "household_member"
-        foundational = self.foundational(pid, reg_ids, entity)
+        foundational, fin = self.foundational(pid, reg_ids, entity), self.fin(pid, reg_ids, entity)
         numbers = self.numbers(phone_rows)
         return {
-            "foundational": foundational, "numbers": numbers,
+            "foundational": foundational, "fin": fin, "numbers": numbers,
             "fields": {
                 "foundational_id": foundational,
                 "phone_numbers": [{"type": n["phone_type"].lower(), "number": n["phone_e164"],
@@ -647,7 +661,7 @@ class Transformer:
         An ID of a type with no Gen2 column (for a person who is not a farmer: no column on their household
         member record), or a second, different one of a type, is reported for the people migrated. The report names the type, never the value: these are national IDs."""
         out = {}
-        self.fayda_rows = {}  # (person, UID or FAN) -> farmer profile's record of it
+        self.id_rows = {}  # (person, FAN, UID or RID) -> farmer profile's record of it
         for row in rows:
             pid, kind, value = row["partner_id"], row["id_type"], row["value"]
             mine = out.setdefault(pid, {})
@@ -668,8 +682,8 @@ class Transformer:
                     continue
             if kind not in mine:
                 mine[kind] = value
-                if kind in ("UID", "FAN"):
-                    self.fayda_rows[pid, kind] = row
+                if kind in ("FAN", "UID", "RID"):
+                    self.id_rows[pid, kind] = row
             elif pid in people and ((mine[kind] != value) if kind == "PSUT" else (fayda(mine[kind]) != fayda(value))):
                 self.issue("check", people[pid], pid, "reg_ids", kind, f"more than one {kind}: the first is kept")
         return out
@@ -740,7 +754,7 @@ class Transformer:
         if typed_income:
             others.append(typed_income)
         income = [c for c in income if c] + ([C.OTHER_INCOME] if others and C.OTHER_INCOME not in income else [])
-        foundational = mine["foundational"]
+        foundational, fin = mine["foundational"], mine["fin"]
         row.update(mine["fields"])
         row.update({
             "legacy_id": str(fid),  # the Gen1 row, to trace the Gen2 record back
@@ -754,7 +768,7 @@ class Transformer:
             "disabled": C.yes_no(f["is_disabled"]),
             "farming_type": self.code("farmer", fid, "farming_type", f["farming_type"], C.FARMING_TYPE),
             "has_personal_phone": C.yes_no(f["has_personal_phone"]),
-            "has_national_id": C.yes_no(f["has_national_id"]) if f["has_national_id"] else bool(foundational),
+            "has_national_id": C.yes_no(f["has_national_id"]) if f["has_national_id"] else bool(foundational or fin),
             "is_household_head": C.yes_no(f["hh_is_household_head"]),
             "is_psnp_user": f["is_psnp_user"],
             "is_farmer": C.yes_no(f["is_farmer"]),  # always yes: only a yes gets a Farmer record
@@ -779,8 +793,8 @@ class Transformer:
             "woreda_name": f["woreda_name"], "kebele_name": f["kebele_name"],
         })
         # the registry's "Data migration related fields" (fieldmap.NEWER): only where it has them
-        newer = {**self.fayda_fields(fid, reg_ids, foundational), "is_orphan": C.yes_no(f.get("is_orphan")),
-                 "import_sources": f.get("source_dbs") or None}
+        newer = {**self.id_fields(fid, foundational, fin, reg_ids.get("RID")), "is_orphan": C.yes_no(f.get("is_orphan")),
+                 "import_sources": f.get("source_dbs") or None, "legacy_farmer_id": clean_farmer_id(f["farmer_id"])}
         row.update({column: value for column, value in newer.items() if self.has_column("Farmer", column)})
         # the typed region and zone fill the names Gen1 left empty; the woreda, kebele and language
         # have columns of their own, beside the ones chosen from the lists
@@ -816,40 +830,38 @@ class Transformer:
         return {**dict(zip(AMHARIC_NAMES, amharic, strict=True)), **dict(zip(LOCAL_NAMES, other, strict=True))}
 
     def foundational(self, fid, reg_ids, entity="farmer"):
-        """The Fayda ID: the FAN, else the UID (FIN), without spaces (FAN first: decided 10 Dec 2026; Gen2 keeps
-        one). One that is not 12 or 16
-        digits is left out and reported."""
-        valid = {}
-        for kind in ("UID", "FAN"):
-            value = fayda(reg_ids.get(kind))
-            if value and FAYDA.match(value):
-                valid[kind] = value
-            elif value:
-                self.issue("dropped", entity, fid, "foundational_id", fayda_shape(value),
-                           f"{kind} is not 12 or 16 digits: left out")
-        # a registry with a FIN field keeps both, on a farmer (fayda_fields)
-        both = entity == "farmer" and self.has_column("Farmer", "fin") and len(valid.get("UID", "")) == 12
-        if len(valid) == 2 and not both:
-            self.issue("check", entity, fid, "foundational_id", None, "has both FIN (UID) and FAN: FAN kept")
-        return valid.get("FAN") or valid.get("UID")
+        """The Fayda ID: the FAN, without spaces (the FIN is not one: decided 11 Dec 2026). One that is not 16 digits
+        is left out and reported."""
+        value = fayda(reg_ids.get("FAN"))
+        if value and not FAN.match(value):
+            self.issue("dropped", entity, fid, "foundational_id", fayda_shape(value), "FAN is not 16 digits: left out")
+            return None
+        return value
 
-    def fayda_fields(self, fid, reg_ids, foundational) -> dict:
-        """The FIN, which Gen2 keeps beside the Fayda ID, and what farmer profile holds with the Fayda ID itself: its
-        status, its expiry date and the Fayda connector's answer."""
-        fin = fayda(reg_ids.get("UID"))
-        kind = "FAN" if fayda(reg_ids.get("FAN")) == foundational else "UID"
-        row = self.fayda_rows.get((fid, kind), {}) if foundational else {}
-        id_status = row.get("status") or None
-        if id_status not in (None, *FAYDA_STATUSES):
-            if self.has_column("Farmer", "foundational_id_status"):
-                self.issue("dropped", "farmer", fid, "foundational_id_status", id_status,
-                           "not a status Gen2 has (valid or invalid): left empty")
-            id_status = None
-        return {"fin": fin if fin and len(fin) == 12 and FAYDA.match(fin) else None,
-                "foundational_id_status": id_status,
-                "foundational_id_expiry_date": row.get("expiry_date"),
-                "fayda_validated": {"true": True, "false": False}.get(row.get("fayda_processed")),
-                "fayda_response": row.get("fayda_response_status") or None}
+    def fin(self, fid, reg_ids, entity="farmer"):
+        """The FIN (farmer profile's UID), without spaces. One that is not 12 digits is left out and reported, and so
+        is one the registry has no field for (a registry from before, fieldmap.NEWER)."""
+        value = fayda(reg_ids.get("UID"))
+        if value and not FIN.match(value):
+            self.issue("dropped", entity, fid, "fin", fayda_shape(value), "FIN (UID) is not 12 digits: left out")
+            return None
+        if value and not self.has_column("Farmer" if entity == "farmer" else "HouseholdMember", "fin"):
+            self.issue("dropped", entity, fid, "fin", None, "FIN (UID): this registry has no field for it yet")
+        return value
+
+    def id_fields(self, fid, foundational, fin, rid) -> dict:
+        """What farmer profile holds with each ID that is migrated, as it is: its status, description and expiry date;
+        and Fayda's own answer, for the FAN (else the FIN)."""
+        rows = {"foundational_id": self.id_rows.get((fid, "FAN"), {}) if foundational else {},
+                "fin": self.id_rows.get((fid, "UID"), {}) if fin else {},
+                "rid": self.id_rows.get((fid, "RID"), {}) if rid else {}}
+        out = {"fin": fin}
+        for name, row in rows.items():
+            out.update({f"{name}_status": row.get("status") or None, f"{name}_description": row.get("description") or None,
+                        f"{name}_expiry_date": row.get("expiry_date")})
+        answer = rows["foundational_id"] or rows["fin"]
+        return {**out, "fayda_validated": {"true": True, "false": False}.get(answer.get("fayda_processed")),
+                "fayda_response": answer.get("fayda_response_status") or None}
 
     def household(self, gid, group, memberships, people, ids, details):
         members = [(m, people.get(m["farmer_id"])) for m in memberships]
@@ -918,6 +930,7 @@ class Transformer:
                 "is_head": is_head, "relationship_to_the_head": relationship, "registration_date": f["registration_date"],
                 "odk_member_id": ids.get(f["id"], {}).get("Member ODK ACK ID"),
                 **details[f["id"]]["fields"],
+                **({"fin": details[f["id"]]["fin"]} if self.has_column("HouseholdMember", "fin") else {}),
             })
             self.out.members.append(self.checked("HouseholdMember", "household_member", m["id"], member))
 

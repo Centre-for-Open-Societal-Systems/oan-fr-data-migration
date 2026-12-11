@@ -900,9 +900,12 @@ These are reported per record, so each can be revisited:
   draft's submission needs one before it is approved). Someone who is not a
   farmer and in no household has nothing to be a member of: not migrated, and
   reported.
-- **Household head.** The head is taken from the `Head` membership. If there
-  isn't exactly one, it is the member marked household head, else the first
-  member.
+- **Phone numbers (decided 11 Dec 2026).** A number starting 07, 09 or 251 is
+  written as +251. One that is not Ethiopian is left out and reported.
+- **Household head (decided 11 Dec 2026).** The head is the `Head` membership;
+  if there isn't exactly one, the one member marked household head. A household
+  without either is **not migrated**: its farmers are, without a household, and
+  the people in it who are not farmers are not. Both are reported.
 - **Names and language.** The name in Amharic (`*_amh`) goes to
   `first_name_amharic`, `father_name_amharic` and `grandfather_name_amharic`;
   the name in the farmer's own language (`*_other`) to `first_name_local`,
@@ -912,7 +915,7 @@ These are reported per record, so each can be revisited:
   names). `local_language` is left empty. A farmer whose `*_local` names
   Gen2's form would refuse for that language (Amharic or Tigrinya names not
   in Ge'ez script, or names without a language) is reported as "check".
-- **IDs.** Each Gen1 ID type has its Gen2 column: UID or FAN (below), RID
+- **IDs.** Each Gen1 ID type has its Gen2 column: FAN and UID (below), RID
   `rid`, the ODK ack ids `odk_farmer_id` and `odk_member_id`, Mavuno Farmer ID
   `pula_id`, and PSUT `psut` (free text up to 100 characters). Other types are reported as
   "dropped", naming the type, never the value. A person who is not a farmer has
@@ -948,8 +951,7 @@ These are reported per record, so each can be revisited:
   submission has the household and all its members, and the other drafts'
   submissions have only the farmer, with `link_internal_record_id` set to that
   household. The head is the draft with the `Head` membership, else the one
-  farmer marked household head. When Gen 1 does not say (no single Head, no
-  single marked farmer), or says a person who is not a draft farmer, the
+  farmer marked household head. When that person is not a draft farmer, the
   household is **held back**: it is reported as failed (`HouseholdHeld`) and the
   next run tries it again, once farmer profile says who the head is (the run
   stops at `--max-failures` failed households, 100 by default: raise it if many
@@ -990,18 +992,18 @@ row id").
   farmer's household, members, phones, lands and crops take the farmer's (a
   household its head's). A farmer never approved takes its last change, and
   `farmer-profile-migration`.
-- **Foundational id.** It is the FAN, else the UID (FIN), without spaces (FAN
-  first, decided 10 Dec 2026; farmer profile writes a FIN as `0000 0000 0000`).
-  Gen2 keeps one Fayda ID and takes 12 or 16 digits only: a value that is not is
+- **Fayda ID and FIN (decided 11 Dec 2026).** Gen2's Fayda ID (`foundational_id`)
+  is the FAN, 16 digits; the UID (FIN), 12 digits, goes to `fin` and never to the
+  Fayda ID (farmer-registry PR 408). Spaces are left out. One of another length is
   left out and reported (by how many digits and other characters it has, not the
-  ID), and the UID is used when the FAN is not valid. A
-  farmer with both keeps the FAN, and the UID in Gen2's `fin` (a registry
-  without that column: reported). `national_id_masked` is twelve `*` and its last four
-  digits.
+  ID), and so is a FIN the registry has no field for. `national_id_masked` is
+  twelve `*` and the FAN's last four digits. A registry loaded before this rule
+  has FINs as Fayda IDs: empty it and load again.
 - **Data migration related fields** (farmer-registry PR 402). Where the
-  registry has them, a farmer gets the FIN, the Fayda ID's status, expiry date
-  and Fayda's answer, the source databases and the orphan flag, and a phone
-  gets the date it was collected. Not filled: the NRLAIS check, which Gen2's
+  registry has them, a farmer gets the status, description and expiry date of the
+  FAN, the FIN and the RID as Gen1 has them, Fayda's answer, the Gen1 Farmer ID
+  (`legacy_farmer_id`, a draft's too), the source databases and the orphan flag,
+  and a phone gets the date it was collected. Not filled: the NRLAIS check, which Gen2's
   Land API service sets, and the enrichment, which farmer profile does not have.
 - **Crop disease.** Each crop keeps all distinct `INFESTATION_AGENT` codes.
   A disease without its own code becomes `AGENT_OTHER` and its name is reported.

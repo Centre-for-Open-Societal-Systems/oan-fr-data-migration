@@ -84,7 +84,7 @@ res.partner | registration_date | M | Farmer.registration_date, HouseholdMember.
 res.partner | partner_latitude | M | Farmer.latitude |
 res.partner | partner_longitude | M | Farmer.longitude |
 res.partner | id | M | Farmer.legacy_id, Household.legacy_id | the Gen1 row id as text (a household's is the Gen1 household's); a household made for a farmer in no household has none; members have no such field
-res.partner | farmer_id | M | Farmer.functional_record_id | as it is, spaces around it left out; when empty the farmer has none in Gen2 either: the migration does not ask the registry for one; not carried over for a draft farmer (the farmer intake form: Gen2 issues a new one on approval)
+res.partner | farmer_id | M | Farmer.functional_record_id, Farmer.legacy_farmer_id | as it is, in legacy_farmer_id too where the registry has the column (a draft's as well), spaces around it left out; when empty the farmer has none in Gen2 either: the migration does not ask the registry for one; not carried over for a draft farmer (the farmer intake form: Gen2 issues a new one on approval)
 res.partner | state | M | Farmer.legacy_state, Farmer.record_status | kept in legacy_state; approved or update_requested: ACTIVE; rejected: in Gen2's farmer intake form as a submission it rejected (FINAL, REJECTED, by whom and when farmer profile rejected it; decided 10 Dec 2026); draft (or empty): the farmer is not in the register but in Gen2's farmer intake form (a submission kept as a draft, record_status ACTIVE there); a household takes no state of its own from Gen1: ACTIVE when any of its farmers is live or draft; a household of drafts only is in its head's submission (held back when Gen1 does not say who the head is)
 res.partner | rejection_reason | M | | for a rejected farmer: in the remarks of its farmer intake form submission (decided 10 Dec 2026)
 res.partner | disabled | M | Farmer.record_status, Household.record_status | a disabled farmer or household is INACTIVE
@@ -218,14 +218,14 @@ g2p.group.membership | ended_date | N | | ended memberships are not migrated
 g2p.group.membership | create_date | M | HouseholdMember.created_at | the farmer's dates
 g2p.group.membership | write_date | M | HouseholdMember.last_approved_at | the farmer's dates
 
-g2p.reg.id | partner_id | M | Farmer.foundational_id, HouseholdMember.foundational_id |
-g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.fin, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.odk_member_id | UID (FIN) else FAN: foundational_id, without spaces, 12 or 16 digits (else reported, left out); RID: rid; ODK ack ids; Mavuno Farmer ID: pula_id. PSUT: psut, up to 100 characters. Other types without a column are reported. A second, different ID of one type: the first kept, reported
-g2p.reg.id | value | M | Farmer.foundational_id, Farmer.fin, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.odk_member_id |
-g2p.reg.id | status | M | Farmer.foundational_id_status | of the Fayda ID kept, where the registry has the column
-g2p.reg.id | expiry_date | M | Farmer.foundational_id_expiry_date | of the Fayda ID kept, where the registry has the column
-g2p.reg.id | description | N | |
-g2p.reg.id | fayda_processed | M | Farmer.fayda_validated | of the Fayda ID kept, where the registry has the column
-g2p.reg.id | fayda_response_status | M | Farmer.fayda_response | of the Fayda ID kept, where the registry has the column
+g2p.reg.id | partner_id | M | Farmer.foundational_id, HouseholdMember.foundational_id, HouseholdMember.fin |
+g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.fin, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.fin, HouseholdMember.odk_member_id | FAN: foundational_id, 16 digits; UID (FIN): fin, 12 digits; both without spaces (else reported, left out); RID: rid; ODK ack ids; Mavuno Farmer ID: pula_id. PSUT: psut, up to 100 characters. Other types without a column are reported. A second, different ID of one type: the first kept, reported
+g2p.reg.id | value | M | Farmer.foundational_id, Farmer.fin, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.fin, HouseholdMember.odk_member_id |
+g2p.reg.id | status | M | Farmer.foundational_id_status, Farmer.fin_status, Farmer.rid_status | of the FAN, the FIN and the RID, as it is, where the registry has the columns
+g2p.reg.id | expiry_date | M | Farmer.foundational_id_expiry_date, Farmer.fin_expiry_date, Farmer.rid_expiry_date | as the status
+g2p.reg.id | description | M | Farmer.foundational_id_description, Farmer.fin_description, Farmer.rid_description | as the status
+g2p.reg.id | fayda_processed | M | Farmer.fayda_validated | of the FAN, else the FIN, where the registry has the column
+g2p.reg.id | fayda_response_status | M | Farmer.fayda_response | of the FAN, else the FIN, where the registry has the column
 
 g2p.phone.number | partner_id | M | FarmerPhone.link_internal_record_id |
 g2p.phone.number | phone_no | M | FarmerPhone.phone_number | normalized; duplicates of a farmer dropped
@@ -354,6 +354,10 @@ _EVERY_REGISTER = {
 NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "other_language"),
          ("Farmer", "fin"), ("Farmer", "fayda_validated"), ("Farmer", "fayda_response"),
          ("Farmer", "foundational_id_status"), ("Farmer", "foundational_id_expiry_date"),
+         # the fields the registry is adding for each ID (11 Dec 2026), and PR 408's FIN of a household member
+         ("Farmer", "foundational_id_description"), ("Farmer", "fin_status"), ("Farmer", "fin_description"),
+         ("Farmer", "fin_expiry_date"), ("Farmer", "rid_status"), ("Farmer", "rid_description"),
+         ("Farmer", "rid_expiry_date"), ("Farmer", "legacy_farmer_id"), ("HouseholdMember", "fin"),
          ("Farmer", "import_sources"), ("Farmer", "is_orphan"), ("FarmerPhone", "date_collected")}
 
 TARGET = {
