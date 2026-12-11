@@ -21,10 +21,10 @@ import os
 import sys
 import time
 
-import psycopg2
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from farmer_profile import db
 from migrate import init_registry, master_data
 
 
@@ -50,8 +50,8 @@ def main(argv=None):
     run_dir, log = runlog.start(args.report, "verify", argv)
     started = time.monotonic()
     models = importlib.import_module("openg2p_registry_extensions.register_domain.models")
-    engine = create_engine(os.environ["TARGET_DSN"], pool_pre_ping=True)
-    conn = psycopg2.connect(os.environ["SOURCE_DSN"])
+    engine = db.engine(os.environ["TARGET_DSN"], pool_pre_ping=True)
+    conn = db.connect(os.environ["SOURCE_DSN"])
     conn.set_session(readonly=True)
     checks, comparison, direct = V.Checks(), V.Comparison(), V.Direct()
     everything = not args.limit and not args.ids

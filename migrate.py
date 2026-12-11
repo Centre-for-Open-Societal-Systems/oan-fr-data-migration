@@ -58,8 +58,9 @@ from concurrent.futures.process import BrokenProcessPool
 from datetime import datetime, timezone
 
 import psycopg2
-from sqlalchemy import create_engine
 from sqlalchemy import exc as sa_exc
+
+from farmer_profile import db
 
 OK, STOPPED_EARLY, SOME_FAILED = 0, 1, 3
 # Seconds between attempts when a database is away
@@ -140,7 +141,7 @@ _WORKER = {}
 
 
 def _source_connection():
-    conn = psycopg2.connect(os.environ["SOURCE_DSN"])
+    conn = db.connect(os.environ["SOURCE_DSN"])
     # one batch's queries see one moment of farmer profile
     conn.set_session(readonly=True, isolation_level="REPEATABLE READ")
     return conn
@@ -314,6 +315,15 @@ def _retrying(what, log, action):
             time.sleep(delay)
 
 
+def _restart(outcomes, start):
+    """The outcomes as they were before the first attempt to update them. What a failed attempt
+    decided (a conflict and its reason, the changes it wrote) went with its rollback; it is
+    decided again. Not when an attempt finds its commit made (loaded_by): what it decided stands."""
+    for o in outcomes:
+        o["do"], o["what"] = start[id(o)]
+        o.pop("changes", None)
+
+
 class Loader:
     """Writes the units of a batch, and finds the ones that cannot be written."""
 
@@ -384,31 +394,33 @@ class Loader:
 
         return load.write(self.engine, prepared, before=before, after=after)
 
-    def update(self, outcomes) -> tuple[dict, list]:
+    def update(self, outcomes, start=None) -> tuple[dict, list]:
         """Units that are in, and changed in farmer profile: (what was written per table, the
-        outcomes that went in, updated or found in conflict). One that could not is marked failed."""
+        outcomes that went in, updated or found in conflict). One that could not is marked failed.
+        start: each outcome's do and what before the first attempt, by id()."""
         if not outcomes:
             return {}, []
+        if start is None:
+            start = {id(o): (o["do"], o["what"]) for o in outcomes}
         try:
-            return _retrying("the batch could not be written", self.log, lambda: self._update(outcomes)), list(outcomes)
+            return (_retrying("the batch could not be written", self.log, lambda: self._update(outcomes, start)),
+                    list(outcomes))
         except _DATA_ERRORS as exc:
             if len(outcomes) == 1:
                 outcomes[0].update(do="failed", error_class=type(exc).__name__, error=str(exc).strip() or type(exc).__name__,
                                    trace="")
                 return {}, []
-        for o in outcomes:  # a conflict found in the failed attempt is looked for again
-            if o["do"] == "conflict":
-                o["do"] = "update"
+        _restart(outcomes, start)
         middle = len(outcomes) // 2
-        counts, done = self.update(outcomes[:middle])
-        more, also = self.update(outcomes[middle:])
+        counts, done = self.update(outcomes[:middle], start)
+        more, also = self.update(outcomes[middle:], start)
         for table, c in more.items():
             mine = counts.setdefault(table, dict.fromkeys(c, 0))
             for k in c:
                 mine[k] += c[k]
         return counts, done + also
 
-    def _update(self, outcomes):
+    def _update(self, outcomes, start):
         from farmer_profile import delta, finalize, load, tracking
         models = importlib.import_module("openg2p_registry_extensions.register_domain.models")
         if self.tracked and tracking.loaded_by(self.engine, self.run_id, [o["unit"].key for o in outcomes]):
@@ -418,6 +430,7 @@ class Loader:
         def work(cur, _counts):
             """In the transaction load.write opens and commits (or rolls back, in a dry run)."""
             going.clear()
+            _restart(outcomes, start)
             if self.tracked:
                 tracking.fence(cur, self.run_id)
             previous = {o["unit"].key: tracking.records_of_households(cur, o["owners"]) for o in outcomes}
@@ -509,7 +522,7 @@ def master_data(args, engine, log):
 
 def show_status():
     from farmer_profile import summary, tracking
-    engine = create_engine(os.environ["TARGET_DSN"])
+    engine = db.engine(os.environ["TARGET_DSN"])
     if not tracking.exists(engine):
         print("nothing has been migrated with this version yet (no migration tables in the registry)")
         return OK
@@ -548,7 +561,7 @@ class Run:
         self.run_dir, self.log = runlog.start(args.report, "migrate", argv)
         self.run_id = self.run_dir.name
         self.started = time.monotonic()
-        self.engine = create_engine(os.environ["TARGET_DSN"], pool_pre_ping=True)
+        self.engine = db.engine(os.environ["TARGET_DSN"], pool_pre_ping=True)
         self.writes = not (args.dry_run or args.sql_out)
         self.tracked = False      # the run's row is in migration.run
         self.source_uuid = None
@@ -1107,7 +1120,7 @@ def resolve_conflicts(args, argv):
     """Conflicts a person has settled: the registry stays as it is for these households."""
     from farmer_profile import runlog, tracking
     run_dir, log = runlog.start(args.report, "resolve", argv)
-    engine = create_engine(os.environ["TARGET_DSN"])
+    engine = db.engine(os.environ["TARGET_DSN"])
     if not tracking.exists(engine) or not tracking.current(engine):
         log.error("there are no conflicts: the migration's tables are missing or from an earlier version")
         return STOPPED_EARLY
@@ -1128,7 +1141,7 @@ def check_ids(args, argv):
     """Gen1's Farmer IDs that would not arrive as they should, before a load: farmer-ids.csv."""
     from farmer_profile import farmer_ids, runlog
     run_dir, log = runlog.start(args.report, "check-ids", argv)
-    engine = create_engine(os.environ["TARGET_DSN"])
+    engine = db.engine(os.environ["TARGET_DSN"])
     models = importlib.import_module("openg2p_registry_extensions.register_domain.models")
     conn = _source_connection()
     try:
@@ -1173,7 +1186,7 @@ def reserve_ids(args, argv):
     """Every Gen1 number marked TAKEN in Gen2's ID generator."""
     from farmer_profile import farmer_ids, runlog
     run_dir, log = runlog.start(args.report, "reserve-ids", argv)
-    engine = create_engine(os.environ["TARGET_DSN"])
+    engine = db.engine(os.environ["TARGET_DSN"])
     if not args.dry_run and not args.allocation_paused:
         log.error("stop Gen2's functional_id_allocation_beat_producer first, so that it gives out no number while they "
                   "are reserved; then confirm with --allocation-paused")

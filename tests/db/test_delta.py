@@ -1,8 +1,10 @@
 """Gen1 changes after the migration: a rerun of --all brings them, unless the registry has edited the household."""
+import time
+
 import openpyxl
 import pytest
 
-from conftest import TABLES
+from conftest import TABLES, connect
 
 CHANGES = {
     "joins a household": lambda w: w.household(9005, 10, 60, head=60),
@@ -143,6 +145,51 @@ def test_a_household_the_registry_edited_is_a_conflict(world):
     assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE first_name = 'Staff'") == 1
     world.source("UPDATE res_partner SET given_name = 'Z' WHERE id = 10")  # changed again: a conflict again
     assert world.migrate()[0] == 3
+
+
+@pytest.mark.parametrize("fault", ["lose_connection:1", "lose_answer:1"])
+def test_a_retried_update_reports_its_conflict_once(world, fault):
+    """The first attempt finds the conflict, then its connection or its commit's answer is lost: what the
+    retry reports is what the committed attempt decided, the reason not wrapped in itself (issue 71)."""
+    start(world)
+    world.edited("farmers", "first_name = 'Abebe10'")
+    world.source("UPDATE res_partner SET given_name = 'X' WHERE id = 10")
+    world.source("UPDATE res_partner SET given_name = 'Y' WHERE id = 11")
+    code, out = world.migrate(fault=fault)
+    assert code == 3 and "could not be written" in out, out[-3000:]
+    assert world.progress()["solo-10"] == "CONFLICT" and world.progress()["solo-11"] == "LOADED"
+    assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE first_name = 'Y'") == 1
+    [(key, reason)] = world.issues("conflict")
+    assert key == "solo-10" and reason.count("changed in farmer profile") == 1, reason
+    logged = [line for line in out.splitlines() if "household solo-10:" in line]
+    assert logged and all(line.count("changed in farmer profile") == 1 for line in logged), logged
+
+
+def test_a_lock_held_too_long_stops_the_run_instead_of_waiting_for_ever(world):
+    """Someone holds a row the update needs: each attempt waits MIGRATION_LOCK_TIMEOUT, then the run
+    stops and says why. Once the lock is gone, the same run goes through (issue 71)."""
+    start(world)
+    world.source("UPDATE res_partner SET given_name = 'X' WHERE id = 10")
+    holder = connect("registry_test")
+    holder.autocommit = False
+    holder.cursor().execute("SELECT 1 FROM g2p_register_farmers WHERE first_name = 'Abebe10' FOR UPDATE")
+    try:
+        p = world.start("--all", MIGRATION_LOCK_TIMEOUT="1s")
+        waiting = []
+        for _ in range(600):
+            waiting = world.rows("SELECT application_name FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                                 "AND datname = current_database()")
+            if waiting or p.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert waiting == [("farmer-profile-driver",)], waiting
+        code, out = world.wait(p, timeout=120)
+        assert code == 1 and "lock timeout" in out, out[-3000:]
+    finally:
+        holder.rollback()
+        holder.close()
+    assert world.migrate()[0] == 0
+    assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE first_name = 'X'") == 1
 
 
 def test_a_removal_in_a_household_the_registry_edited_is_a_conflict(world):

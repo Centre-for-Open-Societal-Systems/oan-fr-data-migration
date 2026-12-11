@@ -25,7 +25,7 @@ import psycopg2
 from sqlalchemy import text
 
 from . import fieldmap as F
-from . import farmer_ids, source, tracking
+from . import db, farmer_ids, source, tracking
 from . import history as H
 from .load import copy_data
 from .transform import FARM_INPUT_FIELDS, ID_TYPES, LARGE_PARCEL_HA, NOT_A_FARMER, ADDED_AS_OTHER, record_id
@@ -821,7 +821,7 @@ class Health:
             self.log.warning("AUDIT_DSN is not set: Gen1's change log is not counted")
             return None
         try:
-            conn = psycopg2.connect(os.environ["AUDIT_DSN"])
+            conn = db.connect(os.environ["AUDIT_DSN"])
             conn.set_session(readonly=True)
             H.require_audit(conn)
             return conn
@@ -1239,7 +1239,7 @@ def verify_said(engine, run_id):
 def take(engine, source_dsn, models, log, taken_by, status=None) -> dict:
     """Measure, store and return: {"measures", "overall", "run_id", "history"}."""
     ensure(engine)
-    conn = psycopg2.connect(source_dsn)
+    conn = db.connect(source_dsn)
     conn.set_session(readonly=True, isolation_level="REPEATABLE READ")
     raw = engine.raw_connection()
     try:

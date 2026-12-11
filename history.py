@@ -24,9 +24,7 @@ import os
 import sys
 import traceback
 
-import psycopg2
-from sqlalchemy import create_engine
-
+from farmer_profile import db
 from migrate import init_registry, master_data
 
 
@@ -34,10 +32,7 @@ def _connect(name, readonly=True):
     dsn = os.environ.get(name)
     if not dsn:
         raise SystemExit(f"{name} is not set")
-    for prefix in ("postgresql+psycopg2://", "postgresql+psycopg://"):
-        if dsn.startswith(prefix):
-            dsn = "postgresql://" + dsn[len(prefix):]
-    conn = psycopg2.connect(dsn)
+    conn = db.connect(dsn)
     if readonly:
         conn.set_session(readonly=True)
     return conn
@@ -73,7 +68,7 @@ def main(argv=None):
     from farmer_profile import history as H
     from farmer_profile import runlog, tracking
     run_dir, log = runlog.start(args.report, f"history-{args.command}", argv)
-    engine = create_engine(os.environ["TARGET_DSN"], pool_pre_ping=True)
+    engine = db.engine(os.environ["TARGET_DSN"], pool_pre_ping=True)
     try:
         tracking.ensure(engine)
         dst = _connect("TARGET_DSN", readonly=False)

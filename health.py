@@ -14,8 +14,7 @@ import os
 import sys
 import traceback
 
-from sqlalchemy import create_engine
-
+from farmer_profile import db
 from migrate import init_registry
 
 
@@ -27,7 +26,7 @@ def main(argv=None):
     init_registry()
     from farmer_profile import health, health_report, runlog
     run_dir, log = runlog.start(args.report, "health", argv)
-    engine = create_engine(os.environ["TARGET_DSN"], pool_pre_ping=True)
+    engine = db.engine(os.environ["TARGET_DSN"], pool_pre_ping=True)
     models = importlib.import_module("openg2p_registry_extensions.register_domain.models")
     try:
         data = health.take(engine, os.environ["SOURCE_DSN"], models, log, "health")

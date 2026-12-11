@@ -105,6 +105,35 @@ set up, not as a Job of the image.
   - Both write to the Garage bucket `documents`: Gen2 shows a farmer's files
     only from there.
 
+### While it runs
+
+Every run, the first and the later ones, assumes these three. They are what
+keeps the migration's locks out of anyone's way (issue 71):
+
+- **Gen2 is closed to staff** from step 3 to step 8. A staff save during an
+  update run can deadlock with it (then one of the two fails), and a draft
+  farmer's submission a person is saving can be rewritten under them.
+- **One step at a time**, in the order below: never two steps, or two of the
+  tools (`migrate.py`, `verify.py`, `health.py`, `history.py`, the photo and
+  document tools), at once. The photo linker and an update run lock the same
+  farmers, and `health.py` measures a registry half loaded.
+- **Farmer profile users are asked to stay out** while the steps run. Farmer
+  profile stays up; `health.py` reads it in one long transaction, which keeps
+  its database from cleaning up what changes meanwhile.
+
+Should something hold a lock anyway, a statement waits `MIGRATION_LOCK_TIMEOUT`
+(30 s), then fails. `migrate.py` tries the batch again after 2, 10 and 30 seconds
+(`MIGRATION_RETRY_DELAYS`), then stops with exit code 1 and a
+`lock timeout` at the end of its log: find who holds the lock, and run it again.
+Each of the migration's connections has a name in `pg_stat_activity`
+(`application_name`): `farmer-profile-migrate`, `-history`, `-health`,
+`-verify`, and `farmer-profile-migration-lock` for the run lock:
+
+```sql
+SELECT pid, application_name, state, wait_event_type, pg_blocking_pids(pid), left(query, 80)
+  FROM pg_stat_activity WHERE datname = current_database();
+```
+
 ### The first load
 
 | # | Step | Run | Go on when |
@@ -1053,6 +1082,7 @@ fill it in:
 | `MDS_API_URL`, `MDS_TOKEN_URL`, `MDS_CLIENT_ID`, `MDS_CLIENT_SECRET` | The Master Data Service the registry uses. See "Master Data decides what is migrated" above. |
 | `IDGEN_DSN` | The ID generator's database, in libpq form. Its user needs `SELECT`, `INSERT` and `UPDATE` on `id_pool_farmer`. See "Farmer IDs" above. |
 | `AUDIT_DSN` | Farmer profile's audit database, in libpq form, read-only. `history.py` uses it, and `health.py` to count Gen1's changes against the archive (without it those two checks are NOT CHECKED). See [Record history](#record-history). |
+| `MIGRATION_LOCK_TIMEOUT` | Optional. How long a statement waits for a lock someone else holds, then fails and the batch is tried again: `30s` by default, `0` waits for ever. See [While it runs](#while-it-runs). |
 | `/out` | A volume for the run folders |
 
 ### Two ways to load
