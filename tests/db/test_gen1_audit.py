@@ -58,7 +58,8 @@ def test_creator_approval_status_and_fayda_id(world):
     fayda = "foundational_id, national_id_masked"
     assert record(world, "farmers", "farmer", 1, fayda) == ("123456789012", "************9012")
     assert record(world, "farmers", "farmer", 2, fayda) == ("1111222233334444", "************4444")
-    assert world.one("SELECT count(*) FROM migration.issue WHERE field = 'foundational_id' AND severity = 'dropped'") == 1
+    assert world.one("SELECT value FROM migration.issue WHERE field = 'foundational_id' AND severity = 'dropped'") == \
+        "8 digits"  # farmer 2's UID, '1234 5678': not the ID itself (issue 66)
     # created_by no longer says a record is the migration's: functional ids are queued all the same (households:
     # a farmer without a Farmer ID in Gen1 is given none)
     assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE created_by = %s", MIGRATED_BY) == 0

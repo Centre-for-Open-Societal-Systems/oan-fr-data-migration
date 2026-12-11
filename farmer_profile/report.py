@@ -90,9 +90,10 @@ HOUSEHOLD_STATUSES = [
     ("CHANGED", "in, but could not be compared with farmer profile (sheet Not compared)"),
     ("REMOVED", "no longer in farmer profile: its records are inactive (sheet Set inactive)")]
 CHANGE_ACTIONS = [
-    ("UPDATED", "a value written over with farmer profile's"),
+    ("UPDATED", "a value written over with farmer profile's (a person's ID: [redacted] in place of each value)"),
     ("OVERWRITTEN", "a value written over with farmer profile's although the registry had edited the household: "
-                    "a person decided so (migrate --overwrite). Before: the registry's value"),
+                    "a person decided so (migrate --overwrite). Before: the registry's value "
+                    "([redacted] for a person's ID)"),
     ("ADDED", "a record added to a household that was in"),
     ("ACTIVE_AGAIN", "a record that is back in farmer profile, made active again"),
     ("SET_INACTIVE", "a record farmer profile no longer has, set inactive; or one it has archived, set archived"),
