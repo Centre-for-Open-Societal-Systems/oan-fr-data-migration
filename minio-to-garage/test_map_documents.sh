@@ -166,31 +166,29 @@ status_of() {  # $1 entity, $2 record, $3 file -> status in the latest run's map
 PLAN_OUT=$(MAP plan 2>&1) && bad "plan should report rows to resolve" || ok "plan reports rows to resolve (exit 1)"
 P=$(last plan)
 want=( "land 11 101 ok" "farmer 1 101 ok" "farmer 1 102 ok" "farmer 1 106 ok" "land 31 109 ok" "farmer 3 109 ok"
-       "land 12 103 missing_in_minio" "farmer 1 104 inactive" "farmer 1 105 not_image" "farmer 2 107 not_migrated"
+       "land 12 103 missing_in_minio" "farmer 1 104 inactive" "farmer 1 105 ok" "farmer 2 107 not_migrated"
        "land 13 108 differs" "farmer 3 110 missing" "farmer 3 111 ok" )
 good=1
 for w in "${want[@]}"; do set -- $w; got=$(status_of "$1" "$2" "$3" "$P"); [ "$got" = "$4" ] || { good=0; echo "  $1 $2 file $3: $got, want $4"; }; done
-[ $good -eq 1 ] && ok "plan gives each reference its status (ok, missing_in_minio, missing, inactive, not_image, not_migrated, differs)" || bad "plan statuses"
+[ $good -eq 1 ] && ok "plan gives each reference its status (ok, missing_in_minio, missing, inactive, not_migrated, differs), a PDF linked like an image" || bad "plan statuses"
 grep -q "orphan-999.jpg" "$P/orphans.csv" && ok "plan lists the MinIO object with no Gen1 row as orphan" || bad "orphan not listed"
-# a file left out as not an image is not lost without a word: counted by type, and a PDF is listed for review
 echo "$PLAN_OUT" | grep -q "Not images, by type: application/pdf 1" \
-  && ok "plan counts the files left out as not images, by type" || bad "not images by type: $(echo "$PLAN_OUT" | grep 'Not images')"
-echo "$PLAN_OUT" | grep -q "WARNING: 1 file(s)" && ok "plan warns about a file a person should look at" || bad "no warning for the PDF"
-grep -q "1754211609500-105.pdf" "$P/not-image-review.csv" && ok "a PDF left out as not an image is in not-image-review.csv" || bad "PDF not in not-image-review.csv"
+  && ok "plan counts the files that are not images, by type" || bad "not images by type: $(echo "$PLAN_OUT" | grep 'Not images')"
+echo "$PLAN_OUT" | grep -q "WARNING" && bad "a PDF needs no warning: $(echo "$PLAN_OUT" | grep WARNING)" || ok "a PDF needs no warning"
 [ "$(VAL "SELECT count(*) FROM g2p_registry_documents")" = 0 ] && [ -z "$(VAL "SELECT to_regclass('migration.document_map')")" ] \
   && ok "plan writes nothing to Gen2" || bad "plan wrote to Gen2"
 
 # 2. apply: register and link, then again: nothing changes
 MAP apply >/dev/null || true
 docs=$(VAL "SELECT count(*) FROM g2p_registry_documents"); secs=$(VAL "SELECT count(*) FROM g2p_register_section_documents")
-[ "$docs" = 5 ] && [ "$secs" = 5 ] && ok "apply: 5 documents registered, 5 farmer section links" || bad "apply: $docs documents, $secs section links"
+[ "$docs" = 6 ] && [ "$secs" = 6 ] && ok "apply: 6 documents registered, 6 farmer section links" || bad "apply: $docs documents, $secs section links"
 [ "$(VAL "SELECT document_store_id FROM g2p_registry_documents d JOIN g2p_register_lands l ON l.certificate_storage_id = d.document_id WHERE l.internal_record_id = 'L11'")" = "1754211609235-101.jpg" ] \
   && ok "land L11 points at its certificate, stored under the MinIO key" || bad "land L11 certificate"
 [ "$(VAL "SELECT count(*) FROM g2p_register_lands WHERE certificate_storage_id IS NOT NULL")" = 2 ] \
   && ok "only lands with an ok certificate are linked (L12 and L13 are not)" || bad "wrong lands linked"
 [ "$(VAL "SELECT certificate_provided FROM g2p_register_lands WHERE internal_record_id = 'L31'")" = t ] \
   && ok "certificate_provided set for a linked land Gen1 had as false" || bad "certificate_provided"
-[ "$(VAL "SELECT string_agg(label, ',' ORDER BY label) FROM g2p_register_section_documents WHERE internal_record_id = 'F1'")" = "land_document_1,land_document_2,other_document_1" ] \
+[ "$(VAL "SELECT string_agg(label, ',' ORDER BY label) FROM g2p_register_section_documents WHERE internal_record_id = 'F1'")" = "land_document_1,land_document_2,other_document_1,other_document_2" ] \
   && ok "farmer documents go to Gen2's slots by tag (land_document_N, other_document_N)" || bad "slot labels"
 [ "$(VAL "SELECT created_by FROM g2p_registry_documents WHERE document_store_id = '1754211609235-101.jpg'")" = enumerator1 ] \
   && ok "a document keeps its Gen1 creator" || bad "created_by"
@@ -217,17 +215,24 @@ g=$(rc lsjson --metadata garage:documents/1754211609600-106.jpg | grep -o '"cont
 [ "$g" = '"content-type":"image/jpeg"' ] && ok "Garage object 106 now image/jpeg" || bad "Garage type: $g"
 [ "$t" = '"content-type":"binary/octet-stream"' ] && ok "MinIO object 106 unchanged" || bad "MinIO type changed: $t"
 out=$(MAP validate) && bad "validate should fail while references are not linked" || ok "validate fails while references in scope are not linked"
-echo "$out" | grep -q "Still to resolve: differs 1, missing 1, missing_in_minio 1, not_migrated 1" \
+echo "$out" | grep -q "Still to resolve: differs 1, missing 1, missing_in_minio 1  " \
   && ok "validate lists what is still to resolve" || bad "validate summary: $(echo "$out" | grep 'Still to resolve')"
-echo "$out" | grep -q "Out of scope (not linked by decision): inactive 1, not_image 1, orphan 1" \
+echo "$out" | grep -q "Out of scope (not linked by decision): inactive 1, not_migrated 1, orphan 1" \
   && ok "validate lists what is out of scope" || bad "out of scope: $(echo "$out" | grep 'Out of scope')"
-# resolve them: 103 found and put in MinIO, a catchup (103, 110), 108 copied again, farmer 2 migrated
+grep -q "1754211609700-107.jpg" "$(last validate)/no-owner.csv" && ok "a file whose owner is not in Gen2 is in no-owner.csv" || bad "107 not in no-owner.csv"
+# resolve them: 103 found and put in MinIO, a catchup (103, 110), 108 copied again
 rc copyto "$W/files/1724754653267-103.jpg" old:documents/1724754653267-103.jpg -q
 RCLONE="$RCLONE" RCLONE_CONF="$W/rclone.conf" LOG_DIR="$W/logs" "$HERE/move_to_garage.sh" catchup 1 >/dev/null
 rc copyto "$W/files/1754211609800-108.jpg" garage:documents/1754211609800-108.jpg -q
+MAP apply >/dev/null || true
+MAP fix-types >/dev/null || true
+MAP validate >/dev/null && ok "validate passes while a file's owner is not in Gen2 (farmer 2)" || bad "validate fails on a file without an owner"
+[ "$(VAL "SELECT count(*) FROM g2p_registry_documents WHERE document_store_id = '1754211609700-107.jpg'")" = 0 ] && ok "a file without an owner is not registered in Gen2" || bad "107 registered without an owner"
+# its owner is migrated later: linked by the next apply
 echo "INSERT INTO g2p_register_farmers VALUES ('F2', 'FR-1002'); INSERT INTO migration.migrated_record VALUES ('farmer', 2, 'F2', 'solo-2');" | SQL gen2
 MAP apply >/dev/null || true
 MAP fix-types >/dev/null || true
+[ "$(VAL "SELECT label FROM g2p_register_section_documents WHERE internal_record_id = 'F2'")" = other_document_1 ] && ok "a file is linked once its owner is migrated" || bad "107 not linked after farmer 2 was migrated"
 [ "$(VAL "SELECT string_agg(s.document_id || '=' || s.label, ',' ORDER BY s.label) FROM g2p_register_section_documents s JOIN migration.document_map m ON m.gen2_document_id = s.document_id AND m.entity = 'farmer' WHERE s.internal_record_id = 'F3'")" = \
   "$(VAL "SELECT string_agg(gen2_document_id || '=' || label, ',' ORDER BY label) FROM migration.document_map WHERE entity = 'farmer' AND gen1_record_id = 3 AND status = 'ok'")" ] \
   && [ "$(VAL "SELECT label FROM migration.document_map WHERE gen1_storage_file_id = 111 AND entity = 'farmer'")" = other_document_1 ] \
@@ -287,29 +292,35 @@ RCLONE="$RCLONE" RCLONE_CONF="$W/rclone.conf" LOG_DIR="$W/logs" "$HERE/move_to_g
 rc cat garage:documents/1754211610200-112.jpg | cmp -s - "$W/newer-112.jpg" \
   && ok "after fix-types, a catchup still brings the newer version from MinIO" || bad "catchup skipped the newer MinIO version"
 
-# 10. a file Gen1 saved without a type: an image by its content is migrated with that type, anything else is not
+# 10. a file Gen1 saved without a type: an image or a PDF by its content is linked with that type, anything else as it is
 { printf '\xff\xd8\xff\xe0'; head -c 9000 /dev/urandom; } > "$W/files/1754211610300-113.jpg"
 mk 1754211610400-114.bin 8000
+{ printf '%%PDF-1.4\n'; head -c 7000 /dev/urandom; } > "$W/files/1754211610900-119.bin"
 echo "INSERT INTO storage_file VALUES
  (113, '1754211610300.jpg', '1754211610300-113.jpg', $(meta 1754211610300-113.jpg), NULL, true, false, 4, '2025-09-24 10:11', 2, 1),
- (114, '1754211610400.bin', '1754211610400-114.bin', $(meta 1754211610400-114.bin), 'application/octet-stream', true, false, 4, '2025-09-24 10:12', 2, 1);" | SQL gen1
+ (114, '1754211610400.bin', '1754211610400-114.bin', $(meta 1754211610400-114.bin), 'application/octet-stream', true, false, 4, '2025-09-24 10:12', 2, 1),
+ (119, '1754211610900.bin', '1754211610900-119.bin', $(meta 1754211610900-119.bin), 'application/octet-stream', true, false, 4, '2025-09-24 10:17', 2, 1);" | SQL gen1
 echo "INSERT INTO g2p_register_farmers VALUES ('F4', 'FR-1004'); INSERT INTO migration.migrated_record VALUES ('farmer', 4, 'F4', 'solo-4');" | SQL gen2
 rc copyto "$W/files/1754211610300-113.jpg" old:documents/1754211610300-113.jpg --header-upload "Content-Type: application/octet-stream" -q
 rc copyto "$W/files/1754211610400-114.bin" old:documents/1754211610400-114.bin --header-upload "Content-Type: application/octet-stream" -q
+rc copyto "$W/files/1754211610900-119.bin" old:documents/1754211610900-119.bin --header-upload "Content-Type: application/octet-stream" -q
 RCLONE="$RCLONE" RCLONE_CONF="$W/rclone.conf" LOG_DIR="$W/logs" "$HERE/move_to_garage.sh" catchup 1 >/dev/null
 MAP apply >/dev/null || true
 [ "$(VAL "SELECT status || ' ' || mimetype FROM migration.document_map WHERE gen1_storage_file_id = 113")" = "ok image/jpeg" ] \
   && ok "a file Gen1 has no type for, a JPEG by its content, is linked as image/jpeg" \
   || bad "untyped JPEG: $(VAL "SELECT status || ' ' || coalesce(mimetype, '-') || ' ' || coalesce(note, '') FROM migration.document_map WHERE gen1_storage_file_id = 113")"
-[ "$(VAL "SELECT status || ': ' || note FROM migration.document_map WHERE gen1_storage_file_id = 114")" = \
-  "not_image: Gen1 has no type (application/octet-stream) and the content is not an image" ] \
-  && ok "a file without a type that is not an image is left out, and the note says why" \
-  || bad "untyped non-image: $(VAL "SELECT status || ': ' || coalesce(note, '') FROM migration.document_map WHERE gen1_storage_file_id = 114")"
+[ "$(VAL "SELECT status || ' ' || mimetype FROM migration.document_map WHERE gen1_storage_file_id = 119")" = "ok application/pdf" ] \
+  && ok "a PDF by its content is linked as application/pdf" || bad "untyped PDF: $(VAL "SELECT status || ' ' || coalesce(mimetype, '-') FROM migration.document_map WHERE gen1_storage_file_id = 119")"
+[ "$(VAL "SELECT status || ' ' || mimetype FROM migration.document_map WHERE gen1_storage_file_id = 114")" = "ok application/octet-stream" ] \
+  && ok "a file of no known type is linked too, it has an owner" \
+  || bad "untyped other file: $(VAL "SELECT status || ': ' || coalesce(note, '') FROM migration.document_map WHERE gen1_storage_file_id = 114")"
+grep -q "1754211610400-114.bin" "$(last apply)/review.csv" && ! grep -q "1754211610900-119.bin" "$(last apply)/review.csv" \
+  && ok "it is in review.csv, the PDF is not" || bad "review.csv: $(cut -d, -f10 "$(last apply)/review.csv" | tr '\n' ' ')"
 MAP fix-types >/dev/null || true
 g=$(rc lsjson --metadata garage:documents/1754211610300-113.jpg | grep -o '"content-type":"[^"]*"' | head -1)
 [ "$g" = '"content-type":"image/jpeg"' ] && ok "fix-types gives it its type in Garage" || bad "Garage type of 113: $g"
 MAP validate >/dev/null || true
-grep "1754211610300-113.jpg" "$(last validate)/validate.csv" | grep -q PASS && ok "validate passes it" || bad "validate on 113"
+[ "$(grep -E "1754211610(300-113.jpg|400-114.bin|900-119.bin)" "$(last validate)/validate.csv" | grep -c PASS)" = 3 ] && ok "validate passes all three" || bad "validate on 113, 114, 119"
 
 # 11. an empty file without a type does not stop the run; a file over Gen2's 5 MB is listed for review
 : > "$W/files/1754211610500-115.jpg"; mk 1754211610600-116.jpg 5300000
@@ -319,10 +330,10 @@ echo "INSERT INTO storage_file VALUES
 rc copyto "$W/files/1754211610500-115.jpg" old:documents/1754211610500-115.jpg --header-upload "Content-Type: application/octet-stream" -q
 OUT=$(MAP plan 2>&1 || true)
 echo "$OUT" | grep -q Traceback && bad "an empty untyped file stops plan: $(echo "$OUT" | tail -3)" || ok "an empty untyped file does not stop plan"
-[ "$(status_of farmer 4 115 "$(last plan)")" = "not_image" ] && ok "an empty file without a type is not an image" || bad "empty untyped file: $(status_of farmer 4 115 "$(last plan)")"
+grep "1754211610500-115.jpg" "$(last plan)/review.csv" | grep -q "empty file" && ok "an empty file is listed for review" || bad "empty file not in review.csv"
 echo "$OUT" | grep -q "(none) 1" && ok "the files without a type are counted as (none)" || bad "no (none) in: $(echo "$OUT" | grep 'Not images')"
-grep "1754211610600-116.jpg" "$(last plan)/not-image-review.csv" | grep -q "over 5 MB" \
-  && ok "a file over 5 MB is listed for review" || bad "5 MB file not in not-image-review.csv"
+grep "1754211610600-116.jpg" "$(last plan)/review.csv" | grep -q "over 5 MB" \
+  && ok "a file over 5 MB is listed for review" || bad "5 MB file not in review.csv"
 
 # 11b. a draft farmer (in the farmer intake form, no Farmer ID): its documents go on the submission, its land certificate on the intake land
 mk 1754211610700-117.jpg 6000; mk 1754211610800-118.jpg 6000

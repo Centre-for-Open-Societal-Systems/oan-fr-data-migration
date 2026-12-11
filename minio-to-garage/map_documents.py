@@ -10,7 +10,7 @@ can be checked against its record after the migration.
   python map_documents.py apply             register the documents in Gen2 and link them to the records
   python map_documents.py fix-types         give each linked Garage object the type Gen1 recorded, where it differs
   python map_documents.py validate [--sample N]   check every linked document against its record; fails
-                                            while a Gen1 reference in scope is not linked
+                                            while a document with an owner in Gen2 is not linked
   python map_documents.py evidence FR-...   one farmer, from Gen1 through MinIO and Garage to Gen2
 
 Settings (environment or .env next to this script, as in the database migration):
@@ -52,7 +52,8 @@ DEFAULT_CATEGORY = "other_document"
 
 LINKED = "ok"  # the only status that is linked in Gen2
 # Not linked by decision: validate passes with them. Every other status that is not ok is still to resolve.
-OUT_OF_SCOPE = ("inactive", "not_image")
+# not_migrated: its owner is not in Gen2, so there is no record to link it to (decided 11 Dec 2026).
+OUT_OF_SCOPE = ("inactive", "not_migrated")
 
 MAP_COLUMNS = [
     "entity", "gen1_record_id", "functional_record_id", "gen2_internal_record_id", "document_kind", "label",
@@ -197,7 +198,7 @@ def is_image(mimetype):
 
 # A type that says nothing about the file: Gen1 saved it without one. Its first bytes tell
 UNTYPED = ("", "application/octet-stream", "binary/octet-stream")
-SIGNATURES = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"))
+SIGNATURES = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"), (b"%PDF-", "application/pdf"))
 
 
 def untyped(mimetype):
@@ -205,7 +206,7 @@ def untyped(mimetype):
 
 
 def sniff(head):
-    """The image type of a file from its first bytes (JPEG, PNG, WebP), or None."""
+    """The type of a file from its first bytes (JPEG, PNG, WebP or PDF), or None."""
     for signature, mimetype in SIGNATURES:
         if head.startswith(signature):
             return mimetype
@@ -214,39 +215,46 @@ def sniff(head):
     return None
 
 
-# What Gen2 takes for a farmer document (its categories: .pdf, .jpg, .jpeg, .png, up to 5 MB each).
-# A file left out as not an image, or too big, is not lost without a word: it is listed for a decision.
-GEN2_FILE_TYPES = ("application/pdf",)
+# Every file with an owner in Gen2 is linked, whatever its type. From an upload Gen2 takes only .pdf, .jpg, .jpeg
+# and .png, up to 5 MB: the others are listed, for a person to see that they open there.
 GEN2_MAX_BYTES = 5 * 1024 * 1024
 
 
-def left_out_for_review(map_rows):
-    """The map rows a person should look at: a file of a type Gen2 takes that is not migrated because it
-    is not an image (a PDF), and any file over Gen2's size limit. Each as (row, why)."""
+def with_owner(map_rows):
+    """The map rows that are linked, or to be linked."""
+    return [r for r in map_rows if r.get("status") not in (*OUT_OF_SCOPE, "no_gen1_file")]
+
+
+def to_review(map_rows):
+    """The files a person should look at: not an image or a PDF, empty, or over Gen2's size limit.
+    Each as (row, why)."""
     out = []
-    for r in map_rows:
-        why = []
-        if r.get("status") == "not_image" and (r.get("mimetype") or "").strip().lower() in GEN2_FILE_TYPES:
-            why.append(f"{r['mimetype']} is a type Gen2 takes for a farmer document, but only images are migrated")
-        if r.get("status") not in ("inactive", "no_gen1_file") and (r.get("size") or 0) > GEN2_MAX_BYTES:
+    for r in with_owner(map_rows):
+        mimetype, why = (r.get("mimetype") or "").strip().lower(), []
+        if not is_image(mimetype) and mimetype != "application/pdf":
+            why.append(f"type {mimetype or '(none)'}: Gen2 takes only images and PDF from an upload")
+        if r.get("size") == 0:
+            why.append("empty file")
+        if (r.get("size") or 0) > GEN2_MAX_BYTES:
             why.append("over 5 MB: Gen2 would not take it from an upload")
         if why:
             out.append((r, "; ".join(why)))
     return out
 
 
-def report_not_images(map_rows, folder):
-    """Print the files left out as not images, by type, and the ones to look at; the latter in
-    not-image-review.csv. A warning only: leaving them out stays a decision."""
-    by_type = collections.Counter((r.get("mimetype") or "(none)") for r in map_rows if r.get("status") == "not_image")
+def report_review(map_rows, folder):
+    """Print the files that are not images, by type, and how many a person should look at; those in
+    review.csv. A warning only: they are linked."""
+    by_type = collections.Counter((r.get("mimetype") or "(none)") for r in with_owner(map_rows)
+                                  if not is_image(r.get("mimetype")))
     if by_type:
         print("Not images, by type: " + ", ".join(f"{k} {v}" for k, v in sorted(by_type.items())))
-    review = left_out_for_review(map_rows)
-    write_csv(os.path.join(folder, "not-image-review.csv"), MAP_COLUMNS + ["why"],
+    review = to_review(map_rows)
+    write_csv(os.path.join(folder, "review.csv"), MAP_COLUMNS + ["why"],
               [{**r, "why": why} for r, why in review])
     if review:
-        print(f"WARNING: {len(review)} file(s) a person should look at: a type Gen2 takes that is not migrated, or "
-              f"over 5 MB. {folder}/not-image-review.csv")
+        print(f"WARNING: {len(review)} file(s) to open in Gen2: not an image or a PDF, empty, or over 5 MB. "
+              f"{folder}/review.csv")
     return len(review)
 
 
@@ -357,13 +365,11 @@ def build_map(src, dst, minio, garage):
             refs.append(("farmer", f["registrant_id"], f["registrant_id"], f["id"], kind, None))
 
     # A file Gen1 saved without a type: its type from its content, where MinIO or Garage has it
-    found, unseen = {}, set()
+    found = {}
     for f in files.values():
         if f["active"] and not f["to_delete"] and untyped(f["mimetype"]):
             store = minio if f["key"] in in_minio else garage if f["key"] in in_garage else None
-            if store is None:
-                unseen.add(f["id"])  # missing: its type is looked at once it is found
-            else:
+            if store is not None:  # missing: its type is looked at once it is found
                 found[f["id"]] = sniff(store.first_bytes(f["key"]))
 
     out = []
@@ -389,12 +395,8 @@ def build_map(src, dst, minio, garage):
         garage_size = in_garage.get(f["key"])
         if not f["active"] or f["to_delete"]:
             row.update(status="inactive", note="archived or marked for deletion in Gen1: not linked")
-        elif not is_image(row["mimetype"]) and file_id not in unseen:
-            row.update(status="not_image", note=(
-                f"Gen1 has no type ({f['mimetype'] or 'none'}) and the content is not an image"
-                if untyped(f["mimetype"]) else f"type {f['mimetype']}: only images are migrated"))
         elif row["gen2_internal_record_id"] is None:
-            row.update(status="not_migrated", note=f"the {entity} is not in migration.migrated_record")
+            row.update(status="not_migrated", note=f"no owner in Gen2 (the {entity} was not migrated): copied, not linked")
         elif f["key"] not in in_minio and garage_size is None:
             row.update(status="missing_in_minio", note="Gen1 has the file, MinIO does not")
         elif garage_size is None:
@@ -424,7 +426,7 @@ def summarise(map_rows, orphans):
 
 def print_counts(title, counts):
     print(title)
-    for status in [LINKED, "missing_in_minio", "missing", "differs", "not_migrated", "inactive", "not_image",
+    for status in [LINKED, "missing_in_minio", "missing", "differs", "not_migrated", "inactive",
                    "over_slots", "slot_taken", "kept_gen2", "key_taken", "no_gen1_file", "orphan"]:
         if counts.get(status):
             print(f"  {status:<17} {counts[status]}")
@@ -446,7 +448,7 @@ def cmd_plan(args, write=False):
     counts = summarise(map_rows, orphans)
     print_counts(f"{'Applied' if write else 'Plan'}: {len(map_rows)} Gen1 document references; "
                  f"reports in {folder}", counts)
-    report_not_images(map_rows, folder)
+    report_review(map_rows, folder)
     if not write:
         print(f"Nothing was written. 'apply' links the {counts[LINKED]} rows with status ok.")
     return 0 if counts[LINKED] == len(map_rows) and not orphans else 1
@@ -564,7 +566,7 @@ def cmd_fix_types(args):
     _, folder = run_dir("fix-types")
     by_key = {}
     for r in linked_rows(dst):
-        if is_image(r["mimetype"]):
+        if not untyped(r["mimetype"]):
             by_key[r["garage_key"]] = r["mimetype"]
 
     def check(item):
@@ -644,8 +646,8 @@ def cmd_validate(args):
         else:
             if r["size"] is not None and h["size"] != r["size"]:
                 problems.append(f"size {h['size']} in Garage, {r['size']} in Gen1")
-            if not is_image(h["type"]):
-                problems.append(f"Garage type {h['type']}: run fix-types")
+            if not untyped(r["mimetype"]) and h["type"] != r["mimetype"]:
+                problems.append(f"Garage type {h['type']}, not {r['mimetype']}: run fix-types")
             if r["gen1_checksum"] and garage.sha1(r["garage_key"]) != r["gen1_checksum"]:
                 problems.append("SHA-1 in Garage differs from Gen1")
         return {**r, "result": "PASS" if not problems else "FAIL", "problems": "; ".join(problems)}
@@ -665,23 +667,26 @@ def cmd_validate(args):
               [dict(zip(["entity", "gen1_record_id", "gen1_storage_file_id"], k), problem="map row with no Gen1 reference")
                for k in no_ref])
     failed = [x for x in results if x["result"] == "FAIL"]
-    # Every reference in scope must be linked: a pass means every Gen1 file is in Gen2, and right
+    # Every reference in scope must be linked: a pass means every Gen1 file with an owner in Gen2 is there, and right
     out_of_scope = collections.Counter(r["status"] for r in stored if r["status"] in OUT_OF_SCOPE)
     if orphans:
         out_of_scope["orphan"] = len(orphans)
     to_resolve = [r for r in stored if r["status"] != LINKED and r["status"] not in OUT_OF_SCOPE]
     write_csv(os.path.join(folder, "to-resolve.csv"), MAP_COLUMNS, to_resolve)
+    write_csv(os.path.join(folder, "no-owner.csv"), MAP_COLUMNS, [r for r in stored if r["status"] == "not_migrated"])
     pending = collections.Counter(r["status"] for r in to_resolve)
     print(f"Linked and checked: {len(results)} of {len(linked)}{' (sample)' if len(results) < len(linked) else ''}: "
           f"{len(results) - len(failed)} pass, {len(failed)} fail.")
     print("Out of scope (not linked by decision): "
           + (", ".join(f"{k} {v}" for k, v in sorted(out_of_scope.items())) or "none"))
-    report_not_images(stored, folder)
+    report_review(stored, folder)
     print("Still to resolve: " + (", ".join(f"{k} {v}" for k, v in sorted(pending.items())) or "none")
           + ("  (to-resolve.csv: resolve them, then apply again)" if pending else ""))
     print(f"Gen1 references not in the map: {len(not_mapped)}   map rows with no Gen1 reference: {len(no_ref)}")
-    print(f"Reports: {folder}/validate.csv, to-resolve.csv, not-in-map.csv")
-    clean = not failed and not not_mapped and not no_ref and not to_resolve
+    print(f"Reports: {folder}/validate.csv, to-resolve.csv, no-owner.csv, not-in-map.csv")
+    if stored and not linked:  # e.g. no record migrated yet: every file is without an owner
+        print("No document is linked.")
+    clean = not failed and not not_mapped and not no_ref and not to_resolve and (linked or not stored)
     print("Validation passed." if clean else "Validation FAILED.")
     return 0 if clean else 1
 

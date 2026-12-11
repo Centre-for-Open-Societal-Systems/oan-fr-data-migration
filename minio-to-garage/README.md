@@ -82,16 +82,21 @@ Order: `plan` → resolve what it lists → `apply` → `fix-types` → `validat
 
 `validate` passes only when every Gen1 reference in scope is linked and correct:
 each linked document points at its object in Garage, under the right record and in
-its slot, with Gen1's size and SHA-1. `inactive`, `not_image` and `orphan` are out of
+its slot, with Gen1's size and SHA-1. `inactive`, `not_migrated` and `orphan` are out of
 scope by decision; every other status that is not `ok` fails it until it is resolved
 and `apply` is run again. It prints the three groups: linked and checked, out of
 scope, still to resolve (`to-resolve.csv`).
 
-Leaving a file out as not an image is a decision, and it must not go unnoticed. `plan` and
-`validate` print the `not_image` files by type (`Not images, by type: application/pdf 3`).
-A file left out that Gen2 takes for a farmer document (a PDF), and any file over Gen2's 5 MB,
-is a warning, and is listed in `not-image-review.csv` with the reason. The warning does not
-fail `validate`: look at the list, then migrate those files or accept leaving them out.
+**Every document is copied, and linked when it has an owner in Gen2 (decided 11 Dec 2026)**,
+whatever its type: PDFs too. A file whose farmer or land was not migrated (`not_migrated`, in
+`no-owner.csv`) and one no Gen1 record names (`orphan`) are copied and not linked: that does
+not fail `validate`. If the owner is migrated later, run `apply` again.
+
+`plan` and `validate` print the files that are not images by type (`Not images, by type:
+application/pdf 3`), and list in `review.csv` those Gen2 would not take from an upload (not an
+image or a PDF, over 5 MB, or empty): open one in Gen2 to see that it shows. A file Gen1 saved
+without a type (none, or `application/octet-stream`) is judged by its first bytes: a JPEG, PNG,
+WebP or PDF gets that type, set in Garage by `fix-types`.
 
 `fix-types` keeps each object's metadata, rclone's saved file date included, so a
 later `catchup`, `--update` or `copyback` still compares the file's own date.
@@ -125,14 +130,13 @@ Statuses in the document map:
 | `missing_in_minio` | Gen1 has the file, MinIO does not: list for ATI | No |
 | `missing` | In MinIO, not in Garage: run `catchup` | No |
 | `differs` | Size in Garage differs from Gen1 | No |
-| `not_migrated` | The land or farmer is not in `migrated_record` | No |
+| `not_migrated` | No owner: the land or farmer is not in `migrated_record` | No |
 | `inactive` | Archived or marked for deletion in Gen1 | No |
-| `not_image` | Not an image: out of scope. A file Gen1 saved without a type (none, or `application/octet-stream`) is judged by its first bytes: a JPEG, PNG or WebP is migrated with that type, set in Garage by `fix-types`. An empty file has no type to find: it is left out. A PDF is left out too, and listed in `not-image-review.csv` | No |
 | `over_slots` | No free slot left in the file's category (Gen2 shows 5 per category) | No |
 | `orphan` | A MinIO object no Gen1 file names (in `orphans.csv`) | No |
 
 Each run writes a folder under `logs/`: `document-map.csv`, `to-resolve.csv`,
-`orphans.csv`; `validate.csv` and `not-in-map.csv`; `fix-types.csv`; and the
+`orphans.csv`, `review.csv`; `validate.csv`, `no-owner.csv` and `not-in-map.csv`; `fix-types.csv`; and the
 evidence report `logs/<time>-evidence-<FR id>.txt`.
 
 Exit code (both parts): 0 = clean, 1 = something missing, different or to resolve, 2 = setup error.
