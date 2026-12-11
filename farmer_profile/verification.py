@@ -10,8 +10,8 @@
 - The registry on its own: links resolve, one head per household, coded
   values are in their code lists, locations carry a hierarchy, the registry's
   hooks ran, functional ids are there or queued (a farmer's Farmer ID only
-  when farmer profile gave one), and Fayda IDs are 12 or 16
-  digits, masked as the registry masks them.
+  when farmer profile gave one), and Fayda IDs are FANs (16
+  digits), masked as the registry masks them.
 
 A record is the migration's when migration.migrated_record has it (tracking.mine):
 created_by is farmer profile's user who created it.
@@ -28,7 +28,7 @@ from .finalize import GEN1_NUMBERS_ONLY
 from .tracking import mine
 from .codes import COMMODITY_ALIASES, yes_no
 from .delta import HIDDEN, REDACTED, REMOVED_REASON
-from .transform import FARM_INPUT_FIELDS, FAYDA, MASK, MEMBERSHIP_FIELDS, cooperative_name, is_farmer, record_id
+from .transform import FAN, FARM_INPUT_FIELDS, FIN, MASK, MEMBERSHIP_FIELDS, cooperative_name, is_farmer, record_id
 
 PASS, FAIL, WARN = "PASS", "FAIL", "WARN"
 # Kept per column; every difference is in differences.csv
@@ -193,8 +193,8 @@ class Direct:
         for c in data["crops"]:
             src_crops[c["partner_id"]] += 1
         for p in data["phones"]:
-            if not p["disabled"] and len(_digits(p["phone_no"])) >= 9:
-                src_phones[p["partner_id"]].add(_digits(p["phone_no"])[-9:])
+            if not p["disabled"] and _ethiopian(p["phone_no"]):
+                src_phones[p["partner_id"]].add(_ethiopian(p["phone_no"]))
 
         for f in farmers:
             rid = fids[f["id"]]
@@ -234,7 +234,7 @@ class Direct:
                         f"{tag}: {src_crops[f['id']]} / {crops.get(rid, 0)}")
             self._count("number of livestock records", src_livestock[f["id"]] == livestock.get(rid, 0),
                         f"{tag}: {src_livestock[f['id']]} / {livestock.get(rid, 0)}")
-            self._count("every phone number kept", src_phones[f["id"]] <= phones[rid],
+            self._count("every Ethiopian phone number kept", src_phones[f["id"]] <= phones[rid],
                         f"{tag}: missing {sorted(src_phones[f['id']] - phones[rid])}")
 
         by_id = {f["id"]: f for f in farmers}
@@ -317,6 +317,13 @@ class Direct:
         for check, (compared, differ, example) in self.stats.items():
             checks.add("Against farmer profile", check, compared, compared - differ, ok=not differ,
                        detail=f"{differ} differ; e.g. {example}" if differ else "")
+
+
+def _ethiopian(phone):
+    """The 9 digits of an Ethiopian number, as 0912345678, 251912345678 or +251912345678 too; None for any other:
+    the load leaves it out and reports it (decided 11 Dec 2026)."""
+    digits = _digits(phone).removeprefix("251").removeprefix("0")
+    return digits if len(digits) == 9 else None
 
 
 def _digits(s):
@@ -436,12 +443,15 @@ def registry_checks(conn, models, master, checks):
                     WHERE {mine('r')} AND q.id_allocation_status = 'FAILED'""")
         checks.add("Registry", f"{reg}: functional id allocations that failed", 0, n, warn_only=True)
 
-    # On the registry's values, not the transform's: Gen2's forms take a FIN or a FAN, digits only
+    # On the registry's values, not the transform's: Gen2's Fayda ID is the FAN, and the FIN has a field of its own
     farmers = t("Farmer")
     n = one(f"SELECT count(*) FROM {farmers} r WHERE {mine('r')} AND r.foundational_id IS NOT NULL "
-            f"AND r.foundational_id !~ '{FAYDA.pattern}'")
-    checks.add("Registry", "Farmer: every Fayda ID is 12 or 16 digits", 0, n,
-               detail=f"{n} are not: Gen2's forms take a FIN (12 digits) or a FAN (16), without spaces" if n else "")
+            f"AND r.foundational_id !~ '{FAN.pattern}'")
+    checks.add("Registry", "Farmer: every Fayda ID is a FAN (16 digits)", 0, n,
+               detail=f"{n} are not: Gen2 takes the FAN, 16 digits without spaces" if n else "")
+    if "fin" in models.G2PRegisterFarmer.__table__.columns:
+        n = one(f"SELECT count(*) FROM {farmers} r WHERE {mine('r')} AND r.fin IS NOT NULL AND r.fin !~ '{FIN.pattern}'")
+        checks.add("Registry", "Farmer: every FIN is 12 digits", 0, n)
     n = one(f"SELECT count(*) FROM {farmers} r WHERE {mine('r')} AND r.national_id_masked IS DISTINCT FROM "
             "CASE WHEN r.foundational_id IS NOT NULL THEN :mask || right(r.foundational_id, 4) END", mask=MASK)
     checks.add("Registry", "Farmer: national_id_masked is the Fayda ID masked", 0, n)

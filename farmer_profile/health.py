@@ -40,6 +40,7 @@ DRAFTS_WITH_NUMBER = "Drafts that had a Gen1 Farmer ID, not carried over"
 NOT_FARMERS = "People who are not farmers: household members only"
 HOUSEHOLDS_EMPTY = "Households with no one in them"
 HOUSEHOLDS_NO_REGISTRANT = "Households with people in them, none a registrant"
+HOUSEHOLDS_NO_HEAD = "Households with no single head in Gen1"
 AREAS = (RECONCILIATION, RUNS, QUALITY, IDS)
 
 KINDS = {"farmer": "Farmer", "household": "Household", "member": "HouseholdMember", "phone": "FarmerPhone",
@@ -73,6 +74,7 @@ NOT_A_FARMER_KEPT_ON_FARMER = ("CASE WHEN " + NOT_FARMER + " THEN 'Not a farmer 
                                "record, and the person is a household member only' END")
 # A record whose person the migration does not read (not a registrant): archived people are read (loaded ARCHIVED)
 NOT_IN_SCOPE = "Its person is not a registrant in Gen1"
+NO_HEAD = "The household has no one head in Gen1: not migrated"
 _OUT_OF_SCOPE = {"farmer": (NOT_IN_SCOPE, ""),
                  "household": ("No active farmer is in it", ""),
                  "member": ("No active farmer is in the household", "The membership has ended in Gen1"),
@@ -103,7 +105,7 @@ HISTORY_REQUESTS = "Gen1 update requests archived"
 HISTORY_ZERO = ("Archived change lines nobody used", "Archived changes linked to a record that is not migrated",
                 "Records with no history", "History versions missing in Gen2", "Newest history version is not the record")
 HISTORY_VERSIONS = "History versions written"
-FAYDA_SHAPE = "^([0-9]{12}|[0-9]{16})$"  # Gen2 accepts only these (FIN 12, FAN 16)
+FAN_SHAPE, FIN_SHAPE = "^[0-9]{16}$", "^[0-9]{12}$"  # Gen2 accepts only these
 # Photos and documents (gen1-photos-to-garage, minio-to-garage): counted here, in Gen1 and in Gen2
 PHOTOS = "Gen1 photos that are in Gen2"
 PHOTOS_BY_DECISION = "Gen1 photos not carried: only the original is archived"
@@ -353,10 +355,14 @@ class Health:
         # their numbers are on their member record
         self.copy("h_gen1", f"SELECT 'farmer', p.id, p.id, NULL, {NOT_FARMER}, CASE WHEN {NOT_FARMER} THEN "
                             f"'{NOT_A_FARMER_WHY}' END FROM res_partner p WHERE {people}", (extra,), with_id)
-        self.copy("h_gen1", "SELECT 'household', p.id, NULL, p.id, false, NULL FROM res_partner p WHERE p.is_group "
-                            "AND (p.is_registrant OR p.id = ANY(%s))", ([h for u in planned for h in u.households],), with_id)
-        self.copy("h_gen1", "SELECT 'member', m.id, m.individual, m.\"group\", coalesce(m.is_ended, false), NULL "
-                            "FROM g2p_group_membership m WHERE m.\"group\" IS NOT NULL", None, with_id)
+        no_head = source.headless(self.conn)
+        self.copy("h_gen1", f"SELECT 'household', p.id, NULL, p.id, false, CASE WHEN p.id = ANY(%s) THEN '{NO_HEAD}' END "
+                            "FROM res_partner p WHERE p.is_group AND (p.is_registrant OR p.id = ANY(%s))",
+                  (no_head, [h for u in planned for h in u.households]), with_id)
+        self.copy("h_gen1", "SELECT 'member', m.id, m.individual, m.\"group\", coalesce(m.is_ended, false), "
+                            f"CASE WHEN m.\"group\" = ANY(%s) AND NOT coalesce(m.is_ended, false) THEN '{NO_HEAD}' END "
+                            "FROM g2p_group_membership m WHERE m.\"group\" IS NOT NULL", (no_head,), with_id)
+        self.no_head = len(no_head)
         for kind, table, ruled_out, why in (
                 ("phone", "g2p_phone_number", f"x.disabled IS NOT NULL OR {NOT_FARMER}",
                  f"CASE WHEN x.disabled IS NULL AND {NOT_FARMER} THEN 'Not a farmer in Gen1: the number is on the "
@@ -412,6 +418,7 @@ class Health:
                 else "h_farmer_unit h ON h.farmer_id = g.farmer_id"
             named = "g.farmer_id" if kind == "member" else "g.odoo_id"  # a skipped member is named by the person
             none, ruled = _OUT_OF_SCOPE[kind]
+            none = f"coalesce(g.why, '{none}')" if kind in ("household", "member") else f"'{none}'"
             self.cur.execute(f"""
                 INSERT INTO h_class
                 SELECT g.kind, g.odoo_id, g.farmer_id, h.key, CASE
@@ -425,7 +432,7 @@ class Health:
                   WHEN EXISTS (SELECT 1 FROM migration.issue i WHERE i.household_key = h.key
                                 AND i.severity IN ('skipped', 'dropped') AND i.entity = %s AND i.odoo_id = {named}::text)
                     THEN 'left_out'
-                  ELSE 'look' END, CASE WHEN h.key IS NULL THEN '{none}' ELSE coalesce(g.why, '{ruled}') END
+                  ELSE 'look' END, CASE WHEN h.key IS NULL THEN {none} ELSE coalesce(g.why, '{ruled}') END
                   FROM h_gen1 g LEFT JOIN {unit}
                   LEFT JOIN migration.migrated_record m ON m.kind = g.kind AND m.odoo_id = g.odoo_id
                   LEFT JOIN {table} r ON r.internal_record_id = m.gen2_id
@@ -962,10 +969,6 @@ class Health:
             same, all_ = self.rows(f"SELECT count(*) FILTER (WHERE {same}), count({gen1}) {base}{only}")[0]
             self.all_of(IDS, metric, same, all_, blocking=blocking, record_type="farmer")
         self.fayda_ids(base)
-        # a registry with a FIN field has the UID there (transform.fayda_fields)
-        fin = " AND r.fin IS NULL" if "fin" in self.models.G2PRegisterFarmer.__table__.columns else ""
-        lost = self.one(f"SELECT count(*) FILTER (WHERE p.uid IS NOT NULL AND p.fan IS NOT NULL{fin}) {base}")
-        self.add(IDS, "UIDs (FIN) not carried: the farmer has a FAN too", lost, record_type="farmer")
         other = self.one(f"SELECT coalesce(sum(p.other_ids), 0) {base}")
         self.add(IDS, "Gen1 IDs not carried: their type has no Gen2 column", int(other), record_type="farmer")
         # a person who is not a farmer has only a household member record: no RID, farmer ODK or Mavuno column
@@ -986,13 +989,11 @@ class Health:
         self.all_of(IDS, "Land IDs that arrived", same, all_, record_type="land")
 
     def fayda_ids(self, farmers):
-        """Gen1's Fayda IDs (UID, else FAN), for the farmers and for the household members. Gen2 takes only
-        12 or 16 digits (the migration's rule, written again here so that this is a check): one that is
-        valid must have arrived, and one that is not is left out, which stays red until it is put right in
-        Gen1 or signed off. farmers: the FROM and WHERE of the migrated farmers."""
-        # the FAN first, else the UID (transform.foundational, decided 10 Dec 2026)
-        expected = (f"coalesce(CASE WHEN p.fan ~ '{FAYDA_SHAPE}' THEN p.fan END, "
-                    f"CASE WHEN p.uid ~ '{FAYDA_SHAPE}' THEN p.uid END)")
+        """Gen1's Fayda IDs (FAN) and FINs (UID), for the farmers and for the household members. Gen2 takes a FAN of 16
+        digits as the Fayda ID and a FIN of 12 in its own field (the migration's rule, written again here so that this is
+        a check): one that is valid must have arrived, and one that is not is left out, which stays red until it is put
+        right in Gen1 or signed off. farmers: the FROM and WHERE of the migrated farmers."""
+        fan, fin = f"CASE WHEN p.fan ~ '{FAN_SHAPE}' THEN p.fan END", f"CASE WHEN p.uid ~ '{FIN_SHAPE}' THEN p.uid END"
         # a household member carries their person's IDs; a person with no farmer record is a member only
         members = ("FROM migration.migrated_record m LEFT JOIN h_gen1 g ON m.kind = 'member' AND g.kind = 'member' "
                    "AND g.odoo_id = m.odoo_id JOIN h_person p ON p.farmer_id = coalesce(g.farmer_id, m.odoo_id) "
@@ -1001,13 +1002,20 @@ class Health:
                    "WHERE m.kind IN ('member', 'solo_member') AND m.removed_run_id IS NULL AND h.status = 'LOADED' "
                    f"AND NOT {self.edited('member', 'r')}")
         for kind, base in (("farmer", farmers), ("member", members)):
-            same, all_ = self.rows(f"SELECT count(*) FILTER (WHERE replace(r.foundational_id, ' ', '') = {expected}), "
-                                   f"count({expected}) {base}")[0]
-            self.all_of(IDS, "Fayda IDs (UID or FAN) that arrived", same, all_, blocking=True, record_type=kind)
+            same, all_ = self.rows(f"SELECT count(*) FILTER (WHERE replace(r.foundational_id, ' ', '') = {fan}), "
+                                   f"count({fan}) {base}")[0]
+            self.all_of(IDS, "Fayda IDs (FAN) that arrived", same, all_, blocking=True, record_type=kind)
+            # a registry from before has no field for the FIN: none is expected there, and they are counted
+            if "fin" in getattr(self.models, f"G2PRegister{KINDS[kind]}").__table__.columns:
+                (same, all_), no_field = self.rows(f"SELECT count(*) FILTER (WHERE r.fin = {fin}), count({fin}) {base}")[0], 0
+            else:
+                same, all_, no_field = 0, 0, self.one(f"SELECT count({fin}) {base}")
+            self.all_of(IDS, "FINs (UID) that arrived", same, all_, blocking=True, record_type=kind)
+            self.add(IDS, "FINs (UID) not carried: Gen2 has no field for them", no_field, record_type=kind)
             bad, held = self.rows(
-                f"SELECT count(*) FILTER (WHERE p.uid !~ '{FAYDA_SHAPE}') + count(*) FILTER (WHERE p.fan !~ '{FAYDA_SHAPE}'), "
+                f"SELECT count(*) FILTER (WHERE p.uid !~ '{FIN_SHAPE}') + count(*) FILTER (WHERE p.fan !~ '{FAN_SHAPE}'), "
                 f"count(p.uid) + count(p.fan) {base}")[0]
-            self.zero(IDS, "Gen1 Fayda IDs left out: not 12 or 16 digits", int(bad), int(held), blocking=True,
+            self.zero(IDS, "Gen1 Fayda IDs left out: not 16 digits (FAN) or 12 (FIN)", int(bad), int(held), blocking=True,
                       record_type=kind)
 
     def migrated(self, kind, ids):
@@ -1185,6 +1193,7 @@ class Health:
         self.conn.rollback()
         self.add(SUMMARY, HOUSEHOLDS_EMPTY, empty, record_type="household")
         self.add(SUMMARY, HOUSEHOLDS_NO_REGISTRANT, no_registrant, record_type="household")
+        self.add(SUMMARY, HOUSEHOLDS_NO_HEAD, self.no_head, record_type="household")
 
     def numbers_reserved(self):
         """Gen1's numbers and Gen2's ID generator (farmer_ids.py): none can be given to someone else."""

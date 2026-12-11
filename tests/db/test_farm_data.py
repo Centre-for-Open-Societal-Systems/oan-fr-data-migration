@@ -60,12 +60,12 @@ def test_the_ids_a_household_member_has_no_column_for_are_counted(world):
     world.source("INSERT INTO g2p_id_type VALUES (4, 'Mavuno Farmer ID')")
     # a farmer keeps hers; the person who is not a farmer has only a member record, with no column for either
     world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 3, 'RID-1'), (2, 3, 3, 'RID-3'), "
-                 "(3, 3, 4, 'MV-3'), (4, 3, 1, '1234 5678 9012')")
+                 "(3, 3, 4, 'MV-3'), (4, 3, 2, '1111 2222 3333 4444')")
     code, out = world.migrate()
     assert code == 0, out[-3000:]
     assert world.one("SELECT rid FROM g2p_register_farmers WHERE internal_record_id = %s", record_id("farmer", 1)) == "RID-1"
     assert world.one("SELECT foundational_id FROM g2p_register_household_members WHERE internal_record_id = %s",
-                     record_id("member", 900003)) == "123456789012"
+                     record_id("member", 900003)) == "1111222233334444"
     issues = world.rows("SELECT entity, odoo_id, value FROM migration.issue WHERE field = 'reg_ids' ORDER BY value")
     assert issues == [("household_member", "3", "Mavuno Farmer ID"), ("household_member", "3", "RID")]
     world.health()
@@ -135,13 +135,13 @@ def test_what_gen1_has_for_the_registrys_data_migration_fields_is_read(world):
     world.source("INSERT INTO g2p_imported_record_source VALUES (1, '{\"en_US\": \"NMIS\"}'), (2, '{\"en_US\": \"8028\"}')")
     world.source("INSERT INTO g2p_res_partner_source_rel VALUES (2, 1), (2, 2)")
     world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value, status, expiry_date, fayda_processed, "
-                 "fayda_response_status) VALUES (9, 2, 1, '123456789012', 'valid', '2030-01-02', 'true', 'PROCESSED')")
+                 "fayda_response_status, description) VALUES (9, 2, 1, '123456789012', 'valid', '2030-01-02', 'true', 'PROCESSED', 'ok')")
     world.source("UPDATE g2p_phone_number SET date_collected = '2025-03-04' WHERE partner_id = 2")
     got = source.read(world.gen1, [1, 2])
     one, two = got["farmers"]
     assert (one["is_orphan"], one["source_dbs"]) == (None, None) and (two["is_orphan"], two["source_dbs"]) == ("no", ["8028", "NMIS"])
-    assert [(r["status"], str(r["expiry_date"]), r["fayda_processed"], r["fayda_response_status"]) for r in got["ids"]] == [
-        ("valid", "2030-01-02", "true", "PROCESSED")]
+    assert [(r["status"], str(r["expiry_date"]), r["fayda_processed"], r["fayda_response_status"], r["description"])
+            for r in got["ids"]] == [("valid", "2030-01-02", "true", "PROCESSED", "ok")]
     assert [str(p["date_collected"]) for p in got["phones"]] == ["None", "2025-03-04"]
     # a record loaded before these were read has no fingerprint of them
     rows = source.read(world.gen1, [1])
@@ -164,7 +164,7 @@ def test_a_fayda_ids_new_status_is_a_change(world):
     from farmer_profile import source
     world.farmers(3)
     world.household(900, 1, 2)
-    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (9, 1, 1, '123456789012'), (10, 3, 1, '222222222222')")
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (9, 1, 2, '1111222233334444'), (10, 3, 2, '5555666677778888')")
     parts = lambda: source.fingerprint(source.read(world.gen1, [1, 2, 3]))  # noqa: E731
     before = parts()
     world.source("UPDATE g2p_reg_id SET status = '' WHERE id = 9")

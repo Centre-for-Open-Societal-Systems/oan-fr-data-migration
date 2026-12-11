@@ -11,7 +11,10 @@ CHANGES = {
     "leaves the household": lambda w: w.source("UPDATE g2p_group_membership SET is_ended = true WHERE individual = 2"),
     "a new member": lambda w: (w.farmers(1, 500), w.household(9001, 500, head=1)),
     "another head": lambda w: w.source("UPDATE g2p_group_membership_g2p_group_membership_kind_rel SET "
-                                       "g2p_group_membership_kind_id = 5 - g2p_group_membership_kind_id"),
+                                       "g2p_group_membership_kind_id = 5 - g2p_group_membership_kind_id "
+                                       "WHERE g2p_group_membership_id IN (9001001, 9001002)"),
+    "no head any more": lambda w: w.source("UPDATE g2p_group_membership_g2p_group_membership_kind_rel SET "
+                                           "g2p_group_membership_kind_id = 4"),  # all marked head: no one of them
     "another primary phone": lambda w: (
         w.source("UPDATE g2p_phone_number SET phone_type = 'secondary' WHERE partner_id = 10"),
         w.source("INSERT INTO g2p_phone_number (id, partner_id, phone_no, phone_type) VALUES (9999, 10, '0922000001', 'primary')")),
@@ -314,10 +317,10 @@ def test_a_changed_id_is_recorded_without_its_values(world):
     Fayda ID, which shows its last 4 digits, is recorded as it is."""
     world.source("INSERT INTO g2p_id_type VALUES (4, 'Mavuno Farmer ID'), (5, 'Farmer ODK ACK ID'), "
                  "(6, 'Member ODK ACK ID'), (621, 'PSUT')")
-    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 1, '1234 5678 9012'), "
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 2, '1234 5678 9012 3456'), "
                  "(2, 1, 3, 'RID-1'), (3, 1, 5, 'ODK-F1'), (4, 1, 6, 'ODK-M1'), (5, 1, 621, 'PSUT-1')")
     start(world)
-    world.source("UPDATE g2p_reg_id SET value = CASE id WHEN 1 THEN '1234 5678 9013' ELSE value || 'b' END")
+    world.source("UPDATE g2p_reg_id SET value = CASE id WHEN 1 THEN '1234 5678 9012 3457' ELSE value || 'b' END")
     world.source("DELETE FROM g2p_reg_id WHERE id = 5")  # PSUT removed
     world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (6, 1, 4, 'MV-1')")  # Mavuno added
     code, out = world.migrate()
@@ -330,7 +333,7 @@ def test_a_changed_id_is_recorded_without_its_values(world):
     assert sorted(rows) == sorted([
         ("farmer", "foundational_id", hidden, hidden), ("farmer", "rid", hidden, hidden),
         ("farmer", "odk_farmer_id", hidden, hidden), ("farmer", "pula_id", None, hidden),
-        ("farmer", "psut", hidden, None), ("farmer", "national_id_masked", "*" * 12 + "9012", "*" * 12 + "9013"),
+        ("farmer", "psut", hidden, None), ("farmer", "national_id_masked", "*" * 12 + "3456", "*" * 12 + "3457"),
         ("member", "foundational_id", hidden, hidden), ("member", "odk_member_id", hidden, hidden)])
     secrets = ("5678", "RID-", "ODK-", "MV-", "PSUT-")
     logged = world.rows("SELECT coalesce(old_value, '') || ' ' || coalesce(new_value, '') FROM migration.change")

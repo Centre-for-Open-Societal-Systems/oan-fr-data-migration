@@ -110,11 +110,12 @@ def test_ids_a_household_member_has_no_column_for_are_reported(transformer):
 
 def test_a_second_id_of_a_type_keeps_the_first_and_is_reported(transformer):
     """Issue #42: the same value twice (spaces aside) is not reported."""
-    ids = [{"partner_id": 1, "id_type": "UID", "value": v} for v in ("123456789012", "1234 5678 9012", "999988887777")]
+    ids = [{"partner_id": 1, "id_type": "FAN", "value": v} for v in (
+        "1111222233334444", "1111 2222 3333 4444", "9999888877776666")]
     out = transformer(data([farmer(1)], ids=ids))
-    assert out.farmers[0]["foundational_id"] == "123456789012"
+    assert out.farmers[0]["foundational_id"] == "1111222233334444"
     assert [(i.severity, i.value, i.reason) for i in out.issues if i.field == "reg_ids"] == \
-        [("check", "UID", "more than one UID: the first is kept")]
+        [("check", "FAN", "more than one FAN: the first is kept")]
     # nothing is reported for a person who is not migrated
     out = transformer(data([farmer(1)], ids=[{"partner_id": 2, "id_type": "PSUT", "value": "1"}]))
     assert not [i for i in out.issues if i.field == "reg_ids"]
@@ -176,7 +177,7 @@ def test_only_farmers_get_a_farmer_record(transformer):
         memberships=[{"id": 11, "household_id": 900, "farmer_id": 1, "kinds": "Head"},
                      {"id": 12, "household_id": 900, "farmer_id": 2, "kinds": "Wife - Head"},
                      {"id": 13, "household_id": 900, "farmer_id": 3, "kinds": "Son"}],
-        ids=[{"partner_id": 2, "id_type": "UID", "value": "1234 5678 9012"}],
+        ids=[{"partner_id": 2, "id_type": "FAN", "value": "1111 2222 3333 4444"}],
         phones=[phone(21, 2, "0911000002", "primary"), phone(22, 2, "bad")],
         lands=[land(31, 2)], crops=[crop(41, 2, "Teff")]))
     from farmer_profile.transform import record_id
@@ -184,7 +185,7 @@ def test_only_farmers_get_a_farmer_record(transformer):
     # everyone in household 900 is a member; the one alone, not a farmer, has nothing to be a member of (9 Dec 2026)
     assert len(out.households) == 1 and len(out.members) == 3
     wife_row = next(m for m in out.members if m["internal_record_id"] == record_id("member", 12))
-    assert wife_row["foundational_id"] == "123456789012" and wife_row["marital_status"] == "married"
+    assert wife_row["foundational_id"] == "1111222233334444" and wife_row["marital_status"] == "married"
     assert wife_row["education_level"] == "PRIMARY" and wife_row["geo_lowest_level_value_id"] == \
         transformer.geo.pcode("kebele", "140101101001") and wife_row["geo_code_hierarchy_json"]
     assert [n["number"][-4:] for n in wife_row["phone_numbers"]] == ["0002"] and wife_row["phone_numbers"][0]["is_primary"]
@@ -203,7 +204,7 @@ def test_only_farmers_get_a_farmer_record(transformer):
 
 def test_a_farmers_details_are_reported_once(transformer):
     out = transformer(data([farmer(1, martial_status="Unknown status", kebele_code="999999999999")],
-                           ids=[{"partner_id": 1, "id_type": "UID", "value": "12"}]))
+                           ids=[{"partner_id": 1, "id_type": "FAN", "value": "12"}]))
     member = out.members[0]
     f = out.farmers[0]
     for column in ("foundational_id", "marital_status", "geo_lowest_level_value_id", "phone_numbers"):
@@ -487,12 +488,29 @@ def reg_ids(partner, **values):
 
 
 def test_fayda_id_loses_its_spaces_and_is_masked(transformer):
-    """Issues #4 and #5: farmer profile writes a FIN as 0000 0000 0000; Gen2 takes 12 or 16 digits."""
-    f = transformer(data([farmer(1)], ids=reg_ids(1, UID="1234 5678 9012"))).farmers[0]
-    assert f["foundational_id"] == "123456789012"
-    assert f["national_id_masked"] == "************9012"
-    f = transformer(data([farmer(1)], ids=reg_ids(1, FAN="1111222233334444"))).farmers[0]
+    """Issues #4 and #5: the Fayda ID is the FAN, 16 digits without spaces."""
+    f = transformer(data([farmer(1)], ids=reg_ids(1, FAN="1111 2222 3333 4444"))).farmers[0]
     assert (f["foundational_id"], f["national_id_masked"]) == ("1111222233334444", "************4444")
+
+
+def test_the_fin_is_never_the_fayda_id(transformer, monkeypatch):
+    """Decided 11 Dec 2026 (farmer-registry PR 408): the FIN goes to fin only, a farmer's and a household member's."""
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: True))
+    people = [farmer(1, has_national_id=None), farmer(2, is_farmer="no")]
+    ids = reg_ids(1, UID="1234 5678 9012") + reg_ids(2, UID="2222 2222 2222")
+    out = transformer(data(people, ids=ids, **household_of(1, 2)))
+    f = out.farmers[0]
+    assert (f["foundational_id"], f["fin"], f["national_id_masked"]) == (None, "123456789012", None)
+    assert f["has_national_id"] is True  # a FIN is a Fayda ID to have
+    assert [(m["foundational_id"], m["fin"]) for m in out.members] == [(None, "123456789012"), (None, "222222222222")]
+    assert not [i for i in out.issues if i.field in ("fin", "foundational_id")]
+    # a registry with no field for it: left out and reported, once for each person
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: False))
+    out = transformer(data(people, ids=ids, **household_of(1, 2)))
+    assert out.farmers[0]["foundational_id"] is None and "fin" not in out.farmers[0] and "fin" not in out.members[0]
+    assert sorted((i.severity, i.entity, i.odoo_id, i.value, i.reason) for i in out.issues if i.field == "fin") == [
+        ("dropped", "farmer", 1, None, "FIN (UID): this registry has no field for it yet"),
+        ("dropped", "household_member", 2, None, "FIN (UID): this registry has no field for it yet")]
 
 
 def test_fayda_shape_tells_what_an_id_is_made_of_without_it():
@@ -504,56 +522,64 @@ def test_fayda_shape_tells_what_an_id_is_made_of_without_it():
     assert fayda_shape("ABC") == "0 digits, 3 other characters"
 
 
-def test_fayda_id_that_is_not_12_or_16_digits_is_left_out(transformer):
-    out = transformer(data([farmer(1)], ids=reg_ids(1, UID="1234 5678")))
-    f = out.farmers[0]
-    assert f["foundational_id"] is None and f["national_id_masked"] is None and f["has_national_id"] is False
-    # issue 66: the issue says what the ID is made of, not the ID
-    assert [(i.severity, i.field, i.value) for i in out.issues if i.field == "foundational_id"] == \
-        [("dropped", "foundational_id", "8 digits")]
-    # an invalid UID gives way to a valid FAN
-    out = transformer(data([farmer(1)], ids=reg_ids(1, UID="1234-5678-9012", FAN="1111 2222 3333 4444")))
-    assert out.farmers[0]["foundational_id"] == "1111222233334444"
-    assert [(i.value, i.reason) for i in out.issues if i.field == "foundational_id"] == \
-        [("12 digits, 2 other characters", "UID is not 12 or 16 digits: left out")]
-    # both valid: the FAN is kept (decided 10 Dec 2026), and that is reported, unless the registry has a FIN field
-    out = transformer(data([farmer(1)], ids=reg_ids(1, UID="123456789012", FAN="1111222233334444")))
-    assert out.farmers[0]["foundational_id"] == "1111222233334444"
-    assert [i.reason for i in out.issues if i.field == "foundational_id"] == \
-        ([] if transformer.has_column("Farmer", "fin") else ["has both FIN (UID) and FAN: FAN kept"])
+def test_an_id_of_another_length_is_left_out(transformer):
+    """A FAN has 16 digits and a FIN 12: a FIN of 16, or a FAN of 12, is corrected in farmer profile, not guessed."""
+    def run(**ids):
+        out = transformer(data([farmer(1)], ids=reg_ids(1, **ids)))
+        f = out.farmers[0]
+        # issue 66: the issue says what the ID is made of, not the ID
+        return f["foundational_id"], f.get("fin"), [(i.severity, i.field, i.value, i.reason) for i in out.issues
+                                                    if i.field in ("foundational_id", "fin")]
+    fan, fin = "FAN is not 16 digits: left out", "FIN (UID) is not 12 digits: left out"
+    assert run(UID="1234 5678") == (None, None, [("dropped", "fin", "8 digits", fin)])
+    assert run(UID="1111222233334444") == (None, None, [("dropped", "fin", "16 digits", fin)])
+    assert run(FAN="123456789012") == (None, None, [("dropped", "foundational_id", "12 digits", fan)])
+    assert run(UID="1234-5678-9012", FAN="1111 2222 3333 4444") == \
+        ("1111222233334444", None, [("dropped", "fin", "12 digits, 2 other characters", fin)])
+    f = transformer(data([farmer(1)], ids=reg_ids(1, FAN="1234"))).farmers[0]
+    assert f["national_id_masked"] is None and f["has_national_id"] is False
 
 
 def with_the_id(kind, value, **kw):
     return {"partner_id": 1, "id_type": kind, "value": value, "status": None, **kw}
 
 
-MIGRATION_FIELDS = ("fin", "foundational_id_status", "foundational_id_expiry_date", "fayda_validated", "fayda_response",
-                    "is_orphan", "import_sources")
+ID_FIELDS = tuple(f"{name}_{what}" for name in ("foundational_id", "fin", "rid") for what in ("status", "description", "expiry_date"))
+MIGRATION_FIELDS = ("fin", "fayda_validated", "fayda_response", "is_orphan", "import_sources", "legacy_farmer_id")
 
 
 def test_the_registrys_data_migration_fields(transformer, monkeypatch):
-    """farmer-registry PR 402: the FIN beside the FAN, what Gen1 has with the Fayda ID kept, the source databases, the
-    orphan flag, and when a phone number was collected."""
+    """farmer-registry PR 402 and the fields added after it: the FIN, what Gen1 has with each ID as it is, the Gen1
+    Farmer ID, the source databases, the orphan flag, and when a phone number was collected."""
     monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: True))
-    ids = [with_the_id("UID", "1234 5678 9012", status="invalid", fayda_processed="false"),
-           with_the_id("FAN", "1111222233334444", status="valid", expiry_date=date(2030, 1, 2), fayda_processed="true",
-                       fayda_response_status="PROCESSED"),
+    ids = [with_the_id("UID", "1234 5678 9012", status="invalid", description="Registration ID format is invalid.",
+                       expiry_date=date(2031, 5, 6), fayda_processed="false"),
+           with_the_id("FAN", "1111222233334444", status="valid", description="Processed", expiry_date=date(2030, 1, 2),
+                       fayda_processed="true", fayda_response_status="PROCESSED"),
+           with_the_id("RID", "R-1", status="In review", expiry_date=None),
            with_the_id("UID", "9999 9999 9999", status="valid")]
-    out = transformer(data([farmer(1, is_orphan="yes", source_dbs=["8028", "NMIS"])], ids=ids,
+    out = transformer(data([farmer(1, is_orphan="yes", source_dbs=["8028", "NMIS"], farmer_id=" FR-1234567890 ")], ids=ids,
                            phones=[{**phone(1, 1, "0911000001", "primary"), "date_collected": date(2025, 3, 4)}]))
     f = out.farmers[0]
     assert f["foundational_id"] == "1111222233334444"
-    assert [f[c] for c in MIGRATION_FIELDS] == ["123456789012", "valid", date(2030, 1, 2), True, "PROCESSED", True, ["8028", "NMIS"]]
+    assert [f[c] for c in ID_FIELDS] == ["valid", "Processed", date(2030, 1, 2),
+                                         "invalid", "Registration ID format is invalid.", date(2031, 5, 6),
+                                         "In review", None, None]
+    assert [f[c] for c in MIGRATION_FIELDS] == ["123456789012", True, "PROCESSED", True, ["8028", "NMIS"], "FR-1234567890"]
     assert out.phones[0]["date_collected"] == date(2025, 3, 4)
-    assert not [i for i in out.issues if i.field == "foundational_id"]
-    # only a UID: it is the Fayda ID, and the FIN; Gen1's record of it is the one that counts
+    assert not [i for i in out.issues if i.field in ("foundational_id", "fin")]
+    # only a FIN: nothing of it is put with the Fayda ID, and Fayda's answer is the FIN's
     f = transformer(data([farmer(1, is_orphan="no")], ids=ids[:1])).farmers[0]
-    assert f["foundational_id"] == "123456789012"
-    assert [f[c] for c in MIGRATION_FIELDS] == ["123456789012", "invalid", None, False, None, False, None]
-    # nothing in Gen1, nothing in Gen2; a Fayda ID left out takes nothing with it
-    for rows in ([], [with_the_id("UID", "12 34", status="valid", fayda_processed="true")]):
-        f = transformer(data([farmer(1)], ids=rows)).farmers[0]
-        assert [f[c] for c in MIGRATION_FIELDS] == [None] * 7
+    assert f["foundational_id"] is None and [f[c] for c in ID_FIELDS[:3]] == [None] * 3
+    assert [f[c] for c in MIGRATION_FIELDS[:4]] == ["123456789012", False, None, False] and f["fin_status"] == "invalid"
+    # a draft loses the Farmer ID, and keeps it here
+    out = transformer(data([farmer(1, state="draft", farmer_id="FR-1234567890")]))
+    f = out.intake["Farmer"][0]
+    assert (f["functional_record_id"], f["legacy_farmer_id"]) == (None, "FR-1234567890")
+    # nothing in Gen1, nothing in Gen2; an ID left out takes nothing with it
+    for rows in ([], [with_the_id("UID", "12 34", status="valid", description="x", fayda_processed="true")]):
+        f = transformer(data([farmer(1, farmer_id=None)], ids=rows)).farmers[0]
+        assert [f[c] for c in (*ID_FIELDS, *MIGRATION_FIELDS)] == [None] * 15
 
 
 def test_the_fin_is_kept_out_of_the_reports_like_every_id():
@@ -562,25 +588,14 @@ def test_the_fin_is_kept_out_of_the_reports_like_every_id():
     assert "fin" in HIDDEN and shown("fin", "123456789012") == "[redacted]"
 
 
-def test_a_fayda_id_status_gen2_does_not_have_is_left_empty_and_reported(transformer, monkeypatch):
-    def run(status):
-        out = transformer(data([farmer(1)], ids=[with_the_id("FAN", "1111222233334444", status=status)]))
-        return (out.farmers[0].get("foundational_id_status"),
-                [(i.severity, i.value) for i in out.issues if i.field == "foundational_id_status"])
-    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: True))
-    assert [run(s) for s in ("valid", "invalid", None, "", "Valid", "expired")] == [
-        ("valid", []), ("invalid", []), (None, []), (None, []), (None, [("dropped", "Valid")]), (None, [("dropped", "expired")])]
-    # a registry without the field has nothing to report
-    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: False))
-    assert run("expired") == (None, [])
-
-
 def test_a_registry_without_the_data_migration_fields_gets_none_of_them(transformer, monkeypatch):
     monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: False))
     out = transformer(data([farmer(1, is_orphan="yes", source_dbs=["8028"])], phones=[phone(1, 1, "0911000001")],
                            ids=[with_the_id("UID", "123456789012"), with_the_id("FAN", "1111222233334444")]))
-    assert not set(MIGRATION_FIELDS) & set(out.farmers[0]) and "date_collected" not in out.phones[0]
-    assert [i.reason for i in out.issues if i.field == "foundational_id"] == ["has both FIN (UID) and FAN: FAN kept"]
+    assert not {*ID_FIELDS, *MIGRATION_FIELDS} & set(out.farmers[0]) and "date_collected" not in out.phones[0]
+    assert out.farmers[0]["foundational_id"] == "1111222233334444"
+    assert [i.reason for i in out.issues if i.field in ("foundational_id", "fin")] == \
+        ["FIN (UID): this registry has no field for it yet"]
 
 
 def test_a_household_member_has_their_registration_date(transformer):
@@ -880,10 +895,42 @@ def test_a_household_of_drafts_with_no_clear_draft_head_is_held_back(transformer
     with pytest.raises(HouseholdHeld, match="does not say which is its head"):
         transformer(data([farmer(1, state="draft", hh_is_household_head="yes"),
                           farmer(2, state="draft", hh_is_household_head="yes")], **memberships))
-    # the head is a person who is not a farmer
+    # the head is a person who is not a farmer: by the Head membership, or as the only member marked head
     memberships = household_of(3, 1, 2)
-    with pytest.raises(HouseholdHeld, match="is not one of them"):
-        transformer(data([farmer(1, state="draft"), farmer(2, state="draft"), farmer(3, is_farmer="no")], **memberships))
+    people = [farmer(1, state="draft", hh_is_household_head="no"), farmer(2, state="draft", hh_is_household_head="no"),
+              farmer(3, is_farmer="no", hh_is_household_head="yes")]
+    with pytest.raises(HouseholdHeld, match="the Head membership, 3. is not one of them"):
+        transformer(data(people, **memberships))
+    for m in memberships["memberships"]:
+        m["kinds"] = "Son"
+    with pytest.raises(HouseholdHeld, match="the member marked household head, 3. is not one of them"):
+        transformer(data(people, **memberships))
+
+
+def test_no_head_is_ever_guessed(transformer):
+    """source.HEADED leaves out a household without one head; if one gets here all the same, it is held back."""
+    from farmer_profile.transform import HouseholdHeld
+    for marked in ("no", "yes"):  # nobody is marked head, or both are
+        memberships = household_of(1, 2)
+        for m in memberships["memberships"]:
+            m["kinds"] = "Son"
+        with pytest.raises(HouseholdHeld, match="does not say which is its head"):
+            transformer(data([farmer(i, state="approved", hh_is_household_head=marked) for i in (1, 2)], **memberships))
+
+
+def test_a_household_without_one_head_is_not_migrated_and_its_farmer_is(transformer):
+    """Decided 11 Dec 2026: source.read leaves the household out, and says whose it is (headless)."""
+    from farmer_profile.transform import NO_HEAD, NO_HEAD_NOT_A_FARMER, PLACEMENT, record_id
+    rows = [{"household_id": 9, "farmer_id": 1}, {"household_id": 9, "farmer_id": 2}]
+    out = transformer(data([farmer(1, hh_is_household_head="yes"), farmer(2, is_farmer="no")], headless=rows))
+    assert out.households == [] and out.members == []
+    assert [(f["internal_record_id"], f["link_internal_record_id"]) for f in out.farmers] == [(record_id("farmer", 1), None)]
+    got = {(i.severity, i.entity, i.odoo_id, i.field, str(i.value), i.reason) for i in out.issues if i.field == "household"}
+    assert got == {("check", "farmer", 1, "household", "9", NO_HEAD),
+                   ("skipped", "household_member", 2, "household", "9", NO_HEAD_NOT_A_FARMER)}
+    assert set(out.placement) <= set(PLACEMENT)
+    from farmer_profile import source
+    assert source.fingerprint({"farmers": [], "headless": rows}) == source.fingerprint({"farmers": []})
 
 
 def test_a_draft_beside_only_disabled_farmers_is_reported(transformer):

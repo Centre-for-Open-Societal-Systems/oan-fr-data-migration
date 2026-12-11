@@ -54,11 +54,11 @@ def test_creator_approval_status_and_fayda_id(world):
     assert record(world, "lands", "land", 11, audit) == (MIGRATED_BY, "approver.am", "2025-03-05 14:00", "ACTIVE")
     assert record(world, "households", "household", 9001, "record_status, last_approved_by") == ("ACTIVE", "approver.am")
     assert record(world, "households", "solo_household", 3, "record_status") == ("INACTIVE",)
-    # the Fayda ID, without spaces; an invalid UID gives way to the FAN
+    # the Fayda ID is the FAN, without spaces; farmer 1 has only a FIN
     fayda = "foundational_id, national_id_masked"
-    assert record(world, "farmers", "farmer", 1, fayda) == ("123456789012", "************9012")
+    assert record(world, "farmers", "farmer", 1, fayda) == (None, None)
     assert record(world, "farmers", "farmer", 2, fayda) == ("1111222233334444", "************4444")
-    assert world.one("SELECT value FROM migration.issue WHERE field = 'foundational_id' AND severity = 'dropped'") == \
+    assert world.one("SELECT value FROM migration.issue WHERE field = 'fin' AND severity = 'dropped' AND odoo_id = '2'") == \
         "8 digits"  # farmer 2's UID, '1234 5678': not the ID itself (issue 66)
     # created_by no longer says a record is the migration's: functional ids are queued all the same (households:
     # a farmer without a Farmer ID in Gen1 is given none)

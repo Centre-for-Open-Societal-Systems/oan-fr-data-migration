@@ -153,8 +153,8 @@ def _share(count, total):
 _GEN1_MEANS = {
     "farmer": "Active registrants who are farmers, drafts, rejected and disabled ones included. Left out: archived farmers, "
               "people who are not farmers (below), and farmers the migration has since set inactive.",
-    "household": "The households Gen1 has now with a registrant in them. Left out: households with nobody in them, or "
-                 "nobody a registrant (below), and ones the migration has since set inactive."}
+    "household": "The households Gen1 has now with a registrant in them. Left out: households with nobody in them, "
+                 "nobody a registrant or no one head (below), and ones the migration has since set inactive."}
 
 
 def _farmers_where(ws, measures):
@@ -186,7 +186,9 @@ def _households_left(ws, measures):
     rows = [[m.metric, m.count, "", meaning] for m, meaning in (
         (_find(measures, H.HOUSEHOLDS_EMPTY, "household"), "Not migrated: there is nobody to carry."),
         (_find(measures, H.HOUSEHOLDS_NO_REGISTRANT, "household"),
-         "Not migrated: it starts from registrants, and none of the people in them is one.")) if m]
+         "Not migrated: it starts from registrants, and none of the people in them is one."),
+        (_find(measures, H.HOUSEHOLDS_NO_HEAD, "household"),
+         "Not migrated until Gen1 has one head for them; their farmers are, without a household.")) if m]
     if rows:
         ws.append([])
         _table(ws, ["", "Count", "", "What it means"], rows, [])

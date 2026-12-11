@@ -161,8 +161,8 @@ def test_lost_values_and_shared_ids(world):
     world.farmers(6)
     world.source("UPDATE res_partner SET martial_status = 'married', state = CASE WHEN id = 1 THEN 'rejected' ELSE 'approved' END")
     world.source("UPDATE res_partner SET martial_status = 'unheard of' WHERE id = 3")
-    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 1, '1234 5678 9012'), "
-                 "(2, 2, 1, '123456789012'), (3, 3, 1, '2222 2222 2222'), (4, 3, 2, '3333333333333333')")
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 2, '1111 2222 3333 4444'), "
+                 "(2, 2, 2, '1111222233334444'), (3, 3, 1, '2222 2222 2222'), (4, 3, 2, '3333333333333333')")
     world.migrate()
     married = ("Values that arrived", "farmer", "martial_status -> marital_status")
     assert world.measured(*married) == (5, 6, "INFO")          # one left empty, with a reason
@@ -170,13 +170,13 @@ def test_lost_values_and_shared_ids(world):
     assert world.measured("Farmers sharing a Fayda ID with another migrated farmer", "farmer") == (2, None, "AMBER")
     # none on a registry with a FIN field
     fin = world.one("SELECT count(*) FROM information_schema.columns WHERE table_name = 'g2p_register_farmers' AND column_name = 'fin'")
-    assert world.measured("UIDs (FIN) not carried: the farmer has a FAN too", "farmer")[0] == 1 - fin
+    assert world.measured("FINs (UID) not carried: Gen2 has no field for them", "farmer")[0] == 1 - fin
     # a rejected farmer is not approved: INACTIVE in Gen2 (issue #10)
     # rejected is no inactive record (10 Dec 2026): a rejected submission of the farmer intake form
     assert world.measured("Gen1 status to Gen2 status", "farmer", "rejected -> REJECTED (farmer intake form)")[0] == 1
     assert world.measured("Gen1 status to Gen2 status", "farmer", "approved -> ACTIVE")[0] == 5
     world.rows("UPDATE g2p_register_farmers SET marital_status = NULL WHERE first_name = 'Abebe2'")
-    # a farmer registered in Gen2 itself with farmer 3's FAN (the Fayda ID farmer 3 carries: FAN first), and one edited there
+    # a farmer registered in Gen2 itself with farmer 3's FAN (the Fayda ID farmer 3 carries), and one edited there
     world.rows("INSERT INTO g2p_register_farmers SELECT (jsonb_populate_record(NULL::g2p_register_farmers, to_jsonb(f) || "
                "'{\"internal_record_id\": \"new\", \"created_by\": \"staff\", \"functional_record_id\": null, "
                "\"foundational_id\": \"3333333333333333\"}')).* FROM g2p_register_farmers f WHERE first_name = 'Abebe6'")
@@ -244,13 +244,13 @@ def test_people_who_are_not_farmers_are_household_members_only(world):
     world.source("UPDATE res_partner SET is_farmer = NULL WHERE id = 4")  # alone, not answered: not migrated
     world.source("UPDATE res_partner SET is_farmer = 'yes', martial_status = 'married' WHERE id = 1")
     world.source("UPDATE res_partner SET martial_status = 'married' WHERE id = 2")
-    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 2, 1, '1234 5678 9012')")
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 2, 2, '1111 2222 3333 4444')")
     code, out = world.migrate()
     assert code == 0, out[-3000:]
     assert {o for (o,) in world.rows("SELECT odoo_id FROM migration.migrated_record WHERE kind = 'farmer'")} == {1, 3}
     member = world.rows("SELECT foundational_id, marital_status, phone_numbers::text FROM g2p_register_household_members "
                         "WHERE internal_record_id = %s", record_id("member", 900002))[0]
-    assert member[:2] == ("123456789012", "married") and "0911000002" in member[2].replace("+251", "0")
+    assert member[:2] == ("1111222233334444", "married") and "0911000002" in member[2].replace("+251", "0")
     # the head's member record has the same details as their Farmer record
     assert world.rows("SELECT m.marital_status, m.phone_numbers::text = f.phone_numbers::text FROM "
                       "g2p_register_household_members m, g2p_register_farmers f WHERE m.internal_record_id = %s "
@@ -387,7 +387,7 @@ def test_it_does_not_depend_on_who_created_or_approved(world):
             ["Gen1 changes archived", "Gen1 change lines archived", HISTORY_REQUESTS, HISTORY_VERSIONS, *HISTORY_ZERO]))
     before = measures()
     assert world.measured("Edited in Gen2 since (not compared)", "farmer")[0] == 1
-    assert world.measured("Fayda IDs (UID or FAN) that arrived", "farmer") == (4, 4, "GREEN")
+    assert world.measured("Fayda IDs (FAN) that arrived", "farmer") == (2, 2, "GREEN")
     for t in ("farmers", "households", "household_members", "farmer_phones", "lands", "crops", "livestocks", "farm_inputs",
               "membership_details"):
         world.rows(f"UPDATE g2p_register_{t} SET created_by = 'Gen1 clerk', last_approved_by = 'Gen1 approver'")
@@ -414,7 +414,7 @@ def test_the_overview_says_what_to_do_and_where(world):
     world.source("UPDATE g2p_phone_number SET disabled = now() WHERE partner_id = 7")  # out of scope: a disabled number
     world.source("UPDATE res_partner SET birthdate = '20023-01-01' WHERE id = 3")
     world.source("INSERT INTO g2p_phone_number (id, partner_id, phone_no) VALUES (900, 1, '12')")
-    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 1, '1234 5678 9012'), (2, 2, 1, '1234 5678 9012')")
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 2, '1111 2222 3333 4444'), (2, 2, 2, '1111222233334444')")
     world.migrate()
     world.rows("DELETE FROM g2p_register_lands WHERE land_id = 'L2-1'")
     assert world.health()[0] == 3
@@ -478,7 +478,7 @@ def test_the_overview_counts_checks(world):
     ws = workbook(world)["Overview"]
     rows = {r[0].value: [c.value for c in r] for r in ws.iter_rows() if r[0].value in (
         "Reconciliation", "Run health", "Quality", "IDs", "Total")}
-    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 49, "Run health": 10, "Quality": 36, "IDs": 23, "Total": 118}
+    assert {k: v[6] for k, v in rows.items()} == {"Reconciliation": 49, "Run health": 10, "Quality": 36, "IDs": 25, "Total": 120}
     for v in rows.values():
         assert sum(v[2:6]) == v[6]
 
@@ -493,21 +493,30 @@ def test_draft_rejected_and_disabled_farmers_are_in_scope(world):
 
 
 def test_fayda_ids_are_counted_in_gen1_for_farmers_and_members(world):
-    """A valid Fayda ID (12 or 16 digits) must arrive; one that is not is left out, and both block sign-off."""
+    """A valid FAN (16 digits) and a valid FIN (12) must arrive, each in its field; one that is not is left out, and both
+    block sign-off."""
     world.farmers(5)
     world.household(900, 1, 5)
     world.source("UPDATE res_partner SET is_farmer = 'no' WHERE id = 5")  # a member only
-    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 1, '1234 5678 9012'), "
-                 "(2, 2, 1, '12345'), (3, 3, 2, '3333333333333333'), (4, 5, 1, '9999 9999 9999')")
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (1, 1, 2, '1111 1111 1111 1111'), "
+                 "(2, 2, 2, '12345'), (3, 3, 2, '3333333333333333'), (4, 5, 2, '9999 9999 9999 9999'), "
+                 "(5, 4, 1, '1234 5678 9012')")
     code, out = world.migrate()
     assert code == 0, out[-3000:]
-    arrived, left_out = "Fayda IDs (UID or FAN) that arrived", "Gen1 Fayda IDs left out: not 12 or 16 digits"
+    arrived, fins = "Fayda IDs (FAN) that arrived", "FINs (UID) that arrived"
+    left_out = "Gen1 Fayda IDs left out: not 16 digits (FAN) or 12 (FIN)"
     code, out = world.health()
     assert code == 3, out[-3000:]  # the ID of farmer 2 is not a Fayda ID: red until it is put right in Gen1
     assert world.measured(arrived, "farmer") == (2, 2, "GREEN")
     assert world.measured(arrived, "member") == (3, 3, "GREEN")
-    assert world.measured(left_out, "farmer") == (1, 3, "RED")
-    assert world.measured(left_out, "member") == (1, 4, "RED")
+    assert world.measured(left_out, "farmer") == (1, 4, "RED")
+    assert world.measured(left_out, "member") == (1, 5, "RED")
+    for kind, table in (("farmer", "farmers"), ("member", "household_members")):  # farmer 4's, where the registry has the field
+        has = world.one("SELECT count(*) FROM information_schema.columns WHERE column_name = 'fin' AND table_name = %s",
+                        f"g2p_register_{table}")
+        assert world.measured(fins, kind) == (has, has, "GREEN")
+        assert world.measured("FINs (UID) not carried: Gen2 has no field for them", kind)[0] == 1 - has
+    assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE length(foundational_id) <> 16") == 0
     # a valid ID that did not arrive is red too, for a farmer and for a member
     world.rows("UPDATE g2p_register_farmers SET foundational_id = NULL WHERE first_name = 'Abebe1'")
     world.rows("UPDATE g2p_register_household_members SET foundational_id = NULL WHERE first_name = 'Abebe5'")
@@ -649,3 +658,21 @@ def test_the_summary_says_how_many_farmers_and_households_arrived(world):
     assert ws["A6"].value == "Gen1 has 1 households: 0 in Gen2 completely, 1 in Gen2 with something left out, 0 not in Gen2."
     text = [c.value for row in ws.iter_rows() for c in row if c.value is not None]
     assert reason in text and "Values lost without a reason" in text
+
+
+def test_a_number_that_is_not_ethiopian_is_left_out_and_verify_accepts_it(world):
+    """Decided 11 Dec 2026. 07, 09 and 251 numbers are Gen2's +251; a foreign one is left out, and reported."""
+    world.farmers(2)  # 1: 0911000001, 2: 0911000002
+    world.source("INSERT INTO g2p_phone_number (id, partner_id, phone_no) VALUES (900, 1, '+919876543210'), "
+                 "(901, 1, '251922334455'), (902, 2, '07 22 33 44 55'), (903, 2, '+15550001111')")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert [r[0] for r in world.rows("SELECT phone_e164 FROM g2p_register_farmer_phones ORDER BY 1")] == \
+        ["+251722334455", "+251911000001", "+251911000002", "+251922334455"]
+    assert len([r for _, r in world.issues("dropped") if r == "not a readable Ethiopian number"]) == 2
+    code, out = world.verify()
+    assert code == 0, out[-3000:]
+    # one that should be there and is not is still found
+    world.rows("DELETE FROM g2p_register_farmer_phones WHERE phone_number = '922334455'")
+    code, out = world.verify()
+    assert code != 0 and "every Ethiopian phone number kept" in out, out[-3000:]
