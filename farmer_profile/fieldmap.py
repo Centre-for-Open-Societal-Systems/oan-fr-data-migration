@@ -80,7 +80,7 @@ res.partner | is_farmer | M | Farmer.is_farmer | yes/no; only yes is a farmer (d
 res.partner | occupation | M | Farmer.occupation |
 res.partner | address | M | Farmer.address_line_1, Household.address_line_1 | a household's is the group's own address
 res.partner | email | M | Farmer.email |
-res.partner | registration_date | M | Farmer.registration_date |
+res.partner | registration_date | M | Farmer.registration_date, HouseholdMember.registration_date |
 res.partner | partner_latitude | M | Farmer.latitude |
 res.partner | partner_longitude | M | Farmer.longitude |
 res.partner | id | M | Farmer.legacy_id, Household.legacy_id | the Gen1 row id as text (a household's is the Gen1 household's); a household made for a farmer in no household has none; members have no such field
@@ -177,8 +177,8 @@ res.partner | odk_config_id | T | |
 res.partner | db_import | T | |
 res.partner | imported_record_state | T | |
 res.partner | source | T | | import bookkeeping
-res.partner | source_db_ids | T | | import bookkeeping
-res.partner | is_orphan | T | | import bookkeeping
+res.partner | source_db_ids | M | Farmer.import_sources | the source databases' names, where the registry has the column
+res.partner | is_orphan | M | Farmer.is_orphan | where the registry has the column
 res.partner | asigned_region | T | | portal users
 res.partner | websub_last_shared_at | W | | data sharing
 res.partner | websub_sent_at | W | | data sharing
@@ -219,13 +219,13 @@ g2p.group.membership | create_date | M | HouseholdMember.created_at | the farmer
 g2p.group.membership | write_date | M | HouseholdMember.last_approved_at | the farmer's dates
 
 g2p.reg.id | partner_id | M | Farmer.foundational_id, HouseholdMember.foundational_id |
-g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.odk_member_id | UID (FIN) else FAN: foundational_id, without spaces, 12 or 16 digits (else reported, left out); RID: rid; ODK ack ids; Mavuno Farmer ID: pula_id. PSUT: psut, up to 100 characters. Other types without a column are reported. A second, different ID of one type: the first kept, reported
-g2p.reg.id | value | M | Farmer.foundational_id, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.odk_member_id |
-g2p.reg.id | status | N | | an id's status has no column (README)
-g2p.reg.id | expiry_date | N | | an id's expiry has no column (README)
+g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.fin, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.odk_member_id | UID (FIN) else FAN: foundational_id, without spaces, 12 or 16 digits (else reported, left out); RID: rid; ODK ack ids; Mavuno Farmer ID: pula_id. PSUT: psut, up to 100 characters. Other types without a column are reported. A second, different ID of one type: the first kept, reported
+g2p.reg.id | value | M | Farmer.foundational_id, Farmer.fin, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.odk_member_id |
+g2p.reg.id | status | M | Farmer.foundational_id_status | of the Fayda ID kept, where the registry has the column
+g2p.reg.id | expiry_date | M | Farmer.foundational_id_expiry_date | of the Fayda ID kept, where the registry has the column
 g2p.reg.id | description | N | |
-g2p.reg.id | fayda_processed | T | | Fayda connector bookkeeping
-g2p.reg.id | fayda_response_status | T | | Fayda connector bookkeeping
+g2p.reg.id | fayda_processed | M | Farmer.fayda_validated | of the Fayda ID kept, where the registry has the column
+g2p.reg.id | fayda_response_status | M | Farmer.fayda_response | of the Fayda ID kept, where the registry has the column
 
 g2p.phone.number | partner_id | M | FarmerPhone.link_internal_record_id |
 g2p.phone.number | phone_no | M | FarmerPhone.phone_number | normalized; duplicates of a farmer dropped
@@ -234,7 +234,7 @@ g2p.phone.number | phone_sanitized | R | FarmerPhone.phone_e164 | from phone_no
 g2p.phone.number | country_id | M | FarmerPhone.country_code | ET
 g2p.phone.number | disabled | M | | disabled numbers are not migrated
 g2p.phone.number | disabled_by | N | |
-g2p.phone.number | date_collected | N | |
+g2p.phone.number | date_collected | M | FarmerPhone.date_collected | where the registry has the column
 g2p.phone.number | create_date | M | FarmerPhone.created_at |
 g2p.phone.number | create_uid | M | FarmerPhone.created_by | the user's login
 g2p.phone.number | write_date | M | FarmerPhone.last_approved_at |
@@ -348,9 +348,13 @@ _EVERY_REGISTER = {
     "geo_code_hierarchy_json": (DERIVED, "built from the P-code with the pack's levels and values"),
 }
 
-# Columns farmer-registry added on 2 Dec 2026 (PR 374): a registry from before has not got them. The
-# migration writes them where the registry has them, and reports the value as dropped where it has not.
-NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "other_language")}
+# Columns farmer-registry added on 2 Dec 2026 (PR 374) and in Dec 2026 (PR 402, its "Data migration related fields"): a
+# registry from before has not got them. The migration writes them where the registry has them. Where it has not, the
+# typed answers of PR 374 are reported as dropped; those of PR 402 stay in farmer profile.
+NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "other_language"),
+         ("Farmer", "fin"), ("Farmer", "fayda_validated"), ("Farmer", "fayda_response"),
+         ("Farmer", "foundational_id_status"), ("Farmer", "foundational_id_expiry_date"),
+         ("Farmer", "import_sources"), ("Farmer", "is_orphan"), ("FarmerPhone", "date_collected")}
 
 TARGET = {
     ("Farmer", "functional_record_id"): (AFTER, "farmer profile's farmer_id as it is (spaces around it left out) when there is one; else empty: "

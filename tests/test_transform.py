@@ -516,10 +516,76 @@ def test_fayda_id_that_is_not_12_or_16_digits_is_left_out(transformer):
     assert out.farmers[0]["foundational_id"] == "1111222233334444"
     assert [(i.value, i.reason) for i in out.issues if i.field == "foundational_id"] == \
         [("12 digits, 2 other characters", "UID is not 12 or 16 digits: left out")]
-    # both valid: the FAN is kept (decided 10 Dec 2026), and that is reported
+    # both valid: the FAN is kept (decided 10 Dec 2026), and that is reported, unless the registry has a FIN field
     out = transformer(data([farmer(1)], ids=reg_ids(1, UID="123456789012", FAN="1111222233334444")))
     assert out.farmers[0]["foundational_id"] == "1111222233334444"
+    assert [i.reason for i in out.issues if i.field == "foundational_id"] == \
+        ([] if transformer.has_column("Farmer", "fin") else ["has both FIN (UID) and FAN: FAN kept"])
+
+
+def with_the_id(kind, value, **kw):
+    return {"partner_id": 1, "id_type": kind, "value": value, "status": None, **kw}
+
+
+MIGRATION_FIELDS = ("fin", "foundational_id_status", "foundational_id_expiry_date", "fayda_validated", "fayda_response",
+                    "is_orphan", "import_sources")
+
+
+def test_the_registrys_data_migration_fields(transformer, monkeypatch):
+    """farmer-registry PR 402: the FIN beside the FAN, what Gen1 has with the Fayda ID kept, the source databases, the
+    orphan flag, and when a phone number was collected."""
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: True))
+    ids = [with_the_id("UID", "1234 5678 9012", status="invalid", fayda_processed="false"),
+           with_the_id("FAN", "1111222233334444", status="valid", expiry_date=date(2030, 1, 2), fayda_processed="true",
+                       fayda_response_status="PROCESSED"),
+           with_the_id("UID", "9999 9999 9999", status="valid")]
+    out = transformer(data([farmer(1, is_orphan="yes", source_dbs=["8028", "NMIS"])], ids=ids,
+                           phones=[{**phone(1, 1, "0911000001", "primary"), "date_collected": date(2025, 3, 4)}]))
+    f = out.farmers[0]
+    assert f["foundational_id"] == "1111222233334444"
+    assert [f[c] for c in MIGRATION_FIELDS] == ["123456789012", "valid", date(2030, 1, 2), True, "PROCESSED", True, ["8028", "NMIS"]]
+    assert out.phones[0]["date_collected"] == date(2025, 3, 4)
+    assert not [i for i in out.issues if i.field == "foundational_id"]
+    # only a UID: it is the Fayda ID, and the FIN; Gen1's record of it is the one that counts
+    f = transformer(data([farmer(1, is_orphan="no")], ids=ids[:1])).farmers[0]
+    assert f["foundational_id"] == "123456789012"
+    assert [f[c] for c in MIGRATION_FIELDS] == ["123456789012", "invalid", None, False, None, False, None]
+    # nothing in Gen1, nothing in Gen2; a Fayda ID left out takes nothing with it
+    for rows in ([], [with_the_id("UID", "12 34", status="valid", fayda_processed="true")]):
+        f = transformer(data([farmer(1)], ids=rows)).farmers[0]
+        assert [f[c] for c in MIGRATION_FIELDS] == [None] * 7
+
+
+def test_the_fin_is_kept_out_of_the_reports_like_every_id():
+    from farmer_profile.delta import HIDDEN
+    from farmer_profile.verification import shown
+    assert "fin" in HIDDEN and shown("fin", "123456789012") == "[redacted]"
+
+
+def test_a_fayda_id_status_gen2_does_not_have_is_left_empty_and_reported(transformer, monkeypatch):
+    def run(status):
+        out = transformer(data([farmer(1)], ids=[with_the_id("FAN", "1111222233334444", status=status)]))
+        return (out.farmers[0].get("foundational_id_status"),
+                [(i.severity, i.value) for i in out.issues if i.field == "foundational_id_status"])
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: True))
+    assert [run(s) for s in ("valid", "invalid", None, "", "Valid", "expired")] == [
+        ("valid", []), ("invalid", []), (None, []), (None, []), (None, [("dropped", "Valid")]), (None, [("dropped", "expired")])]
+    # a registry without the field has nothing to report
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: False))
+    assert run("expired") == (None, [])
+
+
+def test_a_registry_without_the_data_migration_fields_gets_none_of_them(transformer, monkeypatch):
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: False))
+    out = transformer(data([farmer(1, is_orphan="yes", source_dbs=["8028"])], phones=[phone(1, 1, "0911000001")],
+                           ids=[with_the_id("UID", "123456789012"), with_the_id("FAN", "1111222233334444")]))
+    assert not set(MIGRATION_FIELDS) & set(out.farmers[0]) and "date_collected" not in out.phones[0]
     assert [i.reason for i in out.issues if i.field == "foundational_id"] == ["has both FIN (UID) and FAN: FAN kept"]
+
+
+def test_a_household_member_has_their_registration_date(transformer):
+    out = transformer(data([farmer(1, registration_date=date(2024, 5, 1))]))
+    assert [m["registration_date"] for m in out.members] == [date(2024, 5, 1)]
 
 
 def test_only_an_approved_farmer_is_active(transformer):

@@ -302,7 +302,7 @@ GUIDE = {
     "Mavuno Farmer IDs that arrived": (
         "Of the farmers who had a Mavuno Farmer ID in Gen1, how many have it in Gen2, as the Pula ID.", _BROKEN),
     "UIDs (FIN) not carried: the farmer has a FAN too": (
-        "These farmers have two Fayda IDs in Gen1, a UID (FIN) and a FAN. Gen2 keeps one, the FAN (decided 10 Dec 2026). "
+        "These farmers have two Fayda IDs in Gen1, a UID (FIN) and a FAN. The FAN is their Fayda ID in Gen2 (decided 10 Dec 2026), and this registry has no FIN field or the UID is not 12 digits. "
         "The UID is in Gen1 only.", ""),
     "PSUT IDs that arrived": ("Of the farmers with a valid-length PSUT in Gen1, how many have the same ID in Gen2.", _BROKEN),
     "Gen1 IDs not carried: their type has no Gen2 column": (

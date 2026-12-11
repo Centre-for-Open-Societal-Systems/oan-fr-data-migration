@@ -37,7 +37,9 @@ CREATE TABLE res_partner (
   is_member_of_primary_cooperative varchar, primary_cooperatives integer, is_member_of_cooperative_union varchar,
   cooperative_unions integer, is_member_in_farmer_cluster varchar, role_in_farmer_cluster varchar,
   primary_commodity integer,
-  create_uid integer, create_date timestamp DEFAULT '2025-01-01', write_date timestamp DEFAULT '2025-01-02');
+  create_uid integer, create_date timestamp DEFAULT '2025-01-01', write_date timestamp DEFAULT '2025-01-02', is_orphan varchar);
+CREATE TABLE g2p_imported_record_source (id integer PRIMARY KEY, name jsonb);
+CREATE TABLE g2p_res_partner_source_rel (partner_id integer, source_id integer);
 -- A group's kind (g2p_registry_group's two): only a Household is a household (the mapping sheet's Household tab)
 CREATE TABLE g2p_group_kind (id integer PRIMARY KEY, name varchar);
 INSERT INTO g2p_group_kind VALUES (1, 'Household'), (2, 'Family');
@@ -55,12 +57,13 @@ CREATE TABLE g2p_group_membership_g2p_group_membership_kind_rel (g2p_group_membe
   g2p_group_membership_kind_id integer);
 CREATE TABLE g2p_id_type (id integer PRIMARY KEY, name varchar);
 INSERT INTO g2p_id_type VALUES (1, 'UID'), (2, 'FAN'), (3, 'RID');
-CREATE TABLE g2p_reg_id (id integer PRIMARY KEY, partner_id integer, id_type integer, value varchar, status varchar);
+CREATE TABLE g2p_reg_id (id integer PRIMARY KEY, partner_id integer, id_type integer, value varchar, status varchar,
+  expiry_date date, fayda_processed varchar, fayda_response_status text);
 CREATE TABLE g2p_hh_income (id integer PRIMARY KEY, name varchar);
 CREATE TABLE g2p_hh_income_res_partner_rel (res_partner_id integer, g2p_hh_income_id integer);
 CREATE TABLE g2p_phone_number (id integer PRIMARY KEY, partner_id integer, phone_no varchar, phone_type varchar,
   disabled timestamp, create_uid integer, create_date timestamp DEFAULT '2025-01-01',
-  write_date timestamp DEFAULT '2025-01-01');
+  write_date timestamp DEFAULT '2025-01-01', date_collected date);
 CREATE TABLE g2p_land_information (id integer PRIMARY KEY, partner_id integer, land_id varchar, ownership_type varchar,
   total_land_area numeric, certficate_provided boolean, land_certificate integer, year_of_acquisition date, polygon_data text,
   current_land_use text, soil_fertility text, means_of_acquisition text, remark varchar, land_kebele integer,

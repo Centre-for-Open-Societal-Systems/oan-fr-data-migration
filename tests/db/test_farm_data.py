@@ -124,3 +124,64 @@ def test_open_text_of_a_land_is_kept_whatever_list_the_form_offers(world):
     finally:  # the world keeps the register definitions from one test to the next
         world.rows("DELETE FROM g2p_register_sections")
         world.rows("DELETE FROM g2p_register_definitions WHERE register_id = 'r-land'")
+
+
+def test_what_gen1_has_for_the_registrys_data_migration_fields_is_read(world):
+    """farmer-registry PR 402's fields: read from farmer profile, and a farmer with none of them is no change."""
+    from farmer_profile import source
+    world.farmers(2)
+    bare = source.fingerprint(source.read(world.gen1, [1]))
+    world.source("UPDATE res_partner SET is_orphan = 'no', registration_date = '2024-05-01' WHERE id = 2")
+    world.source("INSERT INTO g2p_imported_record_source VALUES (1, '{\"en_US\": \"NMIS\"}'), (2, '{\"en_US\": \"8028\"}')")
+    world.source("INSERT INTO g2p_res_partner_source_rel VALUES (2, 1), (2, 2)")
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value, status, expiry_date, fayda_processed, "
+                 "fayda_response_status) VALUES (9, 2, 1, '123456789012', 'valid', '2030-01-02', 'true', 'PROCESSED')")
+    world.source("UPDATE g2p_phone_number SET date_collected = '2025-03-04' WHERE partner_id = 2")
+    got = source.read(world.gen1, [1, 2])
+    one, two = got["farmers"]
+    assert (one["is_orphan"], one["source_dbs"]) == (None, None) and (two["is_orphan"], two["source_dbs"]) == ("no", ["8028", "NMIS"])
+    assert [(r["status"], str(r["expiry_date"]), r["fayda_processed"], r["fayda_response_status"]) for r in got["ids"]] == [
+        ("valid", "2030-01-02", "true", "PROCESSED")]
+    assert [str(p["date_collected"]) for p in got["phones"]] == ["None", "2025-03-04"]
+    # a record loaded before these were read has no fingerprint of them
+    rows = source.read(world.gen1, [1])
+    for part in rows.values():
+        for row in part:
+            for field in ("is_orphan", "source_dbs", "date_collected"):
+                row.pop(field, None)
+    assert source.fingerprint(rows) == bare
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert str(world.one("SELECT registration_date FROM g2p_register_household_members WHERE internal_record_id = %s",
+                         record_id("member", "solo-2"))) == "2024-05-01"
+    code, out = world.verify()
+    assert code == 0, out[-3000:]
+
+
+def test_a_fayda_ids_new_status_is_a_change(world):
+    """Only the status of a Fayda ID changes in farmer profile: the next run loads that household again. Setting none,
+    and the status of a membership, are no change."""
+    from farmer_profile import source
+    world.farmers(3)
+    world.household(900, 1, 2)
+    world.source("INSERT INTO g2p_reg_id (id, partner_id, id_type, value) VALUES (9, 1, 1, '123456789012'), (10, 3, 1, '222222222222')")
+    parts = lambda: source.fingerprint(source.read(world.gen1, [1, 2, 3]))  # noqa: E731
+    before = parts()
+    world.source("UPDATE g2p_reg_id SET status = '' WHERE id = 9")
+    world.source("UPDATE g2p_group_membership SET status = 'inactive'")
+    assert parts() == before
+    world.source("UPDATE g2p_reg_id SET status = 'valid' WHERE id = 9")
+    valid = parts()
+    assert source.changed_parts(before, valid) == ["ids"]
+    assert world.migrate()[0] == 0
+    kept = "SELECT household_key, fingerprint::text FROM migration.household_progress ORDER BY 1"
+    loaded = dict(world.rows(kept))
+    world.source("UPDATE g2p_reg_id SET status = 'invalid' WHERE id = 9")
+    assert source.changed_parts(valid, parts()) == ["ids"]
+    assert world.migrate()[0] == 0
+    again = dict(world.rows(kept))
+    assert [key for key in loaded if loaded[key] != again[key]] == ["household-900"]
+    if world.one("SELECT count(*) FROM information_schema.columns WHERE table_name = 'g2p_register_farmers' "
+                 "AND column_name = 'foundational_id_status'"):
+        assert world.one("SELECT foundational_id_status FROM g2p_register_farmers WHERE internal_record_id = %s",
+                         record_id("farmer", 1)) == "invalid"

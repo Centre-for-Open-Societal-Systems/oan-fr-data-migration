@@ -67,7 +67,11 @@ SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.fam
        """ + _code("pcm") + """ AS primary_commodity,
        e.name AS enumerator_name, e.enumerator_user_id, e.data_collection_date, e.enum_latitude, e.enum_longitude,
        e.enum_altitude, e.enum_accuracy,
-       lang.name AS language, src.name AS import_source,
+       lang.name AS language, src.name AS import_source, p.is_orphan,
+       (SELECT array_agg(d.name ORDER BY d.name) FROM (
+          SELECT coalesce(to_jsonb(s)->'name'->>'en_US', to_jsonb(s)->>'name') AS name
+            FROM g2p_res_partner_source_rel rel JOIN g2p_imported_record_source s ON s.id = rel.source_id
+           WHERE rel.partner_id = p.id) d) AS source_dbs,
        r.code AS region_code, r.name AS region_name, z.code AS zone_code, z.name AS zone_name,
        w.code AS woreda_code, w.name AS woreda_name, k.code AS kebele_code, k.name AS kebele_name,
        cu.login AS creator, ap.approved_at, ap.approved_by, rj.rejected_at, rj.rejected_by
@@ -167,7 +171,8 @@ def read(conn, farmer_ids: list[int]) -> dict:
              WHERE p.id = ANY(%s)""", (sorted({m["household_id"] for m in memberships}),))
         farmers = _rows(cur, FARMERS.replace("{is_duplicated}", _is_duplicated(cur)), (everyone,))
         ids = _rows(cur, """
-            SELECT r.partner_id, t.name AS id_type, r.value, r.status
+            SELECT r.partner_id, t.name AS id_type, r.value, r.status, r.expiry_date, r.fayda_processed,
+                   r.fayda_response_status
               FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type
              WHERE r.partner_id = ANY(%s) ORDER BY r.id""", (everyone,))
         incomes = _rows(cur, """
@@ -175,7 +180,7 @@ def read(conn, farmer_ids: list[int]) -> dict:
               FROM g2p_hh_income_res_partner_rel rel JOIN g2p_hh_income i ON i.id = rel.g2p_hh_income_id
              WHERE rel.res_partner_id = ANY(%s)""", (everyone,))
         phones = _rows(cur, """
-            SELECT n.id, n.partner_id, n.phone_no, n.phone_type, n.disabled, n.create_date, n.write_date,
+            SELECT n.id, n.partner_id, n.phone_no, n.phone_type, n.disabled, n.date_collected, n.create_date, n.write_date,
                    u.login AS creator
               FROM g2p_phone_number n LEFT JOIN res_users u ON u.id = n.create_uid
              WHERE n.partner_id = ANY(%s) ORDER BY n.partner_id, n.id""", (everyone,))
@@ -378,6 +383,10 @@ def read_units(conn, some_units: list[Unit]) -> list[tuple]:
 _NOT_COUNTED = {"create_date", "write_date", "start_date", "status", "is_ended"}
 
 
+_COUNTED_WHEN_SET = ("is_duplicated", "is_orphan", "source_dbs", "expiry_date", "fayda_processed",
+                     "fayda_response_status", "date_collected")
+
+
 def fingerprint(data: dict) -> dict:
     """part -> a hash of its rows, e.g. {"farmers": "9f..", "phones": "07.."}."""
     out = {}
@@ -387,8 +396,12 @@ def fingerprint(data: dict) -> dict:
             kept = {k: v for k, v in row.items() if k not in _NOT_COUNTED}
             # is_duplicated counts only when set: a record loaded before the flag was read has it empty in Gen2,
             # and one without a flag is not a change (so the flagged ones are written again, the others are not)
-            if kept.get("is_duplicated") is None:
-                kept.pop("is_duplicated", None)
+            # ... and so do the fields read since then
+            for field in _COUNTED_WHEN_SET:
+                if kept.get(field) is None:
+                    kept.pop(field, None)
+            if part == "ids" and row.get("status"):  # the Fayda ID's status; a membership's does not count
+                kept["status"] = row["status"]
             if part == "households":
                 kept.pop("name", None)
             if part == "farmers":

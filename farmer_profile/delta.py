@@ -42,7 +42,7 @@ IF_EMPTY = {("Farmer", "functional_record_id")}
 QUIET = {"search_text", "record_name", "last_approved_at", "last_approved_by", "created_by", "geo_code_hierarchy_json"}
 # A person's IDs: a change is listed without the values, REDACTED in place of each one there is (issue 66).
 # national_id_masked, which shows only the Fayda ID's last 4 digits, is listed as it is.
-HIDDEN = {"foundational_id", "rid", "odk_farmer_id", "odk_member_id", "pula_id", "psut"}
+HIDDEN = {"foundational_id", "fin", "rid", "odk_farmer_id", "odk_member_id", "pula_id", "psut"}
 REDACTED = "[redacted]"
 REMOVED_REASON = "No longer in farmer profile (migration)"
 

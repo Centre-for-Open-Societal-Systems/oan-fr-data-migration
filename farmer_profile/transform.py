@@ -261,6 +261,10 @@ def fayda(value):
     return re.sub(r"\s+", "", str(value)) or None
 
 
+# The statuses of a Fayda ID in Gen2's form (farmer-registry PR 402)
+FAYDA_STATUSES = ("valid", "invalid")
+
+
 def fayda_shape(value) -> str:
     """What a Fayda ID is made of, without the ID (issue 66): '8 digits', '12 digits, 2 other characters'.
     Spaces do not count."""
@@ -643,6 +647,7 @@ class Transformer:
         An ID of a type with no Gen2 column (for a person who is not a farmer: no column on their household
         member record), or a second, different one of a type, is reported for the people migrated. The report names the type, never the value: these are national IDs."""
         out = {}
+        self.fayda_rows = {}  # (person, UID or FAN) -> farmer profile's record of it
         for row in rows:
             pid, kind, value = row["partner_id"], row["id_type"], row["value"]
             mine = out.setdefault(pid, {})
@@ -663,6 +668,8 @@ class Transformer:
                     continue
             if kind not in mine:
                 mine[kind] = value
+                if kind in ("UID", "FAN"):
+                    self.fayda_rows[pid, kind] = row
             elif pid in people and ((mine[kind] != value) if kind == "PSUT" else (fayda(mine[kind]) != fayda(value))):
                 self.issue("check", people[pid], pid, "reg_ids", kind, f"more than one {kind}: the first is kept")
         return out
@@ -771,6 +778,10 @@ class Transformer:
             "region_name": f["region_name"], "zone_name": f["zone_name"],
             "woreda_name": f["woreda_name"], "kebele_name": f["kebele_name"],
         })
+        # the registry's "Data migration related fields" (fieldmap.NEWER): only where it has them
+        newer = {**self.fayda_fields(fid, reg_ids, foundational), "is_orphan": C.yes_no(f.get("is_orphan")),
+                 "import_sources": f.get("source_dbs") or None}
+        row.update({column: value for column, value in newer.items() if self.has_column("Farmer", column)})
         # the typed region and zone fill the names Gen1 left empty; the woreda, kebele and language
         # have columns of their own, beside the ones chosen from the lists
         for question, column in (("region", "region_name"), ("zone", "zone_name")):
@@ -816,9 +827,29 @@ class Transformer:
             elif value:
                 self.issue("dropped", entity, fid, "foundational_id", fayda_shape(value),
                            f"{kind} is not 12 or 16 digits: left out")
-        if len(valid) == 2:
+        # a registry with a FIN field keeps both, on a farmer (fayda_fields)
+        both = entity == "farmer" and self.has_column("Farmer", "fin") and len(valid.get("UID", "")) == 12
+        if len(valid) == 2 and not both:
             self.issue("check", entity, fid, "foundational_id", None, "has both FIN (UID) and FAN: FAN kept")
         return valid.get("FAN") or valid.get("UID")
+
+    def fayda_fields(self, fid, reg_ids, foundational) -> dict:
+        """The FIN, which Gen2 keeps beside the Fayda ID, and what farmer profile holds with the Fayda ID itself: its
+        status, its expiry date and the Fayda connector's answer."""
+        fin = fayda(reg_ids.get("UID"))
+        kind = "FAN" if fayda(reg_ids.get("FAN")) == foundational else "UID"
+        row = self.fayda_rows.get((fid, kind), {}) if foundational else {}
+        id_status = row.get("status") or None
+        if id_status not in (None, *FAYDA_STATUSES):
+            if self.has_column("Farmer", "foundational_id_status"):
+                self.issue("dropped", "farmer", fid, "foundational_id_status", id_status,
+                           "not a status Gen2 has (valid or invalid): left empty")
+            id_status = None
+        return {"fin": fin if fin and len(fin) == 12 and FAYDA.match(fin) else None,
+                "foundational_id_status": id_status,
+                "foundational_id_expiry_date": row.get("expiry_date"),
+                "fayda_validated": {"true": True, "false": False}.get(row.get("fayda_processed")),
+                "fayda_response": row.get("fayda_response_status") or None}
 
     def household(self, gid, group, memberships, people, ids, details):
         members = [(m, people.get(m["farmer_id"])) for m in memberships]
@@ -884,7 +915,7 @@ class Transformer:
                 **self.names(f),
                 "gender": C.lookup(C.GENDER, f["gender"]), "birth_date": f["birthdate"],
                 "birth_date_ec": _ec(f["birthdate"]), "is_disabled": C.yes_no(f["is_disabled"]),
-                "is_head": is_head, "relationship_to_the_head": relationship,
+                "is_head": is_head, "relationship_to_the_head": relationship, "registration_date": f["registration_date"],
                 "odk_member_id": ids.get(f["id"], {}).get("Member ODK ACK ID"),
                 **details[f["id"]]["fields"],
             })
@@ -939,6 +970,8 @@ class Transformer:
             row = _base("phone", p["id"], p["create_date"], p["write_date"], link=farmer_row["internal_record_id"],
                         creator=p["creator"], approval=follows[0], status=follows[1])
             row.update({k: n[k] for k in ("phone_type", "phone_number", "phone_e164", "is_primary")}, country_code="ET")
+            if self.has_column("FarmerPhone", "date_collected"):
+                row["date_collected"] = p.get("date_collected")
             out.append(self.checked("FarmerPhone", "phone", p["id"], row))
         self.out.phones.extend(out)
         return out

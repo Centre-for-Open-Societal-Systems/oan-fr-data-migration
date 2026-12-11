@@ -962,7 +962,9 @@ class Health:
             same, all_ = self.rows(f"SELECT count(*) FILTER (WHERE {same}), count({gen1}) {base}{only}")[0]
             self.all_of(IDS, metric, same, all_, blocking=blocking, record_type="farmer")
         self.fayda_ids(base)
-        lost = self.one(f"SELECT count(*) FILTER (WHERE p.uid IS NOT NULL AND p.fan IS NOT NULL) {base}")
+        # a registry with a FIN field has the UID there (transform.fayda_fields)
+        fin = " AND r.fin IS NULL" if "fin" in self.models.G2PRegisterFarmer.__table__.columns else ""
+        lost = self.one(f"SELECT count(*) FILTER (WHERE p.uid IS NOT NULL AND p.fan IS NOT NULL{fin}) {base}")
         self.add(IDS, "UIDs (FIN) not carried: the farmer has a FAN too", lost, record_type="farmer")
         other = self.one(f"SELECT coalesce(sum(p.other_ids), 0) {base}")
         self.add(IDS, "Gen1 IDs not carried: their type has no Gen2 column", int(other), record_type="farmer")
