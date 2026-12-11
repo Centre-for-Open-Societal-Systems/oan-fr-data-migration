@@ -27,6 +27,8 @@ import re
 
 import psycopg2
 
+from . import db
+
 DIGITS = 10
 PREFIX = "FR-"
 POOL = "id_pool_farmer"
@@ -69,7 +71,7 @@ def pool_connection():
     if not configured():
         raise PoolUnavailable(f"{SETTING} is not set: the migration cannot see the ID generator's pool")
     try:
-        conn = psycopg2.connect(os.environ[SETTING])
+        conn = db.connect(os.environ[SETTING])
     except psycopg2.Error as exc:
         raise PoolUnavailable(f"the ID generator's database could not be reached: {str(exc).strip()}") from exc
     with conn.cursor() as cur:
