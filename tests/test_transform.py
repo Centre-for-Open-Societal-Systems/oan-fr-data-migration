@@ -976,9 +976,12 @@ def test_the_fingerprint_changes_when_the_row_id_part_is_missing_from_an_old_one
 def test_is_duplicated_is_carried_as_gen1_has_it_and_an_approved_duplicate_is_reported(transformer):
     out = transformer(data([farmer(1, state="approved", is_duplicated=True), farmer(2, state="approved", is_duplicated=False),
                             farmer(3, state="approved", is_duplicated=None),
-                            farmer(4, state="draft", is_duplicated=True)]))
+                            farmer(4, state="draft", is_duplicated=True),
+                            farmer(5, state="approved", is_duplicated=True, active=False),
+                            farmer(6, state="approved", is_duplicated=True, disabled=datetime(2025, 3, 1))]))
     flags = {r["legacy_id"]: r["is_duplicated"] for r in out.farmers}
-    assert flags == {"1": True, "2": False, "3": None}
+    assert flags == {"1": True, "2": False, "3": None, "5": True, "6": True}
+    # only an approved farmer that is ACTIVE in Gen2 is reported: not a draft, an archived or a disabled one
     assert [(i.severity, i.odoo_id) for i in out.issues if i.field == "is_duplicated"] == [("check", 1)]
 
 

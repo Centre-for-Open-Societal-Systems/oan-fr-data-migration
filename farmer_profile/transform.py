@@ -396,7 +396,8 @@ class Transformer:
         people = {f["id"]: f for f in data["farmers"]}
         farmers = {pid: p for pid, p in people.items() if is_farmer(p)}
         for fid, f in farmers.items():
-            if f["is_duplicated"] is True and str(f["state"] or "").strip().lower() in ACTIVE_STATES:
+            # approved as status() has it: an archived or disabled farmer is not ACTIVE in Gen2, whatever its state
+            if f["is_duplicated"] is True and status(f)[0] == "ACTIVE":
                 self.issue("check", "farmer", fid, "is_duplicated", True,
                            "flagged as a duplicate in farmer profile, and approved: worth a look")
         groups = {h["id"]: h for h in data["households"]}
