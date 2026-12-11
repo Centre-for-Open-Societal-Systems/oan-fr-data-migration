@@ -23,12 +23,9 @@ EDUCATION = {"illiterate": "illiterate", "read_write": "read_write", "read_and_w
 FARMING_TYPE = {"crop_farming": "crop_farming", "livestock_farming": "livestock_farming",
                 "mixed_farming": "mixed_farming"}
 LAND_OWNERSHIP = {"owner": "owner", "tenant": "tenant", "crop_share": "crop_share", "family_gift": "family_gift"}
-# Free-text Gen1 fields that are migrated only as one of a Master Data list's own values: a value is kept when it IS
-# one of them, by code or by display name (case, spaces and punctuation aside). A synonym or another wording is not
-# translated (decided 10 Dec 2026): it is left empty and reported, for Master Data's owners to add or to answer.
-# Gen1 field (g2p_land_information) -> its Master Data list
-AS_LISTED = {"current_land_use": "CURRENT_LAND_USE", "means_of_acquisition": "MEANS_OF_ACQUISITION",
-             "soil_fertility": "SOIL_FERTILITY"}
+# Open text in farmer profile, and kept as it is there (decided 11 Dec 2026): no code list, no check, nothing reported.
+# The registry's form may still offer a Master Data list for them. register -> columns
+OPEN_TEXT = {"Land": ("current_land_use", "means_of_acquisition", "soil_fertility")}
 # g2p_hh_income names (the pack's names are Gen1's too: Crop Production is crop)
 INCOME = {"crop production": "crop", "livestock production": "livestock",
           "government/ ngo support": "gov_ngo", "government/ngo support": "gov_ngo",
@@ -85,41 +82,6 @@ def _key(text) -> str:
     return re.sub(r"[^a-z0-9]+", " ", str(text).lower()).strip()
 
 
-def by_name(values) -> dict[str, str]:
-    """A list's values as {key of its code or of its display name: code}."""
-    index = {}
-    for v in values:
-        code = v.get("value_code") if isinstance(v, dict) else None
-        if code:
-            for name in (code, v.get("value_display")):
-                if name:
-                    index.setdefault(_key(name), code)
-    index.pop("", None)
-    return index
-
-
-def find(index: dict, value):
-    """The code of a value that is one of the list's values (codes.by_name), else None."""
-    return index.get(_key(value)) if value not in (None, "") and index else None
-
-
-def pack_lists(pack_root) -> dict[str, list]:
-    """Every code list of the pack: {list id: its values}; ETH-OAN's list wins over ETH's, as Master Data loads them."""
-    out = {}
-    for pack in ("ETH", "ETH-OAN"):
-        for path in sorted((Path(pack_root) / pack).rglob("*.json")):
-            try:
-                doc = json.loads(path.read_text(encoding="utf-8"))
-            except (ValueError, UnicodeDecodeError):
-                continue
-            for item in doc if isinstance(doc, list) else [doc]:
-                if isinstance(item, dict) and isinstance(item.get("values"), list):
-                    attribute = item.get("attribute_id") or item.get("attribute_code")
-                    if attribute:
-                        out[attribute] = item["values"]
-    return out
-
-
 class PackCodes:
     """Code lists from the country pack, matched by code or by display name."""
 
@@ -136,14 +98,6 @@ class PackCodes:
         self.machinery_types = self._index(agriculture + "farm_machinery.json")
         self.finance_access_types = self._index(agriculture + "finance_access_type.json")
         self.irrigation_methods = self._index(agriculture + "irrigation_method.json")
-        self._lists = None
-
-    def listed(self, attribute: str) -> dict[str, str]:
-        """A pack list's values by code and display name (codes.by_name): what Master Data was seeded from, used when
-        a run has no Master Data names (--pack-only, tests)."""
-        if self._lists is None:
-            self._lists = {a: by_name(v) for a, v in pack_lists(self.root).items()}
-        return self._lists.get(attribute, {})
 
     def _index(self, relative: str) -> dict[str, str]:
         index = {}

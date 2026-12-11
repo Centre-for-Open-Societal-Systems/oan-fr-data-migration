@@ -246,9 +246,9 @@ g2p.land.information | total_land_area | M | Land.land_size, Land.area_in_hectar
 g2p.land.information | certficate_provided | R | Land.certificate_provided | whether the land has a certificate file (land_certificate), as Gen2 sets it
 g2p.land.information | year_of_acquisition | M | Land.year_of_acquisition | the year
 g2p.land.information | polygon_data | M | Land.shape_coordinates_json, Land.shape_type | GeoJSON Polygon, [lon, lat], closed; from [[lat, lon], ...] or from 'lon,lat; lon,lat' text (decided 10 Dec 2026)
-g2p.land.information | current_land_use | M | Land.current_land_use | free text, kept only as one of Master Data's CURRENT_LAND_USE values (its code or display name, case and spaces aside); another wording is not translated: left empty and reported (codes.AS_LISTED, decided 10 Dec 2026)
-g2p.land.information | soil_fertility | M | Land.soil_fertility | free text, kept only as one of Master Data's SOIL_FERTILITY values (High, Medium, Low); another wording is not translated: left empty and reported (codes.AS_LISTED)
-g2p.land.information | means_of_acquisition | M | Land.means_of_acquisition | free text, kept only as one of Master Data's MEANS_OF_ACQUISITION values (its code or display name); synonyms (gift, rent, lease, inherited) and allocation or land redistribution (issue 30) are not translated: left empty and reported (codes.AS_LISTED)
+g2p.land.information | current_land_use | M | Land.current_land_use | open text, kept as it is (codes.OPEN_TEXT)
+g2p.land.information | soil_fertility | M | Land.soil_fertility | open text, kept as it is (codes.OPEN_TEXT)
+g2p.land.information | means_of_acquisition | M | Land.means_of_acquisition | open text, kept as it is (codes.OPEN_TEXT)
 g2p.land.information | remark | M | Land.remark |
 g2p.land.information | land_kebele | M | Land.land_kebele, Land.geo_lowest_level_value_id, Land.geo_code_hierarchy_json | P-code; the land's location from it, else (no kebele, or none in Master Data) its farmer's location
 g2p.land.information | land_certificate | Y | Land.certificate_storage_id | a file: a separate step with the documents

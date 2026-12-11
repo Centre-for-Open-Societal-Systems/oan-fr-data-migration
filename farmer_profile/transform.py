@@ -269,12 +269,6 @@ def _name(*parts):
     return " ".join(str(p).strip() for p in parts if p and str(p).strip()) or None
 
 
-def _typed(value):
-    """Free text as typed, without the spaces around it; None when there is nothing."""
-    text = str(value).strip() if value is not None else ""
-    return text or None
-
-
 def _float(value):
     return float(value) if value not in (None, "") else None
 
@@ -686,14 +680,6 @@ class Transformer:
     def issue(self, severity, entity, odoo_id, field_, value, reason):
         self.out.issues.append(Issue(severity, entity, odoo_id, field_, value, reason))
 
-    def listed(self, attribute):
-        """A value's code in a Master Data list as it is (codes.AS_LISTED): one of its values by code or display name,
-        never a synonym. The names are Master Data's own, fetched in the run; the pack's when a run has none
-        (--pack-only, tests)."""
-        names = self.master.names.get(attribute, {}) if self.master is not None and self.master.names \
-            else self.codes.listed(attribute)
-        return lambda value: C.find(names, value)
-
     def code(self, entity, odoo_id, field_, value, table):
         result = C.lookup(table, value) if isinstance(table, dict) else table(value)
         if value not in (None, "") and result is None:
@@ -957,9 +943,7 @@ class Transformer:
                 # As Gen2 sets it on every save: whether the land has a certificate file
                 "certificate_provided": bool(l["has_certificate"]),
                 "year_of_acquisition": year.year if isinstance(year, date) else None,
-                # free text in farmer profile, kept only as one of Master Data's own values (codes.AS_LISTED)
-                **{column: self.code("land", l["id"], column, _typed(l[column]), self.listed(attribute))
-                   for column, attribute in C.AS_LISTED.items()},
+                **{column: l[column] or None for column in C.OPEN_TEXT["Land"]},  # as farmer profile has it
                 "remark": l["remark"],
                 "land_kebele": self.geo.pcode("kebele", l["kebele_code"]),
             })

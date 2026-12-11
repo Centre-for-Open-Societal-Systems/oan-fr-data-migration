@@ -39,7 +39,7 @@ and `res_id` the farmer. The rows for `image_1024` down to `image_128` are
 copies Odoo resized from it. They are not taken, with one exception:
 `--resized-when-no-original` gives a person who has no `image_1920` Odoo's
 `image_1024` copy instead, the largest Gen1 still has (listed in `resized.csv`;
-off unless asked).
+off unless asked). For those people the archived "original" is that copy.
 
 | Stored as | Where | What the tool does |
 |---|---|---|
@@ -190,7 +190,10 @@ these two (see "Link").
 - `run` is one pass: each photo goes from the database to its file and is
   uploaded from memory straight away, in parallel (`--workers`, default 16).
   At most twice that many photos are held in memory at a time.
-- The database is read through a server-side cursor, 500 rows at a time.
+- The database is read through a server-side cursor, 500 rows at a time. It is
+  one read transaction that stays open on Gen1's database until the export ends,
+  which keeps that database from cleaning up old rows meanwhile: run it at a
+  quiet time.
 - What Garage already has comes from one listing (1,000 keys per request),
   not a request per photo.
 

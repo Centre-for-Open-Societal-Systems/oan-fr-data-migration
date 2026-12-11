@@ -285,15 +285,9 @@ the Master Data Service, through the registry's own client
   is left empty, and reported as `dropped: not in Master Data (<LIST>)`. A list
   column, such as income sources, keeps the values Master Data has and drops
   the rest.
-- **Free-text values.** Land use, means of acquisition and soil fertility are
-  free text in farmer profile. Such a value is migrated only if it *is* one of
-  the Master Data list's values: its code or its display name, with case,
-  spaces and punctuation aside (`codes.AS_LISTED`). The names are Master
-  Data's own, loaded with the codes in every run. A synonym or another wording
-  ("Gift" for Donation or gift, "Rent" for Renting or leasing, "Moderate" for
-  Medium) is not translated (decided 10 Dec 2026). It is left empty and
-  reported as `no registry code for this value`, with the value as farmer
-  profile wrote it, for Master Data's owners to add or answer.
+- **Open text.** Land use, means of acquisition and soil fertility are open
+  text in farmer profile. They are kept exactly as they are there: not
+  checked against Master Data, and nothing is reported (`codes.OPEN_TEXT`).
 - **Locations.** A location is migrated only if its Gen 1 code is a unit ID in Master Data (one to one),
   and its hierarchy is built from Master Data. If the kebele isn't there, the
   record is placed at its woreda, then zone, then region. A land's kebele that
