@@ -14,12 +14,9 @@ loads the finished rows (COPY, then INSERT ... ON CONFLICT DO NOTHING).
   python migrate.py --status                  how far the migration is, and what is open
   python migrate.py --resolve household-12 solo-40     conflicts settled: keep the registry as it is
   python migrate.py --overwrite household-12 solo-40   conflicts settled: farmer profile over the registry's edits
-  python migrate.py --check-ids               Gen1's Farmer IDs that would not arrive as they should (read only)
-  python migrate.py --reserve-ids --allocation-paused  every Gen1 number marked TAKEN in Gen2's ID generator
 
-A farmer keeps their Gen1 Farmer ID. Its number must be reserved in Gen2's ID generator
-(IDGEN_DSN) first, so that Gen2 never gives it to someone else: a load that writes refuses
-when one of the Farmer IDs it would load is not (--no-id-reservation: local tests only).
+A farmer's Gen1 Farmer ID goes to legacy_farmer_id only. The Gen2 Farmer ID is left empty:
+Gen2 gives it later, and the migration does not ask for one.
 
 The household (or a farmer in none) is migrated whole or not at all. One that
 fails is recorded and left out, and the rest go on. Progress and issues are
@@ -96,15 +93,6 @@ def parse_args(argv):
                        help="conflicts settled: keep the registry as it is for these households")
     which.add_argument("--overwrite", nargs="+", metavar="HOUSEHOLD",
                        help="conflicts settled: write farmer profile over the registry's edits of these households")
-    which.add_argument("--check-ids", action="store_true",
-                       help="list Gen1's Farmer IDs that are wrong, repeated or someone else's in Gen2 (read only)")
-    which.add_argument("--reserve-ids", action="store_true",
-                       help="mark every Gen1 number TAKEN in Gen2's ID generator (IDGEN_DSN), so it is never given out")
-    parser.add_argument("--allocation-paused", action="store_true",
-                        help="with --reserve-ids: confirms that Gen2's functional_id_allocation_beat_producer is stopped")
-    parser.add_argument("--no-id-reservation", action="store_true",
-                        help="load without checking that the Farmer IDs are reserved in the ID generator "
-                             "(local tests only: Gen2 could give one of them to someone else)")
     parser.add_argument("--complete", action="store_true", help="with --limit: only farmers with a household, land and crop")
     parser.add_argument("--batch-size", type=int, default=500,
                         help="farmers per transaction, whole households (default 500)")
@@ -618,44 +606,16 @@ class Run:
             self.log.warning("%d units have more than %d farmers, migrated all or none (e.g. %s, %d farmers): check "
                              "their memberships", len(large), LARGE_UNIT, large[0].key, len(large[0].farmers))
 
-    def check_pool(self):
-        """Before anything is written: every Gen1 Farmer ID this run would load is TAKEN in Gen2's ID
-        generator, so that Gen2 cannot give it to someone else. A run that writes refuses; a dry run
-        or --sql-out says so and goes on."""
-        from farmer_profile import farmer_ids
-        args, log = self.args, self.log
-        if args.finalize_only:
+    def check_legacy_column(self):
+        """Before anything is written: the registry keeps the Gen1 Farmer ID in legacy_farmer_id, its only
+        place in Gen2 (the Gen2 Farmer ID is Gen2's to give, later). A registry without the column is refused."""
+        from farmer_profile.transform import Transformer
+        if self.args.finalize_only or Transformer.has_column("Farmer", "legacy_farmer_id"):
             return
-        if args.no_id_reservation:
-            log.warning("--no-id-reservation: the Farmer IDs are NOT checked against Gen2's ID generator (local tests only)")
-            return
-        conn = _source_connection()
-        try:
-            wanted = farmer_ids.loaded_numbers(conn, {f for u in self.planned for f in u.farmers})
-        finally:
-            conn.close()
-        if not wanted:
-            log.info("no farmer to load has a Gen1 Farmer ID: nothing to check in the ID generator")
-            return
-        problem = None
-        try:
-            pool = farmer_ids.pool_connection()
-            try:
-                absent = farmer_ids.missing(pool, wanted)
-            finally:
-                pool.close()
-            if absent:
-                example = min(wanted[n] for n in absent)
-                problem = (f"{len(absent)} of the {len(wanted)} Gen1 Farmer IDs to load are not reserved in Gen2's ID "
-                           f"generator (e.g. the farmer with Odoo id {example}): run migrate.py --reserve-ids first")
-            else:
-                log.info("all %d Gen1 Farmer IDs to load are reserved in Gen2's ID generator", len(wanted))
-        except farmer_ids.PoolUnavailable as exc:
-            problem = f"{exc}. Set it, then run migrate.py --reserve-ids (or --no-id-reservation for a local test)"
-        if problem and self.writes:
+        problem = "the registry has no legacy_farmer_id on its farmers: the Gen1 Farmer IDs would be lost. Upgrade the registry first"
+        if self.writes:
             raise Fatal(problem)
-        if problem:
-            log.warning("%s. A load that writes would refuse", problem)
+        self.log.warning("%s. A load that writes would refuse", problem)
 
     def overwrite_selection(self) -> list:
         """--overwrite: the farmers of these households, as the migration last had them."""
@@ -907,7 +867,7 @@ class Run:
             with tracking.run_lock(os.environ["TARGET_DSN"]):
                 try:
                     self.plan()
-                    self.check_pool()
+                    self.check_legacy_column()
                     if self.writes and not self.args.finalize_only:
                         from farmer_profile import load
                         try:
@@ -1137,84 +1097,6 @@ def resolve_conflicts(args, argv):
     return OK
 
 
-def check_ids(args, argv):
-    """Gen1's Farmer IDs that would not arrive as they should, before a load: farmer-ids.csv."""
-    from farmer_profile import farmer_ids, runlog
-    run_dir, log = runlog.start(args.report, "check-ids", argv)
-    engine = db.engine(os.environ["TARGET_DSN"])
-    models = importlib.import_module("openg2p_registry_extensions.register_domain.models")
-    conn = _source_connection()
-    try:
-        rows, counts = farmer_ids.check(conn, engine, models)
-        everyone = farmer_ids.numbers(farmer_ids.people(conn))
-    finally:
-        conn.close()
-    with open(run_dir / "farmer-ids.csv", "w", newline="", encoding="utf-8") as handle:
-        out = csv.DictWriter(handle, fieldnames=farmer_ids.CSV_COLUMNS)
-        out.writeheader()
-        out.writerows(rows)
-    log.info("Gen1 people with a number: %d; numbers to reserve: %d", counts["Gen1 people with a number"],
-             counts["Gen1 numbers to reserve"])
-    for problem in farmer_ids.PROBLEMS:
-        log.info("Farmer IDs %s: %d", problem, counts[problem])
-    for note in farmer_ids.NOTES:
-        log.info("Farmer IDs %s: %d (listed, not holding the load back)", note, counts[note])
-    for problem in farmer_ids.PROBLEMS + farmer_ids.NOTES:
-        if counts[problem + farmer_ids.DRAFT]:
-            log.info("Farmer IDs %s%s: %d (listed, not holding the load back)", problem, farmer_ids.DRAFT,
-                     counts[problem + farmer_ids.DRAFT])
-    if farmer_ids.configured():
-        try:
-            pool = farmer_ids.pool_connection()
-            try:
-                log.info("Gen1 numbers not reserved in Gen2's ID generator yet: %d",
-                         len(farmer_ids.missing(pool, everyone)))
-            finally:
-                pool.close()
-        except farmer_ids.PoolUnavailable as exc:
-            log.warning("%s", exc)
-    else:
-        log.info("%s is not set: the ID generator's pool was not looked at", farmer_ids.SETTING)
-    log.info("wrote %s", run_dir / "farmer-ids.csv")
-    if any(counts[p] for p in farmer_ids.PROBLEMS):
-        log.error("resolve these in Gen1 before the load: they are the rows of farmer-ids.csv that hold back the load")
-        return SOME_FAILED
-    return OK
-
-
-def reserve_ids(args, argv):
-    """Every Gen1 number marked TAKEN in Gen2's ID generator."""
-    from farmer_profile import farmer_ids, runlog
-    run_dir, log = runlog.start(args.report, "reserve-ids", argv)
-    engine = db.engine(os.environ["TARGET_DSN"])
-    if not args.dry_run and not args.allocation_paused:
-        log.error("stop Gen2's functional_id_allocation_beat_producer first, so that it gives out no number while they "
-                  "are reserved; then confirm with --allocation-paused")
-        return STOPPED_EARLY
-    busy = farmer_ids.processing(engine)
-    if busy and not args.dry_run:
-        log.error("Gen2's queue has %d number requests still being handed out (PROCESSING): wait until it has none", busy)
-        return STOPPED_EARLY
-    conn = _source_connection()
-    try:
-        wanted = farmer_ids.numbers(farmer_ids.people(conn))
-    finally:
-        conn.close()
-    try:
-        pool = farmer_ids.pool_connection()
-    except farmer_ids.PoolUnavailable as exc:
-        log.error("%s", exc)
-        return STOPPED_EARLY
-    try:
-        done = farmer_ids.reserve(pool, wanted, dry_run=args.dry_run)
-    finally:
-        pool.close()
-    for what, n in done.items():
-        log.info("%s: %d", what, n)
-    log.info("dry run: nothing kept" if args.dry_run else "every Gen1 number is TAKEN in Gen2's ID generator")
-    return OK
-
-
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     args = parse_args(argv)
@@ -1223,10 +1105,6 @@ def main(argv=None):
     if args.resolve:
         return resolve_conflicts(args, argv)
     init_registry()
-    if args.check_ids:
-        return check_ids(args, argv)
-    if args.reserve_ids:
-        return reserve_ids(args, argv)
     return Run(args, argv).execute()
 
 

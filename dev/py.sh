@@ -47,7 +47,7 @@ docker run --rm --network "$NET" --entrypoint sh \
   ${EXTENSION_MOUNT[@]+"${EXTENSION_MOUNT[@]}"} \
   -e PYTHONPATH="/deps:/migration${EXTENSION_PATH:+:$EXTENSION_PATH}" -e PYTHONDONTWRITEBYTECODE=1 \
   -e REGISTRY_EXTENSION_MODULE="${REGISTRY_EXTENSION_MODULE:-openg2p_registry_farmer_extension}" \
-  -e MDS_API_URL -e MDS_TOKEN_URL -e MDS_CLIENT_ID -e MDS_CLIENT_SECRET -e IDGEN_DSN \
+  -e MDS_API_URL -e MDS_TOKEN_URL -e MDS_CLIENT_ID -e MDS_CLIENT_SECRET \
   -e SOURCE_DSN -e AUDIT_DSN -e TARGET_DSN="${TARGET_DSN:-postgresql+psycopg2://postgres@fr-migration-target/registry}" \
   -e HOST_OWNER="$(id -u):$(id -g)" \
   -w /migration "$IMAGE" -c '

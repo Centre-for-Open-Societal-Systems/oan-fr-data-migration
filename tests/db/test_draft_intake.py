@@ -94,13 +94,14 @@ def test_a_dry_run_says_what_becomes_of_the_farmer_ids(world):
     code, out = world.migrate("--all", "--dry-run")
     assert code == 0, out[-3000:]
     assert "What becomes of the Farmer IDs" in out
-    assert "draft farmers with a Farmer ID: it is NOT carried over" in out
-    assert "approved farmers with no Farmer ID: they have none in Gen2 either" in out
-    assert "farmers whose Farmer ID is carried over (FR- and 10 digits)" in out
+    assert "draft farmers whose Gen1 Farmer ID is kept in legacy_farmer_id of their submission" in out
+    assert "farmers in the register with no Gen1 Farmer ID" in out
+    assert "farmers in the register whose Gen1 Farmer ID is kept in legacy_farmer_id" in out
 
 
 def test_the_health_check_does_not_count_a_draft_as_a_lost_id_or_a_stranger(world):
-    """A draft farmer has no Farmer ID by design; a submission staff made in Gen2 is no farmer the migration missed."""
+    """A draft farmer's Gen1 Farmer ID is in legacy_farmer_id too; a submission staff made in Gen2 is no farmer the
+    migration missed."""
     world.farmers(3)
     world.source("UPDATE res_partner SET state = 'approved', farmer_id = 'FR-0000000002' WHERE id = 2")
     world.source("UPDATE res_partner SET state = 'approved' WHERE id = 3")
@@ -117,7 +118,7 @@ def test_the_health_check_does_not_count_a_draft_as_a_lost_id_or_a_stranger(worl
                "internal_record_id = gen_random_uuid()::text, created_by = 'staff'")
     world.rows("INSERT INTO g2p_intake_form_farmers SELECT * FROM staff_farmer")
     world.health()
-    assert world.measured("Gen1 Farmer IDs that arrived unchanged", "farmer")[:2] == (1, 1)
+    assert world.measured("Gen1 Farmer IDs kept in legacy_farmer_id", "farmer")[:2] == (2, 2)
     assert world.measured("Farmers in Gen2 the migration did not load", "farmer")[0] == 0
     assert world.measured("Farmer drafts in the farmer intake form (no number until approved)", "farmer")[0] == 1
 
@@ -137,7 +138,7 @@ def test_the_summary_sheet_says_where_the_farmers_are(world):
     assert world.measured("Farmers migrated into the register", "farmer")[:2] == (1, 4)  # 2 approved
     # 1 and 4 drafts, and 5 rejected: a rejected submission (decided 10 Dec 2026)
     assert world.measured("Farmers migrated as drafts into the farmer intake form", "farmer")[:2] == (3, 4)
-    assert world.measured("Drafts that had a Gen1 Farmer ID, not carried over", "farmer")[:2] == (1, 3)
+    assert world.measured("Drafts with a Gen1 Farmer ID, kept in legacy_farmer_id", "farmer")[:2] == (1, 3)
     assert world.measured("People who are not farmers: household members only", "farmer")[0] == 1
     assert world.measured("Households with no one in them", "household")[0] == 1
     folder = sorted((world.tmp / "out").glob("*-health*"))[-1]

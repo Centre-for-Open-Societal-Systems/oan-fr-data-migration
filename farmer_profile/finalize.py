@@ -7,9 +7,10 @@ TEMP- placeholder id, and a register that requires completion scores gets a
 PENDING row per section. The registry's own workers then do the work. These
 statements queue the same rows for every migrated record that has none yet,
 so running them again queues nothing twice. Farmers are the exception
-(GEN1_NUMBERS_ONLY): their Farmer ID comes from farmer profile, and one
-without a Farmer ID there is not given one here. queue() runs them; the SQL file
-(load.SqlFile) carries them after its inserts.
+(NO_NUMBER_REQUESTS): the migration leaves their Farmer ID empty and asks
+for none; Gen2 gives Farmer IDs later (their Gen1 Farmer ID is in
+legacy_farmer_id). queue() runs them; the SQL file (load.SqlFile) carries
+them after its inserts.
 """
 from sqlalchemy import text
 
@@ -24,10 +25,9 @@ SELECT register_id, register_mnemonic, functional_id_generation_required, comple
 # A statement that only checks: it raises, and counts nothing
 CHECK = "check: "
 
-# Registers whose numbers come from farmer profile only: a record that has none there gets none from the
-# migration either (no request in g2p_functional_id_generation_queue). Gen1 gives a Farmer ID; a farmer
-# without one stays without one in Gen2 until someone decides otherwise (issue 51).
-GEN1_NUMBERS_ONLY = {"Farmer"}
+# Registers the migration asks Gen2 for no numbers: no request in g2p_functional_id_generation_queue. A farmer's
+# Gen2 Farmer ID is left empty, for Gen2 to give later; the Gen1 Farmer ID is kept in legacy_farmer_id only.
+NO_NUMBER_REQUESTS = {"Farmer"}
 
 
 def _literal(value: str) -> str:
@@ -48,17 +48,17 @@ def statements(engine, completion_scores=True) -> list[tuple[str, str]]:
         table, rid = cls.__tablename__, _literal(register_id)
         if ids_required:
             # The registry's allocation worker writes the number it gets over whatever the record has. A record
-            # that has its number (a farmer's from Gen1) and a request still waiting would lose it.
+            # that has its number and a request still waiting would lose it.
             out.append((f"{CHECK}{mnemonic}: no record with a number is waiting for another", f"""DO $guard$
 BEGIN
   IF EXISTS (SELECT 1 FROM {table} r JOIN g2p_functional_id_generation_queue q
                 ON q.register_id = {rid} AND q.internal_record_id = r.internal_record_id
              WHERE {mine('r')} AND coalesce(r.functional_record_id, '') <> ''
                AND r.functional_record_id NOT LIKE 'TEMP-%' AND q.id_allocation_status IN ('PENDING', 'PROCESSING')) THEN
-    RAISE EXCEPTION '{mnemonic} records that have their number (e.g. from Gen1) are waiting in g2p_functional_id_generation_queue for another: the allocation worker would write over it. Remove those requests first';
+    RAISE EXCEPTION '{mnemonic} records that have their number are waiting in g2p_functional_id_generation_queue for another: the allocation worker would write over it. Remove those requests first';
   END IF;
 END $guard$"""))
-        if ids_required and mnemonic not in GEN1_NUMBERS_ONLY:
+        if ids_required and mnemonic not in NO_NUMBER_REQUESTS:
             out.append((f"{mnemonic}: functional ids queued", f"""WITH todo AS (
     SELECT r.internal_record_id FROM {table} r
      WHERE {mine('r')} AND (r.functional_record_id IS NULL OR r.functional_record_id = '')

@@ -973,7 +973,7 @@ def test_joined_results_keep_the_intake_rows(transformer):
 
 
 def test_what_becomes_of_each_farmer_id(transformer):
-    """Counted for the dry run: carried over, odd ones carried as they are, new ones, and the drafts' that are lost."""
+    """Counted for the dry run: where each Gen1 Farmer ID goes (legacy_farmer_id), and who has none."""
     from farmer_profile.transform import ID_KINDS
     out = transformer(data([
         farmer(1, state="approved", farmer_id="FR-0123456789"),
@@ -985,8 +985,8 @@ def test_what_becomes_of_each_farmer_id(transformer):
         farmer(7, state="rejected"),
         farmer(8, state="approved", farmer_id="FR-0123456782", is_farmer="no"),  # a member only: not counted
     ]))
-    assert dict(out.id_counts) == {"carried": 1, "carried_odd": 1, "new_live": 1, "draft_loses": 1, "draft_none": 1,
-                                   "rejected_loses": 1, "rejected_none": 1}
+    assert dict(out.id_counts) == {"legacy": 2, "none": 1, "draft_legacy": 1, "draft_none": 1,
+                                   "rejected_legacy": 1, "rejected_none": 1}
     assert set(out.id_counts) <= set(ID_KINDS)
 
 

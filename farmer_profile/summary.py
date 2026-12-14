@@ -102,7 +102,6 @@ def migration(info: dict, data: dict, source_fields: list, target_cols: list, is
         for kind, what in ID_KINDS.items():
             if data["farmer_ids"].get(kind):
                 add(f"  {data['farmer_ids'][kind]:>10}  {what}")
-        add("  Duplicates and IDs that do not match the person's unique_id need all of Gen1: run migrate.py --check-ids")
         add("")
 
     held = [h for h in failed if h["error_class"] == "HouseholdHeld"]

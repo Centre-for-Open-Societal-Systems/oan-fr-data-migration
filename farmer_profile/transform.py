@@ -53,17 +53,13 @@ DRAFT_STATE = "draft"
 REJECTED_STATE = "rejected"
 # What becomes of a farmer's Farmer ID, in the order the summary lists them
 ID_KINDS = {
-    "carried": "farmers whose Farmer ID is carried over (FR- and 10 digits)",
-    "carried_odd": "farmers whose Farmer ID is carried over as it is (not FR- and 10 digits)",
-    "new_live": "approved farmers with no Farmer ID: they have none in Gen2 either (the migration does not ask for one)",
-    "draft_loses": "draft farmers with a Farmer ID: it is NOT carried over (the register has none; Gen2 issues a new one "
-                   "when the submission is approved)",
-    "draft_none": "draft farmers with no Farmer ID: Gen2 issues one when the submission is approved",
-    "rejected_loses": "rejected farmers with a Farmer ID: it is NOT carried over (a rejected submission of the farmer "
-                      "intake form has none)",
-    "rejected_none": "rejected farmers with no Farmer ID",
-    "other_carried": "disabled or archived farmers whose Farmer ID is carried over (INACTIVE or ARCHIVED in the register)",
-    "other_new": "disabled or archived farmers with no Farmer ID: they have none in Gen2 either",
+    "legacy": "farmers in the register whose Gen1 Farmer ID is kept in legacy_farmer_id (their Gen2 Farmer ID is left "
+              "empty: Gen2 gives it later)",
+    "none": "farmers in the register with no Gen1 Farmer ID",
+    "draft_legacy": "draft farmers whose Gen1 Farmer ID is kept in legacy_farmer_id of their submission",
+    "draft_none": "draft farmers with no Gen1 Farmer ID",
+    "rejected_legacy": "rejected farmers whose Gen1 Farmer ID is kept in legacy_farmer_id of their submission",
+    "rejected_none": "rejected farmers with no Gen1 Farmer ID",
 }
 # Where the farmers and households go, in the order the summary lists them (the households held back are counted
 # from the households that failed)
@@ -456,7 +452,7 @@ class Transformer:
                            "not a farmer in farmer profile: a household member only, no Farmer record")
             if fid not in farmers and clean_farmer_id(person["farmer_id"]):
                 self.issue("dropped", "household_member", fid, "farmer_id", None, "not a farmer: no Farmer record "
-                           "to carry the Farmer ID (its number stays reserved in Gen2's ID generator)")
+                           "to carry the Farmer ID in legacy_farmer_id")
             if not alone:
                 continue
             if fid in no_head:
@@ -530,27 +526,19 @@ class Transformer:
 
     @staticmethod
     def id_kinds(farmers) -> collections.Counter:
-        """What becomes of each farmer's Farmer ID (ID_KINDS): counted, not an issue per farmer."""
-        from .farmer_ids import number_of
+        """Where each farmer's Gen1 Farmer ID goes (ID_KINDS): counted, not an issue per farmer."""
         out = collections.Counter()
         for f in farmers.values():
             if not is_farmer(f):
                 continue
-            number = clean_farmer_id(f["farmer_id"])
-            if is_draft(f):
-                out["draft_loses" if number else "draft_none"] += 1
-            elif is_rejected(f):
-                out["rejected_loses" if number else "rejected_none"] += 1
-            elif f["disabled"] is None and str(f["state"] or "").strip().lower() in ("approved", "update_requested"):
-                out["carried" if number_of(number) else "carried_odd" if number else "new_live"] += 1
-            else:
-                out["other_carried" if number else "other_new"] += 1
+            where = "draft_" if is_draft(f) else "rejected_" if is_rejected(f) else ""
+            out[where + ("legacy" if clean_farmer_id(f["farmer_id"]) else "none")] += 1
         return out
 
     def route(self, out, people, farmers, members_of, household_of):
         """Draft farmers go to Gen2's farmer intake form, as a submission each, not to its register.
-        A draft farmer loses the Farmer ID: Gen2 gives one when the submission is approved (the number stays
-        reserved in its ID generator, and the submission's remarks carry it). The farmer's phones, lands, crops,
+        A draft farmer has no Gen2 Farmer ID: Gen2 gives one when the submission is approved. Its Gen1 Farmer ID is in
+        legacy_farmer_id, as every farmer's, and the submission's remarks carry it. The farmer's phones, lands, crops,
         livestock, farm inputs and memberships go into the same submission. The household goes into it too when
         that farmer is its only farmer, or its head when all its farmers are drafts (the other drafts' submissions
         link to it); otherwise it stays in the register and the draft farmers link to it."""
@@ -766,7 +754,9 @@ class Transformer:
         row.update(mine["fields"])
         row.update({
             "legacy_id": str(fid),  # the Gen1 row, to trace the Gen2 record back
-            "functional_record_id": clean_farmer_id(f["farmer_id"]),
+            # The Gen2 Farmer ID is Gen2's to give, later: the migration leaves it empty and asks for none. The Gen1
+            # Farmer ID goes to legacy_farmer_id only (below).
+            "functional_record_id": None,
             "first_name": f["given_name"], "middle_name": f["family_name"], "last_name": f["gf_name_eng"],
             **names,
             # The farmer's language: also the one the *_local names are written in

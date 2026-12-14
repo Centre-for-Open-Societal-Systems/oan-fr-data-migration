@@ -11,8 +11,6 @@
 #    (global.masterDataApiUrl, global.masterDataTokenUrl), MDS_CLIENT_ID to global.authClientId,
 #    and add MDS_CLIENT_SECRET to the secret:  --from-literal=MDS_CLIENT_SECRET='<the client's secret>'
 #    Only codes and locations Master Data has are migrated; a run without MDS_API_URL refuses to start.
-#    Gen2's ID generator: add its database to the secret, a user with SELECT, INSERT, UPDATE on id_pool_farmer:
-#      --from-literal=IDGEN_DSN='host=<id generator db host> port=5432 dbname=<its db> user=<...> password=<...>'
 #    Farmer profile's audit database, read-only, for history.py:
 #      --from-literal=AUDIT_DSN='host=<audit db host> port=5432 dbname=<its db> user=<read-only user> password=<...>'
 # 3. Run the steps of README "Running the migration, start to finish", in its order, one Job each:
@@ -67,9 +65,7 @@ spec:
           image: REGISTRY/farmer-profile-migration:TAG
           # The steps, in order (README, "Running the migration, start to finish"):
           #   ["migrate.py", "--limit", "100", "--dry-run"]
-          #   ["migrate.py", "--check-ids"]
           #   (pause Gen2's number allocation)
-          #   ["migrate.py", "--reserve-ids", "--allocation-paused"]
           #   ["migrate.py", "--all", "--batch-size", "500"]
           #   ["verify.py"]
           #   ["health.py"]

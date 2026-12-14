@@ -138,12 +138,15 @@ def test_one_bad_record_costs_one_household(world):
 
 def test_a_value_the_registry_refuses_costs_one_household(world):
     world.farmers(200)
-    world.source("UPDATE res_partner SET farmer_id = 'FR-1' WHERE id IN (70, 71)")
+    # a latitude the registry's enumerator_latitude (numeric(10,7)) cannot hold
+    world.source("INSERT INTO g2p_enumerator (id, name, enum_latitude) VALUES (9070, 'e', 12345) "
+                 "ON CONFLICT (id) DO UPDATE SET enum_latitude = 12345")
+    world.source("UPDATE res_partner SET enumerator_id = 9070 WHERE id = 70")
     code, out = world.migrate(*SMALL)
     assert code == 3, out[-2000:]
     assert world.counts()["farmers"] == 199
     (key, reason), = world.issues("failed")
-    assert key in ("solo-70", "solo-71") and "functional_record_id" in reason
+    assert key == "solo-70" and "numeric field overflow" in reason
 
 
 def test_a_fault_in_every_record_stops_the_run(world):
