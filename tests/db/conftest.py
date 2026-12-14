@@ -41,7 +41,7 @@ def connect(db):
 @pytest.fixture(scope="session")
 def databases(models):
     admin = connect("postgres")
-    for db in ("registry_test", "gen1_test", "idgen_test"):
+    for db in ("registry_test", "gen1_test"):
         admin.cursor().execute(f"DROP DATABASE IF EXISTS {db} WITH (FORCE)")
         admin.cursor().execute(f"CREATE DATABASE {db}")
     host = dict(p.split("=") for p in TEST_PG.split())
@@ -67,19 +67,7 @@ def databases(models):
         "number_of_verifications, used_only_in_ingestion_pipeline) VALUES (%s, %s, 'farmer_ingestion_intake', "
         "'Farmer Ingestion Intake', 1, true)", (INTAKE_FORM_ID, INTAKE_REGISTER_ID))
     connect("gen1_test").cursor().execute((HERE / "gen1.sql").read_text())
-    # the ID generator's pool, as the generator makes it (id_generator/models.py)
-    connect("idgen_test").cursor().execute("""
-        CREATE TABLE IF NOT EXISTS id_pool_farmer (
-            id_value    VARCHAR(32)     PRIMARY KEY,
-            status      VARCHAR(16)     NOT NULL DEFAULT 'AVAILABLE',
-            created_at  TIMESTAMPTZ     NOT NULL DEFAULT now(),
-            issued_at   TIMESTAMPTZ     NULL);
-        CREATE INDEX IF NOT EXISTS idx_farmer_available ON id_pool_farmer (status) WHERE status = 'AVAILABLE'""")
     return {"TARGET_DSN": target, "SOURCE_DSN": f"{TEST_PG} dbname=gen1_test"}
-
-
-# The ID generator's database: given to a program only when a test asks (World.start(pool=True))
-IDGEN_DSN = f"{TEST_PG} dbname=idgen_test" if TEST_PG else ""
 
 
 class World:
@@ -91,7 +79,6 @@ class World:
                     "PACK_ROOT": str(pack_root), "PYTHONFAULTHANDLER": "1", "PYTHONUNBUFFERED": "1"}
         self.started, self.processes = 0, []
         self.gen1, self.gen2 = connect("gen1_test"), connect("registry_test")
-        self.idgen = connect("idgen_test")
 
     def reset(self):
         cur = self.gen1.cursor()
@@ -109,7 +96,6 @@ class World:
                                             + ["g2p_register_change_requests", "g2p_register_change_request_payloads"]))
         cur.execute("DROP SCHEMA IF EXISTS migration CASCADE; DROP SCHEMA IF EXISTS migration_report CASCADE")
         cur.execute("DELETE FROM g2p_register_sections")
-        self.idgen.cursor().execute("TRUNCATE id_pool_farmer")
 
     def source(self, sql, *params):
         cur = self.gen1.cursor()
@@ -143,13 +129,9 @@ class World:
             self.source("INSERT INTO g2p_group_membership_g2p_group_membership_kind_rel VALUES (%s, %s)", mid,
                         1 if person == (head or people[0]) else 4)
 
-    def start(self, *args, fault="", program=HERE / "driver.py", pool=False, **env):
-        """The program, running. Its output goes to a file: nobody has to read a pipe for it to go on.
-        pool: it is given the ID generator's database, and a load checks the Farmer IDs against it."""
+    def start(self, *args, fault="", program=HERE / "driver.py", **env):
+        """The program, running. Its output goes to a file: nobody has to read a pipe for it to go on."""
         extra = [] if "--status" in args or program.name == "health.py" else ["--pack-only", "--pack", str(self.pack)]
-        if program.name == "driver.py" and not pool and "--status" not in args:
-            extra.append("--no-id-reservation")
-        env = {"IDGEN_DSN": IDGEN_DSN if pool else "", **env}
         self.started += 1
         log = self.tmp / f"output-{self.started}"
         with open(log, "w") as out:
@@ -201,14 +183,8 @@ class World:
     def verify(self, *args):
         return self.wait(self.start(*args, program=ROOT / "verify.py"))
 
-    def health(self, pool=False):
-        return self.wait(self.start(program=ROOT / "health.py", pool=pool))
-
-    def pool(self, sql, *params):
-        """On the ID generator's database."""
-        cur = self.idgen.cursor()
-        cur.execute(sql, params or None)
-        return cur.fetchall() if cur.description else None
+    def health(self):
+        return self.wait(self.start(program=ROOT / "health.py"))
 
     def measured(self, metric, record_type="", split_value=None):
         """(count, total, result) in the latest health snapshot."""
@@ -270,7 +246,6 @@ def world(databases, tmp_path, pack_root):
             p.wait()
     w.gen1.close()
     w.gen2.close()
-    w.idgen.close()
 
 
 @pytest.fixture(scope="session")

@@ -9,8 +9,8 @@
   check agrees with it.
 - The registry on its own: links resolve, one head per household, coded
   values are in their code lists, locations carry a hierarchy, the registry's
-  hooks ran, functional ids are there or queued (a farmer's Farmer ID only
-  when farmer profile gave one), and Fayda IDs are FANs (16
+  hooks ran, functional ids are there or queued (not a farmer's Farmer ID:
+  Gen2 gives it later), and Fayda IDs are FANs (16
   digits), masked as the registry masks them.
 
 A record is the migration's when migration.migrated_record has it (tracking.mine):
@@ -24,7 +24,7 @@ from datetime import date, datetime
 from sqlalchemy import select, text
 
 from . import fieldmap as F
-from .finalize import GEN1_NUMBERS_ONLY
+from .finalize import NO_NUMBER_REQUESTS
 from .tracking import mine
 from .codes import COMMODITY_ALIASES, yes_no
 from .delta import HIDDEN, REDACTED, REMOVED_REASON
@@ -425,14 +425,10 @@ def registry_checks(conn, models, master, checks):
                    detail=f"{n} without one (no P-code for any level: see the migration's issues)" if n else "")
         waiting_alone = f"""(r.functional_record_id LIKE 'TEMP-%%' AND NOT EXISTS (SELECT 1 FROM g2p_functional_id_generation_queue q
                          WHERE q.internal_record_id = r.internal_record_id))"""
-        if reg in GEN1_NUMBERS_ONLY:
-            # a farmer has the Farmer ID farmer profile gave, or none: the migration asks Gen2 for no number
+        if reg in NO_NUMBER_REQUESTS:
+            # a farmer's Farmer ID is Gen2's to give, later: the migration leaves it empty and asks for none
             n = one(f"SELECT count(*) FROM {t(reg)} r WHERE {mine('r')} AND {waiting_alone}")
             checks.add("Registry", f"{reg}: no placeholder id without its request", 0, n)
-            n = one(f"SELECT count(*) FROM {t(reg)} r WHERE {mine('r')} AND coalesce(r.functional_record_id, '') = ''")
-            checks.add("Registry", f"{reg}: records without a Farmer ID (none in farmer profile)", 0, n, warn_only=True,
-                       detail=f"{n} have none: farmer profile gave them none, and the migration does not ask Gen2 for one"
-                       if n else "")
         else:
             n = one(f"""SELECT count(*) FROM {t(reg)} r WHERE {mine('r')} AND (r.functional_record_id IS NULL
                         OR {waiting_alone})""")

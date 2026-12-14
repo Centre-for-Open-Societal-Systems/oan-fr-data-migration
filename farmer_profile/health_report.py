@@ -171,7 +171,7 @@ def _farmers_where(ws, measures):
                  "Not register records yet: staff approve each submission in Gen2, which issues the Farmer ID."]]
         if number:
             rows.append([number.metric, number.count, "",
-                         "The number stays reserved in the ID generator, and is in the submission's remarks."])
+                         "The Gen1 Farmer ID is in legacy_farmer_id, and in the submission's remarks."])
         _table(ws, ["", "Count", "% of migrated", "What it means"], rows, [])
     people = _find(measures, H.NOT_FARMERS, "farmer")
     if people:
