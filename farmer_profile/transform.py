@@ -757,6 +757,9 @@ class Transformer:
             # The Gen2 Farmer ID is Gen2's to give, later: the migration leaves it empty and asks for none. The Gen1
             # Farmer ID goes to legacy_farmer_id only (below).
             "functional_record_id": None,
+            # The farmer's data consent is yes for every migrated farmer, register and intake form alike (decided
+            # 14 Dec 2026): they consented when farmer profile registered them.
+            "consent_form": True,
             "first_name": f["given_name"], "middle_name": f["family_name"], "last_name": f["gf_name_eng"],
             **names,
             # The farmer's language: also the one the *_local names are written in

@@ -1118,3 +1118,10 @@ def test_the_fingerprint_counts_is_duplicated_only_when_it_is_set():
     assert source.changed_parts(unset, source.fingerprint({"farmers": [{**base, "is_duplicated": True}]})) == ["farmers"]
     assert source.changed_parts(source.fingerprint({"farmers": [{**base, "is_duplicated": False}]}),
                                 source.fingerprint({"farmers": [{**base, "is_duplicated": True}]})) == ["farmers"]
+
+
+def test_every_farmer_has_given_consent(transformer):
+    """Decided 14 Dec 2026: every migrated farmer's data consent (consent_form) is yes, in the register and the intake form."""
+    out = transformer(data([farmer(1, state="approved"), farmer(2, state="draft"), farmer(3, state="rejected")]))
+    assert [f["consent_form"] for f in out.farmers] == [True]
+    assert [f["consent_form"] for f in out.intake["Farmer"]] == [True, True]

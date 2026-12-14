@@ -369,6 +369,8 @@ TARGET = {
     # migration from writing over it (delta.plan leaves AFTER columns as the registry has them).
     ("Farmer", "record_image_document_id"): (AFTER, "the photo's Gen2 document, set by gen1-photos-to-garage "
                                                     "(link) after the load; empty for a farmer with no Gen2 photo"),
+    ("Farmer", "consent_form"): (DERIVED, "yes for every migrated farmer (decided 14 Dec 2026): they consented when farmer "
+                                         "profile registered them"),
     ("Farmer", "birth_date_ec"): (DERIVED, "birth_date in the Ethiopian calendar"),
     ("Farmer", "national_id_masked"): (DERIVED, "twelve * and the last four digits of foundational_id"),
     ("HouseholdMember", "birth_date_ec"): (DERIVED, "birth_date in the Ethiopian calendar"),

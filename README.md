@@ -976,6 +976,9 @@ row id").
   (`legacy_farmer_id`, a draft's too), the source databases and the orphan flag,
   and a phone gets the date it was collected. Not filled: the NRLAIS check, which Gen2's
   Land API service sets, and the enrichment, which farmer profile does not have.
+- **Data consent.** Every migrated farmer's data consent (`consent_form`) is yes, in the
+  register and in the farmer intake form (decided 14 Dec 2026): they consented when farmer
+  profile registered them.
 - **Crop disease.** Each crop keeps all distinct `INFESTATION_AGENT` codes.
   A disease without its own code becomes `AGENT_OTHER` and its name is reported.
 
