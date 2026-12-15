@@ -60,13 +60,13 @@ def test_creator_approval_status_and_fayda_id(world):
     assert record(world, "farmers", "farmer", 2, fayda) == ("1111222233334444", "************4444")
     assert world.one("SELECT value FROM migration.issue WHERE field = 'fin' AND severity = 'dropped' AND odoo_id = '2'") == \
         "8 digits"  # farmer 2's UID, '1234 5678': not the ID itself (issue 66)
-    # created_by no longer says a record is the migration's: functional ids are queued all the same (households:
-    # a farmer without a Farmer ID in Gen1 is given none)
+    # created_by no longer says a record is the migration's: functional ids are queued all the same, for every
+    # household and every farmer in the register
     assert world.one("SELECT count(*) FROM g2p_register_farmers WHERE created_by = %s", MIGRATED_BY) == 0
     assert world.one("SELECT count(*) FROM g2p_functional_id_generation_queue q JOIN g2p_register_households h "
                      "USING (internal_record_id)") == world.one("SELECT count(*) FROM g2p_register_households") > 0
     assert world.one("SELECT count(*) FROM g2p_functional_id_generation_queue q JOIN g2p_register_farmers f "
-                     "USING (internal_record_id)") == 0
+                     "USING (internal_record_id)") == world.one("SELECT count(*) FROM g2p_register_farmers") > 0
     code, out = world.verify()
     assert code == 0, out[-3000:]
 

@@ -97,12 +97,12 @@ without a target is a number to know (INFO), and not a check.
 | Area | What it is about | Metrics | Checks |
 |---|---|---|---|
 | Reconciliation | Is every Gen1 record accounted for? It counts where each one ended up. | 19 | 49 |
-| Run health | Did the loads finish, what failed, and has Gen2 given out numbers and calculated scores? | 26 | 8 |
+| Run health | Did the loads finish, what failed, and has Gen2 given out numbers and calculated scores? | 26 | 9 |
 | Quality | Are the values in Gen2 right and complete, and are the records linked correctly? | 47 | 36 |
 | IDs | Can every record be traced back to Gen1, and did the IDs people use come across? | 16 | 23 |
 | By region, source and status | Is one group of farmers worse off than the others? | 1 | none |
 | Summary | The migration in a few numbers: how many farmers and households arrived completely, partly, or not at all. | 16 | none |
-| **Total** | | **125** | **116** |
+| **Total** | | **125** | **117** |
 
 The numbers are always the same. The colours on the Overview add up to the checks. The metrics of each
 area are listed below, all of them, under the names they have in the workbook.
