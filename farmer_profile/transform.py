@@ -53,8 +53,8 @@ DRAFT_STATE = "draft"
 REJECTED_STATE = "rejected"
 # What becomes of a farmer's Farmer ID, in the order the summary lists them
 ID_KINDS = {
-    "legacy": "farmers in the register whose Gen1 Farmer ID is kept in legacy_farmer_id (their Gen2 Farmer ID is left "
-              "empty: Gen2 gives it later)",
+    "legacy": "farmers in the register whose Gen1 Farmer ID is kept in legacy_farmer_id (their Gen2 Farmer ID comes "
+              "from Gen2's ID worker: queued at the end of the load)",
     "none": "farmers in the register with no Gen1 Farmer ID",
     "draft_legacy": "draft farmers whose Gen1 Farmer ID is kept in legacy_farmer_id of their submission",
     "draft_none": "draft farmers with no Gen1 Farmer ID",
@@ -754,7 +754,7 @@ class Transformer:
         row.update(mine["fields"])
         row.update({
             "legacy_id": str(fid),  # the Gen1 row, to trace the Gen2 record back
-            # The Gen2 Farmer ID is Gen2's to give, later: the migration leaves it empty and asks for none. The Gen1
+            # The Gen2 Farmer ID is Gen2's to give: finalize queues the farmer for one and puts TEMP- here. The Gen1
             # Farmer ID goes to legacy_farmer_id only (below).
             "functional_record_id": None,
             # The farmer's data consent is yes for every migrated farmer, register and intake form alike (decided

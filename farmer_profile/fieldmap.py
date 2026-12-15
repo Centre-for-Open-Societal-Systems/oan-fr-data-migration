@@ -84,7 +84,7 @@ res.partner | registration_date | M | Farmer.registration_date, HouseholdMember.
 res.partner | partner_latitude | M | Farmer.latitude |
 res.partner | partner_longitude | M | Farmer.longitude |
 res.partner | id | M | Farmer.legacy_id, Household.legacy_id | the Gen1 row id as text (a household's is the Gen1 household's); a household made for a farmer in no household has none; members have no such field
-res.partner | farmer_id | M | Farmer.legacy_farmer_id | in legacy_farmer_id only, as it is (a draft's as well), spaces around it left out; the Gen2 Farmer ID (functional_record_id) is left empty: Gen2 gives it later, and the migration asks for none
+res.partner | farmer_id | M | Farmer.legacy_farmer_id | in legacy_farmer_id only, as it is (a draft's as well), spaces around it left out; the Gen2 Farmer ID (functional_record_id) is Gen2's: the migration queues every farmer, and Gen2's ID worker gives it
 res.partner | state | M | Farmer.legacy_state, Farmer.record_status | kept in legacy_state; approved or update_requested: ACTIVE; rejected: in Gen2's farmer intake form as a submission it rejected (FINAL, REJECTED, by whom and when farmer profile rejected it; decided 10 Dec 2026); draft (or empty): the farmer is not in the register but in Gen2's farmer intake form (a submission kept as a draft, record_status ACTIVE there); a household takes no state of its own from Gen1: ACTIVE when any of its farmers is live or draft; a household of drafts only is in its head's submission (held back when Gen1 does not say who the head is)
 res.partner | rejection_reason | M | | for a rejected farmer: in the remarks of its farmer intake form submission (decided 10 Dec 2026)
 res.partner | disabled | M | Farmer.record_status, Household.record_status | a disabled farmer or household is INACTIVE
@@ -361,8 +361,8 @@ NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "oth
          ("Farmer", "import_sources"), ("Farmer", "is_orphan"), ("FarmerPhone", "date_collected")}
 
 TARGET = {
-    ("Farmer", "functional_record_id"): (AFTER, "left empty: Gen2 gives the Farmer ID later, and the migration asks for none. "
-                                                "farmer profile's farmer_id is in legacy_farmer_id"),
+    ("Farmer", "functional_record_id"): (AFTER, "the registry's ID worker allocates it (FR- and 10 digits) from the queue the "
+                                                "migration fills at the end; farmer profile's farmer_id is in legacy_farmer_id"),
     ("Household", "functional_record_id"): (AFTER, "the registry's ID worker allocates it from the queue the "
                                                    "migration fills at the end"),
     # Set by gen1-photos-to-garage's link step, after the load. AFTER keeps a later run of this

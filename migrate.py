@@ -15,8 +15,8 @@ loads the finished rows (COPY, then INSERT ... ON CONFLICT DO NOTHING).
   python migrate.py --resolve household-12 solo-40     conflicts settled: keep the registry as it is
   python migrate.py --overwrite household-12 solo-40   conflicts settled: farmer profile over the registry's edits
 
-A farmer's Gen1 Farmer ID goes to legacy_farmer_id only. The Gen2 Farmer ID is left empty:
-Gen2 gives it later, and the migration does not ask for one.
+A farmer's Gen1 Farmer ID goes to legacy_farmer_id only. The Gen2 Farmer ID comes from Gen2's
+ID worker: the migration queues every register farmer for one at the end of the load.
 
 The household (or a farmer in none) is migrated whole or not at all. One that
 fails is recorded and left out, and the rest go on. Progress and issues are

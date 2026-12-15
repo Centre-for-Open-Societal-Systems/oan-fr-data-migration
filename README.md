@@ -142,11 +142,11 @@ SELECT pid, application_name, state, wait_event_type, pg_blocking_pids(pid), lef
 | 6 | Check the load | `verify.py`, then `health.py` | `verify.py` exits 0, and `health-report.xlsx` has nothing red (see `docs/quality-assessment/reading-the-reports.md`) |
 | 6a | Link the files | Documents and land certificates: `map_documents.py plan`, resolve what it lists, `apply`, `fix-types`, `validate`. Farmer photos: `photos_to_garage.py link --run out/photos-<date-time> --dry-run`, then without `--dry-run`, then `verify --run ...`. The two don't depend on each other | `validate` and `verify` exit 0. `link` exits 0 too, or exits 1 only for farmers that are not to be migrated. Then `map_documents.py evidence <FR id>` for the sample farmer |
 | 7 | Record history | `history.py plan`, `history.py apply`, `history.py validate` | `validate` exits 0, and `left-out.csv` is read (see [Record history](#record-history)) |
-| 8 | Start the allocation again | `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | Gen2 gives a number to each household, and computes the completion scores. Farmers get no number from the migration: Gen2 gives Farmer IDs later |
+| 8 | Start the allocation again | For a large load, first raise the allocation's speed (see [Numbering speed](#numbering-speed)); then `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | Gen2 gives a number to each farmer (`FR-` and 10 digits) and each household (`HH-`), and computes the completion scores. Put the speed settings back once the queue is empty |
 | 9 | Check again | `health.py`, once the queues are empty | Nothing red. Run health shows the numbers given out and the scores computed |
 
-Steps 3 to 8 are one window: while allocation is paused, households have a
-`TEMP-` placeholder in Gen2. There are no steps 2 and 4 any more (the Farmer ID
+Steps 3 to 8 are one window: while allocation is paused, farmers and households
+have a `TEMP-` placeholder in Gen2. There are no steps 2 and 4 any more (the Farmer ID
 check and reservation): the Gen1 Farmer ID goes to `legacy_farmer_id` only, so
 nothing is checked or reserved in Gen2's ID generator (see [Farmer IDs](#farmer-ids)).
 
@@ -275,8 +275,8 @@ run, `sql` or `verify`:
 - **Progress and issues:** the tables of the `migration` schema. See "Stopping, resuming
   and fixing" below.
 - **Queued work for the registry's workers:** rows in
-  `g2p_functional_id_generation_queue` (household ids; a farmer's Farmer ID comes from farmer profile
-  only) and
+  `g2p_functional_id_generation_queue` (Farmer IDs and household numbers, which Gen2's ID worker gives;
+  farmer profile's Farmer ID is kept in `legacy_farmer_id`) and
   `g2p_completion_score_computation_queue` (farmer completion scores).
 
 Farmer profile is only ever read.
@@ -349,8 +349,13 @@ dev/fake-mds.sh CROP_TEFF,ET04041110        # Master Data without teff and one k
 
 The migration puts a farmer's Farmer ID from farmer profile in Gen2's
 `legacy_farmer_id` only, a draft's too (decided 14 Dec 2026). Gen2's own Farmer
-ID (`functional_record_id`) is left empty: Gen2 gives it later, and the
-migration asks for none. `unique_id` is not migrated: Gen2 has no column for it.
+ID (`functional_record_id`, `FR-` and 10 digits) comes from Gen2's ID generator:
+at the end of the load the migration queues every register farmer for one, in
+bulk, as it queues every household for its number (OpenG2P's "generate a new ID"
+in [Functional ID migration: direct import vs intake](https://docs.openg2p.org/products/registry/registry/developer-zone/functional-id-migration-direct-import-vs-intake)).
+Until Gen2's ID worker has given it, the farmer shows a `TEMP-` placeholder. A
+draft (a submission in the farmer intake form) gets its Farmer ID when the
+submission is approved in Gen2. `unique_id` is not migrated: Gen2 has no column for it.
 
 **Any shape.** The Gen1 Farmer ID is kept as farmer profile has it, whatever its
 shape (8 digits, `fr-`, no `FR-`), because it can be on cards and in other
@@ -358,11 +363,27 @@ systems. Only spaces around it are left out. The health report counts the ones
 that aren't `FR-` and 10 digits. One that is not `FR-` and the person's
 `unique_id`, or that another person has too, holds nothing back.
 
-**No ID generator.** Nothing is checked or reserved in Gen2's ID generator, and
-the load doesn't need its database. Farmers are not queued for a number at the
-end of the load; households are. The queueing refuses when a record that has
-its number is also waiting in the queue: the allocation worker would write over
-it.
+**Nothing reserved.** The Gen1 Farmer ID is never used as Gen2's, so nothing is
+checked or reserved in Gen2's ID generator, and the load doesn't need its
+database. The queueing refuses when a record that has its number is also
+waiting in the queue: the allocation worker would write over it.
+
+### Numbering speed
+
+Gen2's allocation takes 4 requests every 20 seconds by default (12 a minute):
+about 148,000 farmers and households would take 8 to 9 days. For the load window,
+raise it on the registry's Helm release, then put it back once the queue is empty:
+
+| Setting | Default | For a large load |
+|---|---|---|
+| `REGISTRY_CELERY_BEAT_NO_OF_TASKS_TO_PROCESS` (celery beat) | 4 | about 500 |
+| Celery worker replicas | 1 | about 4 |
+| ID generator `poolMinThreshold` | 1000 | about the number of records to number |
+
+Watch the queue with
+`SELECT id_allocation_status, count(*) FROM g2p_functional_id_generation_queue GROUP BY 1;`.
+A request that failed 5 times is `FAILED`: fix the cause, then set it back with
+`UPDATE g2p_functional_id_generation_queue SET id_allocation_status = 'PENDING', id_allocation_no_of_attempts = 0 WHERE id_allocation_status = 'FAILED';`.
 
 **The registry needs `legacy_farmer_id`** (farmer-registry 1.0.2-develop.38 and
 later). A load that writes refuses on a registry without it, before writing
@@ -777,9 +798,9 @@ queues the same work for every migrated record that doesn't have it yet:
 - **Functional ids, Household:** a row in
   `g2p_functional_id_generation_queue` and a `TEMP-` placeholder id, exactly
   as the registry's approval does. The ID worker then allocates the real id.
-- **Farmer IDs are not queued**: the migration leaves Gen2's Farmer ID empty
-  (Gen2 gives it later) and keeps farmer profile's `farmer_id` in
-  `legacy_farmer_id`. A later run never writes a Farmer ID. The queueing
+- **Functional ids, Farmer:** the same, a queue row and a `TEMP-` placeholder:
+  the ID worker gives the Gen2 Farmer ID. Farmer profile's `farmer_id` is kept
+  in `legacy_farmer_id`. A later run never writes a Farmer ID. The queueing
   refuses when a farmer that has a number also has a request waiting: the ID
   worker would write over the number (see "Farmer IDs").
 - **Completion scores, Farmer:** one `g2p_completion_score_computation_queue`

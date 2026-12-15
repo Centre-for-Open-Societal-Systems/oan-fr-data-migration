@@ -9,8 +9,8 @@
   check agrees with it.
 - The registry on its own: links resolve, one head per household, coded
   values are in their code lists, locations carry a hierarchy, the registry's
-  hooks ran, functional ids are there or queued (not a farmer's Farmer ID:
-  Gen2 gives it later), and Fayda IDs are FANs (16
+  hooks ran, functional ids are there or queued (Farmer IDs and household
+  numbers alike), and Fayda IDs are FANs (16
   digits), masked as the registry masks them.
 
 A record is the migration's when migration.migrated_record has it (tracking.mine):
@@ -24,7 +24,6 @@ from datetime import date, datetime
 from sqlalchemy import select, text
 
 from . import fieldmap as F
-from .finalize import NO_NUMBER_REQUESTS
 from .tracking import mine
 from .codes import COMMODITY_ALIASES, yes_no
 from .delta import HIDDEN, REDACTED, REMOVED_REASON
@@ -425,15 +424,10 @@ def registry_checks(conn, models, master, checks):
                    detail=f"{n} without one (no P-code for any level: see the migration's issues)" if n else "")
         waiting_alone = f"""(r.functional_record_id LIKE 'TEMP-%%' AND NOT EXISTS (SELECT 1 FROM g2p_functional_id_generation_queue q
                          WHERE q.internal_record_id = r.internal_record_id))"""
-        if reg in NO_NUMBER_REQUESTS:
-            # a farmer's Farmer ID is Gen2's to give, later: the migration leaves it empty and asks for none
-            n = one(f"SELECT count(*) FROM {t(reg)} r WHERE {mine('r')} AND {waiting_alone}")
-            checks.add("Registry", f"{reg}: no placeholder id without its request", 0, n)
-        else:
-            n = one(f"""SELECT count(*) FROM {t(reg)} r WHERE {mine('r')} AND (r.functional_record_id IS NULL
-                        OR {waiting_alone})""")
-            checks.add("Registry", f"{reg}: a functional id, or one queued", 0, n,
-                       detail="run migrate.py --finalize-only to queue them" if n else "")
+        n = one(f"""SELECT count(*) FROM {t(reg)} r WHERE {mine('r')} AND (r.functional_record_id IS NULL
+                    OR {waiting_alone})""")
+        checks.add("Registry", f"{reg}: a functional id, or one queued", 0, n,
+                   detail="run migrate.py --finalize-only to queue them" if n else "")
         n = one(f"""SELECT count(*) FROM {t(reg)} r JOIN g2p_functional_id_generation_queue q
                     ON q.internal_record_id = r.internal_record_id
                     WHERE {mine('r')} AND q.id_allocation_status = 'FAILED'""")
