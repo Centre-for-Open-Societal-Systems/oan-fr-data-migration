@@ -999,6 +999,7 @@ class Transformer:
             if size is not None and size > LARGE_PARCEL_HA:
                 self.issue("check", "land", l["id"], "total_land_area", size, f"over {LARGE_PARCEL_HA} ha: kept as is")
             year = l["year_of_acquisition"]
+            kebele = self.geo.pcode("kebele", l["kebele_code"])
             row.update({
                 "land_id": l["land_id"], "land_size": size, "unit": "HECTARE", "area_in_hectare": hectares(size, "HECTARE"),
                 "land_ownership_type": self.code("land", l["id"], "ownership_type", l["ownership_type"], C.LAND_OWNERSHIP),
@@ -1007,18 +1008,20 @@ class Transformer:
                 "year_of_acquisition": year.year if isinstance(year, date) else None,
                 **{column: l[column] or None for column in C.OPEN_TEXT["Land"]},  # as farmer profile has it
                 "remark": l["remark"],
-                "land_kebele": self.geo.pcode("kebele", l["kebele_code"]),
+                # As the registry keeps it (derivations._name_kebele): the kebele's name, as Gen1 shows it; its P-code
+                # is the land's location (geo_lowest_level_value_id) below
+                "land_kebele": self.geo.nodes[kebele]["level_value_mnemonic"] if kebele else None,
             })
             if l["certficate_provided"] and not l["has_certificate"]:
                 self.issue("check", "land", l["id"], "certficate_provided", True,
                            "Gen1 ticked certificate provided but has no certificate file: false in Gen2, as Gen2 sets it")
-            if l["kebele_code"] and not row["land_kebele"]:
+            if l["kebele_code"] and not kebele:
                 self.issue("dropped", "land", l["id"], "land_kebele", l["kebele_code"],
                            "no P-code in Master Data for this kebele: left empty, the land located at its farmer's location")
             # where the land is: its own kebele, else where its farmer is (as Gen2's land report reads it)
-            pcode = row["land_kebele"] or farmer_row["geo_lowest_level_value_id"]
+            pcode = kebele or farmer_row["geo_lowest_level_value_id"]
             row.update({"geo_lowest_level_value_id": pcode, "country_code": "ET",
-                        "geo_code_hierarchy_json": self.geo.hierarchy(pcode) if row["land_kebele"]
+                        "geo_code_hierarchy_json": self.geo.hierarchy(pcode) if kebele
                         else farmer_row["geo_code_hierarchy_json"]})
             row.update(self.shape(l))
             out.append(self.checked("Land", "land", l["id"], row))

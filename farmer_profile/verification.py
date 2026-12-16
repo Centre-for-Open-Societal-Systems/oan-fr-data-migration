@@ -453,7 +453,7 @@ def registry_checks(conn, models, master, checks):
 def _location_checks(conn, models, master, checks):
     """Every location the migration wrote is one Master Data has."""
     for register, column in (("Farmer", "geo_lowest_level_value_id"), ("Household", "geo_lowest_level_value_id"),
-                             ("Land", "land_kebele")):
+                             ("Land", "geo_lowest_level_value_id")):
         table = getattr(models, f"G2PRegister{register}").__tablename__
         bad, total = collections.Counter(), 0
         for value, n in conn.execute(text(f'SELECT "{column}", count(*) FROM {table} r WHERE {mine("r")} '
@@ -464,6 +464,13 @@ def _location_checks(conn, models, master, checks):
         checks.add("Master Data", f"{register}.{column} is a location in Master Data", total,
                    total - sum(bad.values()), ok=not bad,
                    detail=("not in Master Data: " + ", ".join(f"{v} x{n}" for v, n in bad.most_common(10))) if bad else "")
+    # a land's kebele is its kebele's name, as the registry keeps it; the P-code is the land's location
+    table = models.G2PRegisterLand.__tablename__
+    rows = conn.execute(text(f'SELECT land_kebele, geo_lowest_level_value_id, count(*) FROM {table} r WHERE {mine("r")} '
+                             'AND land_kebele IS NOT NULL GROUP BY 1, 2')).all()
+    wrong = sum(n for name, code, n in rows if (master.nodes.get(code) or {}).get("level_value_mnemonic") != name)
+    total = sum(n for _, _, n in rows)
+    checks.add("Master Data", "Land.land_kebele is the name of the land's kebele", total, total - wrong, ok=not wrong)
 
 
 def _code_checks(conn, models, master, checks):
