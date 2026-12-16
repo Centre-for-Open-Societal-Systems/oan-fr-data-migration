@@ -868,12 +868,19 @@ class Run:
                 try:
                     self.plan()
                     self.check_legacy_column()
-                    if self.writes and not self.args.finalize_only:
+                    if not self.args.finalize_only:  # a dry run too: its submissions name the form
                         from farmer_profile import load
+                        from farmer_profile import transform as T
                         try:
-                            load.check_intake_form(self.engine)
+                            form = load.check_intake_form(self.engine)
                         except load.SchemaMismatch as exc:
                             raise Fatal(str(exc)) from exc
+                        if form == T.MIGRATION_INTAKE_FORM_ID:
+                            self.log.info("draft farmers go to the intake form 'Farmer registration (Data Migration)'")
+                        else:
+                            self.log.warning("this registry has no intake form 'Farmer registration (Data Migration)': draft "
+                                             "farmers go to 'Farmer registration', which does not show the data migration "
+                                             "related fields")
                     if self.writes:
                         tracking.ensure(self.engine)
                         mode = "finalize" if self.args.finalize_only else "load"

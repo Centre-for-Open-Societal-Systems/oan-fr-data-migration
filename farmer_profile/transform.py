@@ -79,9 +79,14 @@ PLACEMENT = {
     "no_head": "farmers whose household has no one head in farmer profile: the household is not migrated",
     "no_head_not_migrated": "people who are not farmers, in such a household: not migrated",
 }
-# Gen2's Farmer ingestion intake form and the Farmer register it feeds (farmer-extension, register-metadata
-# g2p_intake_form_definitions.sql). load.check_intake_form confirms the target has them.
-INTAKE_FORM_ID = "a1a4d25a-1cd4-4356-abac-8782382649"
+# Gen2's farmer intake forms and the Farmer register they feed (farmer-extension, register-metadata
+# g2p_intake_form_definitions.sql): "Farmer registration (Data Migration)", the normal form with the data migration
+# related fields (legacy Farmer ID, ID statuses, PSUT, source DBs...) at the end (farmer-registry 112a5ba, 12 Dec 2026),
+# and the normal "Farmer registration", which does not show those fields: a registry from before has only that one.
+# load.check_intake_form picks the migration form when the registry has it and sets INTAKE_FORM_ID.
+MIGRATION_INTAKE_FORM_ID = "2435238a-43be-4547-87a1-711206444afd"
+FARMER_INTAKE_FORM_ID = "a1a4d25a-1cd4-4356-abac-8782382649"
+INTAKE_FORM_ID = MIGRATION_INTAKE_FORM_ID
 INTAKE_REGISTER_ID = "a1a4d25a-1cd4-4356-abac-985a0b3c6bcd"
 # Where the submission came from: another system's data, as Gen2 calls it
 SUBMISSION_SOURCE = "PARTNER"

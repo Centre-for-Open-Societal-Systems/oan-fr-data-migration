@@ -933,7 +933,9 @@ These are reported per record, so each can be revisited:
 - **Draft farmers go to Gen2's farmer intake form, not the register.** A farmer
   (a yes to "Are you a farmer?") whose state is draft (or empty), not disabled
   and not archived, is written as a submission of
-  the farmer intake form (`g2p_intake_form_submissions`, `draft_status` DRAFT,
+  the farmer intake form "Farmer registration (Data Migration)" (`farmer_migration_intake`: the normal form
+  with the data migration related fields at the end; a registry from before 12 Dec 2026 has only "Farmer
+  registration", and the run's log says so) (`g2p_intake_form_submissions`, `draft_status` DRAFT,
   `approval_status` PENDING, `submission_source` PARTNER, `application_reference`
   the Gen1 id, the same as the farmer's `legacy_id`), with their phones, lands, crops, livestock, farm inputs and
   membership answers in the form's tables. **A draft farmer has no Gen2 Farmer

@@ -60,12 +60,13 @@ def databases(models):
           dedup_threshold_score, completion_score_required, outgest_applicable, requires_registrant_authentication)
         VALUES ('r-f', 'Farmer', 'Farmers', '', 1, true, 'REGISTER', false, false, 0, false, false, false),
                ('r-h', 'Household', 'Households', '', 2, true, 'REGISTER', false, false, 0, false, false, false)""")
-    # the farmer intake form the draft farmers' submissions name (the registry's metadata brings it)
-    from farmer_profile.transform import INTAKE_FORM_ID, INTAKE_REGISTER_ID
+    # the farmer intake forms (the registry's metadata brings them): the normal one and the data migration one
+    from farmer_profile.transform import FARMER_INTAKE_FORM_ID, INTAKE_REGISTER_ID, MIGRATION_INTAKE_FORM_ID
     reg.cursor().execute(
         "INSERT INTO g2p_intake_form_definitions (form_id, register_id, form_mnemonic, form_description, "
         "number_of_verifications, used_only_in_ingestion_pipeline) VALUES (%s, %s, 'farmer_ingestion_intake', "
-        "'Farmer Ingestion Intake', 1, true)", (INTAKE_FORM_ID, INTAKE_REGISTER_ID))
+        "'Farmer registration', 1, true), (%s, %s, 'farmer_migration_intake', 'Farmer registration (Data Migration)', 1, true)",
+        (FARMER_INTAKE_FORM_ID, INTAKE_REGISTER_ID, MIGRATION_INTAKE_FORM_ID, INTAKE_REGISTER_ID))
     connect("gen1_test").cursor().execute((HERE / "gen1.sql").read_text())
     return {"TARGET_DSN": target, "SOURCE_DSN": f"{TEST_PG} dbname=gen1_test"}
 
