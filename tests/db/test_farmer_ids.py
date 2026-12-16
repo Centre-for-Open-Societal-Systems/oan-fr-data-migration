@@ -107,5 +107,15 @@ def test_completion_scores_queued_after_the_numbers(world):
         # again: nothing more
         assert world.migrate("--finalize-only")[0] == 0
         assert world.one("SELECT count(*) FROM g2p_completion_score_computation_queue") == 3
+        # what Gen2 does with fast workers: takes every row (PROCESSING), computes two, leaves the status PROCESSING
+        world.rows("UPDATE g2p_completion_score_computation_queue SET compute_status = 'PROCESSING', "
+                   "compute_processed_timestamp = now()::timestamp")
+        world.rows("INSERT INTO g2p_register_section_completion_score (id, register_id, internal_record_id, section_id, "
+                   "computed_section_completion_score, computed_timestamp) SELECT gen_random_uuid()::text, register_id, "
+                   "internal_record_id, section_id, 50, now()::timestamp FROM g2p_completion_score_computation_queue "
+                   "ORDER BY internal_record_id LIMIT 2")
+        world.health()
+        assert world.measured("Completion scores done")[:2] == (2, 3)
+        assert world.measured("Completion scores waiting")[:1] == (1,)
     finally:
         world.rows("UPDATE g2p_register_definitions SET completion_score_required = false")

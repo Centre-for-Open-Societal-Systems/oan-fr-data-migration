@@ -564,10 +564,20 @@ class Health:
             self.add(RUNS, metric, self.one("SELECT count(*) FROM migration.change WHERE action = %s", (action,)))
         self.numbers("farmer")
         self.numbers("household")
-        scores = dict(self.rows("SELECT q.compute_status, count(*) FROM g2p_completion_score_computation_queue q "
-                                "JOIN migration.migrated_record m ON m.gen2_id = q.internal_record_id GROUP BY 1"))
+        # done: COMPLETED, or taken by Gen2's workers (PROCESSING) and its section's score computed since. Gen2 leaves
+        # most rows PROCESSING after computing them when its workers are fast (test run 23, 16 Dec 2026: 15,506 of 15,804,
+        # every one computed), so the status alone would show them waiting for ever.
+        scores = dict(self.rows("""
+            SELECT CASE WHEN q.compute_status IN ('COMPLETED', 'FAILED') THEN q.compute_status
+                        WHEN q.compute_status = 'PROCESSING' AND EXISTS (
+                             SELECT 1 FROM g2p_register_section_completion_score s
+                              WHERE s.internal_record_id = q.internal_record_id AND s.section_id = q.section_id
+                                AND s.computed_timestamp >= q.compute_processed_timestamp - interval '1 minute') THEN 'COMPLETED'
+                        ELSE 'WAITING' END, count(*)
+              FROM g2p_completion_score_computation_queue q
+              JOIN migration.migrated_record m ON m.gen2_id = q.internal_record_id GROUP BY 1"""))
         self.add(RUNS, "Completion scores done", scores.get("COMPLETED", 0), sum(scores.values()))
-        self.add(RUNS, "Completion scores waiting", scores.get("PENDING", 0) + scores.get("PROCESSING", 0))
+        self.add(RUNS, "Completion scores waiting", scores.get("WAITING", 0))
         self.zero(RUNS, "Completion scores failed", scores.get("FAILED", 0))
 
     def numbers(self, kind):

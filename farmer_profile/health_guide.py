@@ -139,8 +139,9 @@ GUIDE = {
     "Household numbers not queued": ("These households have no number, and Gen2 has not been asked for one.", "Run migrate --finalize-only."),
     "Household numbers failed": ("Gen2 tried to give these households a number and gave up. Gen2 shows TEMP-...", _REGISTRY),
     "Completion scores done": (
-        "Gen2 calculates how much of each farmer's form is filled in, section by section. This is how many sections are done.", ""),
-    "Completion scores waiting": ("These sections are waiting for Gen2 to calculate their score.", _WORKER),
+        "Gen2 calculates how much of each farmer's form is filled in, section by section. This is how many sections are done: "
+        "their score is computed, whatever status Gen2 left on the queue row (it often stays PROCESSING).", ""),
+    "Completion scores waiting": ("These sections are waiting for Gen2 to calculate their score (no score computed yet).", _WORKER),
     "Completion scores failed": ("Gen2 tried to calculate these scores and gave up.", _REGISTRY),
     # -- Quality
     "Values matching Gen1 (verify)": (

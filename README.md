@@ -142,9 +142,9 @@ SELECT pid, application_name, state, wait_event_type, pg_blocking_pids(pid), lef
 | 6 | Check the load | `verify.py`, then `health.py` | `verify.py` exits 0, and `health-report.xlsx` has nothing red (see `docs/quality-assessment/reading-the-reports.md`) |
 | 6a | Link the files | Documents and land certificates: `map_documents.py plan`, resolve what it lists, `apply`, `fix-types`, `validate`. Farmer photos: `photos_to_garage.py link --run out/photos-<date-time> --dry-run`, then without `--dry-run`, then `verify --run ...`. The two don't depend on each other | `validate` and `verify` exit 0. `link` exits 0 too, or exits 1 only for farmers that are not to be migrated. Then `map_documents.py evidence <FR id>` for the sample farmer |
 | 7 | Record history | `history.py plan`, `history.py apply`, `history.py validate` | `validate` exits 0, and `left-out.csv` is read (see [Record history](#record-history)) |
-| 8 | Start the allocation again | For a large load, first raise the speed: round size 1,000 and 4 Celery worker pods (on production in the registry's Helm release, elsewhere `deploy/numbering-window.sh <namespace> raise`; see [`docs/production-run.md`](docs/production-run.md)); then `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | Every request in `g2p_functional_id_generation_queue` is `COMPLETED`: each farmer has a Gen2 Farmer ID (`FR-` and 10 digits), each household its number (`HH-`). About 2 hours for production with these settings |
-| 8b | Queue the completion scores | `migrate.py --finalize-only` | Exit code 0. Only the scores are queued: a record with its number is not queued again. Gen2 can open to staff; the scores are computed while it is used, about 1.5 days for production |
-| 9 | Check again | `health.py`, once the queues are empty | Nothing red. Run health shows the numbers given out and the scores computed. Then put the speed settings back (`deploy/numbering-window.sh <namespace> restore`, or the Helm override removed) |
+| 8 | Start the allocation again | For a large load, first raise the speed: round size 1,000 and 4 Celery worker pods (on production in the registry's Helm release, elsewhere `deploy/numbering-window.sh <namespace> raise`; see [`docs/production-run.md`](docs/production-run.md)); then `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | No farmer or household has a `TEMP-` placeholder left: each farmer has a Gen2 Farmer ID (`FR-` and 10 digits), each household its number (`HH-`). Don't wait for the queue's status: Gen2 leaves many requests `PROCESSING` after giving the number. About an hour for production with these settings |
+| 8b | Queue the completion scores | `migrate.py --finalize-only` | Exit code 0. Only the scores are queued: a record with its number is not queued again. Gen2 can open to staff; the scores are computed while it is used, about 15 hours for production |
+| 9 | Check again | `health.py`, once no score row is `PENDING` and "Completion scores waiting" is 0 (it counts the scores computed, not the status Gen2 leaves) | Nothing red. Run health shows the numbers given out and the scores computed. Then put the speed settings back (`deploy/numbering-window.sh <namespace> restore`, or the Helm override removed) |
 
 Steps 3 to 8 are one window: while allocation is paused, farmers and households
 have a `TEMP-` placeholder in Gen2. There are no steps 2 and 4 any more (the Farmer ID
@@ -385,14 +385,18 @@ options):
 | Celery worker pods (Helm: `registry.celeryWorker.replicaCount`), 4 processes each | 1 | 4 |
 | Celery beat pods (`registry.celeryBeat.replicaCount`) | 1 | 1, always |
 
-With these, production's numbers take about 2 hours and its completion scores
-about 1.5 days, queued after the numbers (step 8b). On production the registry
+With these, production's numbers take about an hour and its completion scores
+about 15 hours, queued after the numbers (step 8b). On production the registry
 team sets them in its Helm release; on the test registry or staging,
 `deploy/numbering-window.sh <namespace> raise 1000 4` and `restore`. The ID
 generator's pool (refilled 5,000 at a time) keeps up without a change.
 
-Watch the queue with
-`SELECT id_allocation_status, count(*) FROM g2p_functional_id_generation_queue GROUP BY 1;`.
+Watch the numbers with
+`SELECT (SELECT count(*) FROM g2p_register_farmers WHERE functional_record_id LIKE 'TEMP-%') + (SELECT count(*) FROM g2p_register_households WHERE functional_record_id LIKE 'TEMP-%');`
+(0 when every record has its number) and the requests with
+`SELECT id_allocation_status, count(*) FROM g2p_functional_id_generation_queue GROUP BY 1;`. Gen2 leaves many
+requests `PROCESSING` after giving the number (test run 23: 611 of 757): the placeholders, not the status, say when
+it is done.
 A request that failed 5 times is `FAILED`: fix the cause, then set it back with
 `UPDATE g2p_functional_id_generation_queue SET id_allocation_status = 'PENDING', id_allocation_no_of_attempts = 0 WHERE id_allocation_status = 'FAILED';`.
 
