@@ -997,8 +997,9 @@ row id").
   registry has them, a farmer gets the status, description and expiry date of the
   FAN, the FIN and the RID as Gen1 has them, Fayda's answer, the Gen1 Farmer ID
   (`legacy_farmer_id`, a draft's too), the source databases and the orphan flag,
-  and a phone gets the date it was collected. Not filled: the NRLAIS check, which Gen2's
-  Land API service sets, and the enrichment, which farmer profile does not have.
+  and a phone gets the date it was collected; a land gets its NRLAIS status and check
+  time when Gen1 has NRLAIS's answer (found or not found). Not filled: the enrichment,
+  which farmer profile does not have.
 - **Data consent.** Every migrated farmer's data consent (`consent_form`) is yes, in the
   register and in the farmer intake form (decided 14 Dec 2026): they consented when farmer
   profile registered them.
