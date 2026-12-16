@@ -134,17 +134,21 @@ def merge(several) -> Prepared:
     return out
 
 
-def check_intake_form(engine):
-    """The farmer intake form the draft farmers' submissions name must be in the registry: raises
-    SchemaMismatch when it is not (the registry's metadata is not loaded, or is another version)."""
-    from .transform import INTAKE_FORM_ID, INTAKE_REGISTER_ID
+def check_intake_form(engine) -> str:
+    """The farmer intake form the draft farmers' submissions go to, and sets transform.INTAKE_FORM_ID to it:
+    "Farmer registration (Data Migration)" when the registry has it, else the normal "Farmer registration" (a registry
+    from before 12 Dec 2026). Raises SchemaMismatch when it has neither (its metadata is not loaded, or another version)."""
+    from . import transform as T
     with engine.connect() as conn:
-        found = conn.exec_driver_sql(
-            "SELECT 1 FROM g2p_intake_form_definitions WHERE form_id = %s AND register_id = %s",
-            (INTAKE_FORM_ID, INTAKE_REGISTER_ID)).first()
-    if not found:
-        raise SchemaMismatch(f"the registry has no intake form {INTAKE_FORM_ID} for register {INTAKE_REGISTER_ID}: "
-                             "the draft farmers have nowhere to go")
+        have = {r[0] for r in conn.exec_driver_sql(
+            "SELECT form_id FROM g2p_intake_form_definitions WHERE register_id = %s AND form_id IN (%s, %s)",
+            (T.INTAKE_REGISTER_ID, T.MIGRATION_INTAKE_FORM_ID, T.FARMER_INTAKE_FORM_ID)).all()}
+    for form in (T.MIGRATION_INTAKE_FORM_ID, T.FARMER_INTAKE_FORM_ID):
+        if form in have:
+            T.INTAKE_FORM_ID = form
+            return form
+    raise SchemaMismatch(f"the registry has no farmer intake form ({T.MIGRATION_INTAKE_FORM_ID} or {T.FARMER_INTAKE_FORM_ID}) "
+                         f"for register {T.INTAKE_REGISTER_ID}: the draft farmers have nowhere to go")
 
 
 def existing_ids(engine, prepared: Prepared) -> set:

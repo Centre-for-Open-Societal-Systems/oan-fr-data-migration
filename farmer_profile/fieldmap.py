@@ -84,7 +84,7 @@ res.partner | registration_date | M | Farmer.registration_date, HouseholdMember.
 res.partner | partner_latitude | M | Farmer.latitude |
 res.partner | partner_longitude | M | Farmer.longitude |
 res.partner | id | M | Farmer.legacy_id, Household.legacy_id | the Gen1 row id as text (a household's is the Gen1 household's); a household made for a farmer in no household has none; members have no such field
-res.partner | farmer_id | M | Farmer.legacy_farmer_id | in legacy_farmer_id only, as it is (a draft's as well), spaces around it left out; the Gen2 Farmer ID (functional_record_id) is left empty: Gen2 gives it later, and the migration asks for none
+res.partner | farmer_id | M | Farmer.legacy_farmer_id | in legacy_farmer_id only, as it is (a draft's as well), spaces around it left out; the Gen2 Farmer ID (functional_record_id) is Gen2's: the migration queues every farmer, and Gen2's ID worker gives it
 res.partner | state | M | Farmer.legacy_state, Farmer.record_status | kept in legacy_state; approved or update_requested: ACTIVE; rejected: in Gen2's farmer intake form as a submission it rejected (FINAL, REJECTED, by whom and when farmer profile rejected it; decided 10 Dec 2026); draft (or empty): the farmer is not in the register but in Gen2's farmer intake form (a submission kept as a draft, record_status ACTIVE there); a household takes no state of its own from Gen1: ACTIVE when any of its farmers is live or draft; a household of drafts only is in its head's submission (held back when Gen1 does not say who the head is)
 res.partner | rejection_reason | M | | for a rejected farmer: in the remarks of its farmer intake form submission (decided 10 Dec 2026)
 res.partner | disabled | M | Farmer.record_status, Household.record_status | a disabled farmer or household is INACTIVE
@@ -101,7 +101,7 @@ res.partner | hh_income_type | M | Farmer.income_sources, Farmer.source_of_incom
 res.partner | additional_g2p_info | M | Farmer.source_of_income_other, Farmer.other_woreda, Farmer.other_kebele, Farmer.other_language, Farmer.region_name, Farmer.zone_name | the free-text 'Other' answers, by question (case, spaces and punctuation ignored): income to source_of_income_other, woreda, kebele and primary language to other_*, region and zone to the names Gen1 left empty; the typed cooperative and union names go to MembershipDetails.primary_cooperative_name and cooperative_union_name when the list answer is 'Other' (see primary_cooperatives); beside any other list answer they are reported, dropped; the land kebele reported, dropped (no Gen2 column yet); a value that is not a JSON object reported, dropped
 res.partner | enumerator_id | M | Farmer.enumerator_name, Farmer.enumerator_user_id, Farmer.data_collection_date | see g2p.enumerator
 res.partner | eid | N | | enumerator_user_id comes from the enumerator record
-res.partner | size_of_family | M | Household.size_of_group | the head's answer; empty: the members counted
+res.partner | size_of_family | M | Household.size_of_group | the head's answer, as it is; empty stays empty (nothing counted)
 res.partner | number_of_children_in_family | M | Household.number_of_children | the head's answer
 res.partner | number_of_males_in_family | M | Household.number_of_male_members | the head's answer
 res.partner | number_of_females_in_family | M | Household.number_of_female_members | the head's answer
@@ -155,7 +155,7 @@ res.partner | income | N | |
 res.partner | district | N | |
 res.partner | addl_name | N | |
 res.partner | birth_place | N | |
-res.partner | birthdate_not_exact | N | |
+res.partner | birthdate_not_exact | M | Farmer.knows_exact_birth_date | the other way round (approximate: no); no birth date: empty; where the registry has the column
 res.partner | tags_ids | N | |
 res.partner | unique_id | N | |
 res.partner | related_1_ids | N | | relationships between registrants
@@ -210,7 +210,7 @@ res.partner | consent_request_ids | W | | consent management
 
 g2p.group.membership | group | M | HouseholdMember.link_internal_record_id, Farmer.link_internal_record_id | the household
 g2p.group.membership | individual | M | HouseholdMember.first_name | the member's names and details come from the farmer
-g2p.group.membership | kind | M | HouseholdMember.relationship_to_the_head, HouseholdMember.is_head | Gen1's kind as it is (Head, Wife - Head, Husband - Head, Son, Daughter, Other): the ETH-OAN codes since openg2p-data PR 94
+g2p.group.membership | kind | M | HouseholdMember.relationship_to_the_head, HouseholdMember.is_head, Farmer.relationship_to_head | Gen1's kind as it is (Head, Wife - Head, Husband - Head, Son, Daughter, Other): the ETH-OAN codes since openg2p-data PR 94
 g2p.group.membership | is_ended | M | | ended memberships are not migrated
 g2p.group.membership | status | N | |
 g2p.group.membership | start_date | N | |
@@ -250,12 +250,14 @@ g2p.land.information | current_land_use | M | Land.current_land_use | open text,
 g2p.land.information | soil_fertility | M | Land.soil_fertility | open text, kept as it is (codes.OPEN_TEXT)
 g2p.land.information | means_of_acquisition | M | Land.means_of_acquisition | open text, kept as it is (codes.OPEN_TEXT)
 g2p.land.information | remark | M | Land.remark |
-g2p.land.information | land_kebele | M | Land.land_kebele, Land.geo_lowest_level_value_id, Land.geo_code_hierarchy_json | P-code; the land's location from it, else (no kebele, or none in Master Data) its farmer's location
+g2p.land.information | land_kebele | M | Land.land_kebele, Land.geo_lowest_level_value_id, Land.geo_code_hierarchy_json | land_kebele: the kebele's name in Master Data, as the registry keeps it; its P-code is the land's location (geo_lowest_level_value_id), else (no kebele, or none in Master Data) its farmer's location
 g2p.land.information | land_certificate | Y | Land.certificate_storage_id | a file: a separate step with the documents
 g2p.land.information | create_date | M | Land.created_at |
 g2p.land.information | create_uid | M | Land.created_by | the user's login
 g2p.land.information | write_date | M | Land.last_approved_at |
-g2p.land.information | integration_status | T | |
+g2p.land.information | integration_status | M | Land.nrlais_status | Gen1's valid / invalid, only where NRLAIS answered found or not_found; otherwise empty, for Gen2's Land API service to check again
+g2p.land.information | api_response_status | M | Land.nrlais_response | NRLAIS's answer as open text, as it is; reported while the registry has no column for it
+g2p.land.information | api_last_attempted_at | M | Land.nrlais_checked_at | with nrlais_status
 g2p.land.information | reviewed_by | W | | farmer review
 g2p.land.information | is_reviewed | W | | farmer review
 g2p.land.information | reviewed_on | W | | farmer review
@@ -358,17 +360,23 @@ NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "oth
          ("Farmer", "foundational_id_description"), ("Farmer", "fin_status"), ("Farmer", "fin_description"),
          ("Farmer", "fin_expiry_date"), ("Farmer", "rid_status"), ("Farmer", "rid_description"),
          ("Farmer", "rid_expiry_date"), ("Farmer", "legacy_farmer_id"), ("HouseholdMember", "fin"),
+         # farmer-registry 1.0.6 (15 Dec 2026): a farmer who is not the head, how they are related to them
+         ("Farmer", "relationship_to_head"), ("Farmer", "knows_exact_birth_date"),
+         # NRLAIS on a land (1.0.6: nrlais_status, nrlais_checked_at); nrlais_response: no registry has it yet
+         ("Land", "nrlais_status"), ("Land", "nrlais_checked_at"), ("Land", "nrlais_response"),
          ("Farmer", "import_sources"), ("Farmer", "is_orphan"), ("FarmerPhone", "date_collected")}
 
 TARGET = {
-    ("Farmer", "functional_record_id"): (AFTER, "left empty: Gen2 gives the Farmer ID later, and the migration asks for none. "
-                                                "farmer profile's farmer_id is in legacy_farmer_id"),
+    ("Farmer", "functional_record_id"): (AFTER, "the registry's ID worker allocates it (FR- and 10 digits) from the queue the "
+                                                "migration fills at the end; farmer profile's farmer_id is in legacy_farmer_id"),
     ("Household", "functional_record_id"): (AFTER, "the registry's ID worker allocates it from the queue the "
                                                    "migration fills at the end"),
     # Set by gen1-photos-to-garage's link step, after the load. AFTER keeps a later run of this
     # migration from writing over it (delta.plan leaves AFTER columns as the registry has them).
     ("Farmer", "record_image_document_id"): (AFTER, "the photo's Gen2 document, set by gen1-photos-to-garage "
                                                     "(link) after the load; empty for a farmer with no Gen2 photo"),
+    ("Farmer", "consent_form"): (DERIVED, "yes for every migrated farmer (decided 14 Dec 2026): they consented when farmer "
+                                         "profile registered them"),
     ("Farmer", "birth_date_ec"): (DERIVED, "birth_date in the Ethiopian calendar"),
     ("Farmer", "national_id_masked"): (DERIVED, "twelve * and the last four digits of foundational_id"),
     ("HouseholdMember", "birth_date_ec"): (DERIVED, "birth_date in the Ethiopian calendar"),

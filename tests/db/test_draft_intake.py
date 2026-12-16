@@ -12,6 +12,24 @@ def register(world, table, where="true"):
     return world.one(f"SELECT count(*) FROM g2p_register_{table} WHERE {where}")
 
 
+def test_a_registry_without_the_data_migration_form_gets_the_normal_one(world):
+    """A registry from before 12 Dec 2026 has only "Farmer registration": the drafts go there, and the log says so."""
+    from farmer_profile.transform import FARMER_INTAKE_FORM_ID, MIGRATION_INTAKE_FORM_ID
+    saved = world.rows("SELECT form_id, register_id, form_mnemonic, form_description, number_of_verifications, "
+                       "used_only_in_ingestion_pipeline FROM g2p_intake_form_definitions WHERE form_id = %s", MIGRATION_INTAKE_FORM_ID)
+    world.rows("DELETE FROM g2p_intake_form_definitions WHERE form_id = %s", MIGRATION_INTAKE_FORM_ID)
+    try:
+        world.farmers(1)
+        world.source("UPDATE res_partner SET state = 'draft' WHERE id = 1")
+        code, out = world.migrate()
+        assert code == 0, out[-3000:]
+        assert world.one("SELECT DISTINCT form_id FROM g2p_intake_form_submissions") == FARMER_INTAKE_FORM_ID
+        assert "has no intake form 'Farmer registration (Data Migration)'" in out
+    finally:
+        world.rows("INSERT INTO g2p_intake_form_definitions (form_id, register_id, form_mnemonic, form_description, "
+                   "number_of_verifications, used_only_in_ingestion_pipeline) VALUES (%s, %s, %s, %s, %s, %s)", *saved[0])
+
+
 def start(world):
     """Farmer 1 a draft, alone, with a Farmer ID; 2 and 3 approved in household 9001 with farmer 4, a draft."""
     world.farmers(4)
@@ -33,6 +51,12 @@ def test_a_draft_farmer_is_a_submission_without_a_farmer_id(world):
                      "g2p_intake_form_submissions s JOIN g2p_intake_form_farmers f USING (submission_id) "
                      "WHERE f.first_name = 'Abebe1'")[0]
     assert row == ("DRAFT", "PENDING", "PARTNER", application_reference(1))
+    # in the intake form for migrated records, which shows the data migration related fields
+    from farmer_profile.transform import MIGRATION_INTAKE_FORM_ID
+    assert world.one("SELECT DISTINCT form_id FROM g2p_intake_form_submissions") == MIGRATION_INTAKE_FORM_ID
+    # the application reference is the Gen1 id, as the farmer's legacy_id is
+    assert world.one("SELECT s.application_reference = f.legacy_id AND f.legacy_id = '1' FROM g2p_intake_form_submissions s "
+                     "JOIN g2p_intake_form_farmers f USING (submission_id) WHERE f.first_name = 'Abebe1'") is True
     assert world.one("SELECT submission_id FROM g2p_intake_form_farmers WHERE first_name = 'Abebe1'") == submission_id(1)
     assert world.one("SELECT functional_record_id FROM g2p_intake_form_farmers WHERE first_name = 'Abebe1'") is None
     # the farmer alone brings the household of one into the submission; farmer 4 links to the household in the register

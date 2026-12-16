@@ -9,8 +9,8 @@
   check agrees with it.
 - The registry on its own: links resolve, one head per household, coded
   values are in their code lists, locations carry a hierarchy, the registry's
-  hooks ran, functional ids are there or queued (not a farmer's Farmer ID:
-  Gen2 gives it later), and Fayda IDs are FANs (16
+  hooks ran, functional ids are there or queued (Farmer IDs and household
+  numbers alike), and Fayda IDs are FANs (16
   digits), masked as the registry masks them.
 
 A record is the migration's when migration.migrated_record has it (tracking.mine):
@@ -24,7 +24,6 @@ from datetime import date, datetime
 from sqlalchemy import select, text
 
 from . import fieldmap as F
-from .finalize import NO_NUMBER_REQUESTS
 from .tracking import mine
 from .codes import COMMODITY_ALIASES, yes_no
 from .delta import HIDDEN, REDACTED, REMOVED_REASON
@@ -425,15 +424,10 @@ def registry_checks(conn, models, master, checks):
                    detail=f"{n} without one (no P-code for any level: see the migration's issues)" if n else "")
         waiting_alone = f"""(r.functional_record_id LIKE 'TEMP-%%' AND NOT EXISTS (SELECT 1 FROM g2p_functional_id_generation_queue q
                          WHERE q.internal_record_id = r.internal_record_id))"""
-        if reg in NO_NUMBER_REQUESTS:
-            # a farmer's Farmer ID is Gen2's to give, later: the migration leaves it empty and asks for none
-            n = one(f"SELECT count(*) FROM {t(reg)} r WHERE {mine('r')} AND {waiting_alone}")
-            checks.add("Registry", f"{reg}: no placeholder id without its request", 0, n)
-        else:
-            n = one(f"""SELECT count(*) FROM {t(reg)} r WHERE {mine('r')} AND (r.functional_record_id IS NULL
-                        OR {waiting_alone})""")
-            checks.add("Registry", f"{reg}: a functional id, or one queued", 0, n,
-                       detail="run migrate.py --finalize-only to queue them" if n else "")
+        n = one(f"""SELECT count(*) FROM {t(reg)} r WHERE {mine('r')} AND (r.functional_record_id IS NULL
+                    OR {waiting_alone})""")
+        checks.add("Registry", f"{reg}: a functional id, or one queued", 0, n,
+                   detail="run migrate.py --finalize-only to queue them" if n else "")
         n = one(f"""SELECT count(*) FROM {t(reg)} r JOIN g2p_functional_id_generation_queue q
                     ON q.internal_record_id = r.internal_record_id
                     WHERE {mine('r')} AND q.id_allocation_status = 'FAILED'""")
@@ -459,7 +453,7 @@ def registry_checks(conn, models, master, checks):
 def _location_checks(conn, models, master, checks):
     """Every location the migration wrote is one Master Data has."""
     for register, column in (("Farmer", "geo_lowest_level_value_id"), ("Household", "geo_lowest_level_value_id"),
-                             ("Land", "land_kebele")):
+                             ("Land", "geo_lowest_level_value_id")):
         table = getattr(models, f"G2PRegister{register}").__tablename__
         bad, total = collections.Counter(), 0
         for value, n in conn.execute(text(f'SELECT "{column}", count(*) FROM {table} r WHERE {mine("r")} '
@@ -470,6 +464,13 @@ def _location_checks(conn, models, master, checks):
         checks.add("Master Data", f"{register}.{column} is a location in Master Data", total,
                    total - sum(bad.values()), ok=not bad,
                    detail=("not in Master Data: " + ", ".join(f"{v} x{n}" for v, n in bad.most_common(10))) if bad else "")
+    # a land's kebele is its kebele's name, as the registry keeps it; the P-code is the land's location
+    table = models.G2PRegisterLand.__tablename__
+    rows = conn.execute(text(f'SELECT land_kebele, geo_lowest_level_value_id, count(*) FROM {table} r WHERE {mine("r")} '
+                             'AND land_kebele IS NOT NULL GROUP BY 1, 2')).all()
+    wrong = sum(n for name, code, n in rows if (master.nodes.get(code) or {}).get("level_value_mnemonic") != name)
+    total = sum(n for _, _, n in rows)
+    checks.add("Master Data", "Land.land_kebele is the name of the land's kebele", total, total - wrong, ok=not wrong)
 
 
 def _code_checks(conn, models, master, checks):

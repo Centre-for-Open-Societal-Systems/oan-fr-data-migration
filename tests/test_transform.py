@@ -17,7 +17,7 @@ def transformer(models, pack_root):
 def farmer(id_, **kw):
     row = dict.fromkeys(
         "given_name family_name gf_name_eng first_name_amh family_name_amh gf_name_amh first_name_other "
-        "family_name_other gf_name_other gender birthdate age_int martial_status education is_disabled farming_type "
+        "family_name_other gf_name_other gender birthdate birthdate_not_exact age_int martial_status education is_disabled farming_type "
         "has_personal_phone has_national_id hh_is_household_head is_psnp_user email registration_date partner_latitude "
         "partner_longitude farmer_id state rejection_reason odk_instance_id is_duplicated size_of_family "
         "number_of_children_in_family number_of_males_in_family number_of_females_in_family "
@@ -57,6 +57,62 @@ def test_farmer_alone_gets_a_household_and_names(transformer):
     assert len(out.households) == 1 and out.members[0]["is_head"] and out.members[0]["relationship_to_the_head"] == "Head"
     assert f["link_internal_record_id"] == out.households[0]["internal_record_id"]
     assert any(i.field == "household" for i in out.issues)
+
+
+def test_a_farmer_who_is_not_the_head_has_their_relationship_on_the_farmer_record(transformer):
+    """The same Gen1 kind as on their household member record; the head has none (a registry without the column:
+    left out)."""
+    out = transformer(data(
+        [farmer(1), farmer(2, hh_is_household_head="no")], households=[{"id": 900}],
+        memberships=[{"id": 11, "household_id": 900, "farmer_id": 1, "kinds": "Head"},
+                     {"id": 12, "household_id": 900, "farmer_id": 2, "kinds": "Wife - Head"}]))
+    from farmer_profile.transform import record_id
+    head = next(f for f in out.farmers if f["internal_record_id"] == record_id("farmer", 1))
+    wife = next(f for f in out.farmers if f["internal_record_id"] == record_id("farmer", 2))
+    wife_member = next(m for m in out.members if m["internal_record_id"] == record_id("member", 12))
+    if transformer.has_column("Farmer", "relationship_to_head"):
+        assert head["relationship_to_head"] is None
+        assert wife["relationship_to_head"] == wife_member["relationship_to_the_head"] and wife["relationship_to_head"]
+    else:
+        assert "relationship_to_head" not in wife
+
+
+def test_nrlais_as_the_land_api_answered_gen1(transformer):
+    """The answer as open text (reported while the registry has no column); the status and time only where NRLAIS
+    found the land or said it has none."""
+    t = datetime(2026, 11, 20, 8, 0)
+    out = transformer(data([farmer(1)], lands=[
+        land(1, 1, api_response_status="found", integration_status="valid", api_last_attempted_at=t),
+        land(2, 1, api_response_status="not_found", integration_status="invalid", api_last_attempted_at=t),
+        land(3, 1, api_response_status="api_error", integration_status="invalid", api_last_attempted_at=t),
+        land(4, 1, integration_status="invalid")]))
+    rows = {l["land_id"]: l for l in out.lands}
+    if transformer.has_column("Land", "nrlais_status"):
+        assert [(rows[k]["nrlais_status"], rows[k]["nrlais_checked_at"]) for k in ("L1", "L2", "L3", "L4")] == \
+            [("valid", t), ("invalid", t), (None, None), (None, None)]
+    if transformer.has_column("Land", "nrlais_response"):
+        assert rows["L1"]["nrlais_response"] == "found" and rows["L4"].get("nrlais_response") is None
+    else:
+        left = sorted((i.odoo_id, i.value) for i in out.issues if i.field == "api_response_status")
+        assert left == [(1, "found"), (2, "not_found"), (3, "api_error")]
+
+
+def test_knows_exact_birth_date_is_approximate_birthdate_the_other_way_round(transformer):
+    out = transformer(data([farmer(1, birthdate_not_exact=True), farmer(2, birthdate_not_exact=False),
+                            farmer(3, birthdate=None, hh_is_household_head="no")]))
+    if transformer.has_column("Farmer", "knows_exact_birth_date"):
+        from farmer_profile.transform import record_id
+        got = {f["internal_record_id"]: f["knows_exact_birth_date"] for f in out.farmers}
+        assert [got[record_id("farmer", i)] for i in (1, 2, 3)] == [False, True, None]
+
+
+def test_household_size_is_the_heads_answer_never_counted(transformer):
+    """Gen1's answers as they are: no answer stays empty, whatever the number of members."""
+    out = transformer(data([farmer(1)]))
+    assert out.households[0]["size_of_group"] is None
+    out = transformer(data([farmer(1, size_of_family=6, number_of_males_in_family=3, number_of_females_in_family=3)]))
+    h = out.households[0]
+    assert (h["size_of_group"], h["number_of_male_members"], h["number_of_female_members"]) == (6, 3, 3)
 
 
 def test_names_in_amharic_and_in_the_farmers_language_are_both_kept(transformer):
@@ -235,6 +291,7 @@ def land(id_, partner, **kw):
     row = dict(id=id_, partner_id=partner, land_id=f"L{id_}", ownership_type="owner", total_land_area=1.5,
                certficate_provided=None, has_certificate=False, year_of_acquisition=None, polygon_data=None, current_land_use=None,
                soil_fertility=None, means_of_acquisition=None, remark=None, kebele_code=None, creator=None,
+               integration_status=None, api_response_status=None, api_last_attempted_at=None,
                create_date=datetime(2025, 1, 1), write_date=datetime(2025, 1, 1))
     row.update(kw)
     return row
@@ -260,7 +317,10 @@ def test_land_location_is_its_own_kebele_else_its_farmers(transformer):
         land(1, 1, kebele_code=home), land(2, 1, kebele_code=other), land(3, 1), land(4, 1, kebele_code="999999999999")]))
     f = out.farmers[0]
     assert [l["geo_lowest_level_value_id"] for l in out.lands] == [pcode(home), pcode(other), pcode(home), pcode(home)]
-    assert [l["land_kebele"] for l in out.lands] == [pcode(home), pcode(other), None, None]
+    # the kebele's name, as the registry keeps it (its P-code is the land's location above)
+    name = lambda code: transformer.geo.nodes[pcode(code)]["level_value_mnemonic"]  # noqa: E731
+    assert [l["land_kebele"] for l in out.lands] == [name(home), name(other), None, None]
+    assert name(home) and name(home) != pcode(home)  # the name, not the P-code (a kebele's name may be a number)
     assert out.lands[1]["geo_code_hierarchy_json"] == transformer.geo.hierarchy(pcode(other))
     assert out.lands[2]["geo_code_hierarchy_json"] == out.lands[3]["geo_code_hierarchy_json"] == f["geo_code_hierarchy_json"]
     assert [(i.odoo_id, i.field) for i in out.issues if i.entity == "land"] == [(4, "land_kebele")]
@@ -1118,3 +1178,10 @@ def test_the_fingerprint_counts_is_duplicated_only_when_it_is_set():
     assert source.changed_parts(unset, source.fingerprint({"farmers": [{**base, "is_duplicated": True}]})) == ["farmers"]
     assert source.changed_parts(source.fingerprint({"farmers": [{**base, "is_duplicated": False}]}),
                                 source.fingerprint({"farmers": [{**base, "is_duplicated": True}]})) == ["farmers"]
+
+
+def test_every_farmer_has_given_consent(transformer):
+    """Decided 14 Dec 2026: every migrated farmer's data consent (consent_form) is yes, in the register and the intake form."""
+    out = transformer(data([farmer(1, state="approved"), farmer(2, state="draft"), farmer(3, state="rejected")]))
+    assert [f["consent_form"] for f in out.farmers] == [True]
+    assert [f["consent_form"] for f in out.intake["Farmer"]] == [True, True]

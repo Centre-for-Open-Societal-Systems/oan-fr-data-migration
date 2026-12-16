@@ -120,9 +120,11 @@ def test_certificate_provided_follows_the_file_and_a_rerun_keeps_it(world):
 
 def test_what_the_registry_fills_is_kept(world):
     start(world)
-    # the migration gives no Farmer ID; the registry gives this one later
-    assert world.one("SELECT functional_record_id FROM g2p_register_farmers WHERE first_name = 'Abebe10'") is None
+    # the migration queues the farmer for a Farmer ID; the registry's worker gives it, and the request is done
+    assert world.one("SELECT functional_record_id FROM g2p_register_farmers WHERE first_name = 'Abebe10'").startswith("TEMP-")
     world.rows("UPDATE g2p_register_farmers SET functional_record_id = 'FR-77' WHERE first_name = 'Abebe10'")
+    world.rows("UPDATE g2p_functional_id_generation_queue SET id_allocation_status = 'COMPLETED' WHERE internal_record_id = "
+               "(SELECT internal_record_id FROM g2p_register_farmers WHERE first_name = 'Abebe10')")
     world.source("UPDATE res_partner SET given_name = 'X' WHERE id = 10")
     world.migrate()
     assert world.one("SELECT functional_record_id FROM g2p_register_farmers WHERE first_name = 'X'") == "FR-77"

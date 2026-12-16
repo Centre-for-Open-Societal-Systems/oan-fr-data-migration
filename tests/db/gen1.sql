@@ -22,7 +22,7 @@ CREATE TABLE res_partner (
   is_group boolean DEFAULT false, kind integer,
   given_name varchar, family_name varchar, gf_name_eng varchar, first_name_amh varchar, family_name_amh varchar,
   gf_name_amh varchar, first_name_other varchar, family_name_other varchar, gf_name_other varchar, gender varchar,
-  birthdate date, age_int integer, martial_status varchar, education varchar, is_disabled varchar, farming_type varchar,
+  birthdate date, birthdate_not_exact boolean, age_int integer, martial_status varchar, education varchar, is_disabled varchar, farming_type varchar,
   has_personal_phone varchar, has_national_id varchar, hh_is_household_head varchar, is_psnp_user boolean, email varchar,
   registration_date date, partner_latitude numeric, partner_longitude numeric, farmer_id varchar, unique_id varchar, state varchar DEFAULT 'approved',
   rejection_reason text, odk_instance_id varchar, is_duplicated boolean, size_of_family integer, number_of_children_in_family integer,
@@ -67,6 +67,7 @@ CREATE TABLE g2p_phone_number (id integer PRIMARY KEY, partner_id integer, phone
 CREATE TABLE g2p_land_information (id integer PRIMARY KEY, partner_id integer, land_id varchar, ownership_type varchar,
   total_land_area numeric, certficate_provided boolean, land_certificate integer, year_of_acquisition date, polygon_data text,
   current_land_use text, soil_fertility text, means_of_acquisition text, remark varchar, land_kebele integer,
+  integration_status varchar, api_response_status varchar, api_last_attempted_at timestamp,
   create_uid integer, create_date timestamp DEFAULT '2025-01-01', write_date timestamp DEFAULT '2025-01-01');
 CREATE TABLE g2p_crop (id integer PRIMARY KEY, name varchar);
 CREATE TABLE g2p_season (id integer PRIMARY KEY, name varchar);

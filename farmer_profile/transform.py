@@ -53,8 +53,8 @@ DRAFT_STATE = "draft"
 REJECTED_STATE = "rejected"
 # What becomes of a farmer's Farmer ID, in the order the summary lists them
 ID_KINDS = {
-    "legacy": "farmers in the register whose Gen1 Farmer ID is kept in legacy_farmer_id (their Gen2 Farmer ID is left "
-              "empty: Gen2 gives it later)",
+    "legacy": "farmers in the register whose Gen1 Farmer ID is kept in legacy_farmer_id (their Gen2 Farmer ID comes "
+              "from Gen2's ID worker: queued at the end of the load)",
     "none": "farmers in the register with no Gen1 Farmer ID",
     "draft_legacy": "draft farmers whose Gen1 Farmer ID is kept in legacy_farmer_id of their submission",
     "draft_none": "draft farmers with no Gen1 Farmer ID",
@@ -79,9 +79,14 @@ PLACEMENT = {
     "no_head": "farmers whose household has no one head in farmer profile: the household is not migrated",
     "no_head_not_migrated": "people who are not farmers, in such a household: not migrated",
 }
-# Gen2's Farmer ingestion intake form and the Farmer register it feeds (farmer-extension, register-metadata
-# g2p_intake_form_definitions.sql). load.check_intake_form confirms the target has them.
-INTAKE_FORM_ID = "a1a4d25a-1cd4-4356-abac-8782382649"
+# Gen2's farmer intake forms and the Farmer register they feed (farmer-extension, register-metadata
+# g2p_intake_form_definitions.sql): "Farmer registration (Data Migration)", the normal form with the data migration
+# related fields (legacy Farmer ID, ID statuses, PSUT, source DBs...) at the end (farmer-registry 112a5ba, 12 Dec 2026),
+# and the normal "Farmer registration", which does not show those fields: a registry from before has only that one.
+# load.check_intake_form picks the migration form when the registry has it and sets INTAKE_FORM_ID.
+MIGRATION_INTAKE_FORM_ID = "2435238a-43be-4547-87a1-711206444afd"
+FARMER_INTAKE_FORM_ID = "a1a4d25a-1cd4-4356-abac-8782382649"
+INTAKE_FORM_ID = MIGRATION_INTAKE_FORM_ID
 INTAKE_REGISTER_ID = "a1a4d25a-1cd4-4356-abac-985a0b3c6bcd"
 # Where the submission came from: another system's data, as Gen2 calls it
 SUBMISSION_SOURCE = "PARTNER"
@@ -118,7 +123,9 @@ def submission_id(farmer_odoo_id) -> str:
 
 
 def application_reference(farmer_odoo_id) -> str:
-    return f"GEN1-{farmer_odoo_id}"
+    """A draft's (or rejected farmer's) application reference: the Gen1 id, the same as its legacy_id. Gen2's own
+    references carry a date and dashes (e.g. 20261216-12345-ABCDE), so a Gen1 id can't be one of them."""
+    return str(farmer_odoo_id)
 
 
 @dataclass
@@ -484,11 +491,16 @@ class Transformer:
                 out.placement["alone_not_migrated"] += 1
                 self.issue("skipped", "household_member", fid, "household", None, ALONE_NOT_A_FARMER)
 
+        # each person's relationship to their household's head, as household() works it out (None for the head):
+        # a farmer's Farmer record takes it too, where the registry has the column (farmer-registry 1.0.6)
+        self.relationship_of = {}
         for gid, memberships in members_of.items():
             self.household(gid, groups.get(gid), memberships, people, ids, details)
 
         for fid, farmer in farmers.items():
             farmer_row = self.farmer(farmer, household_of[fid], ids.get(fid, {}), incomes.get(fid, []), details[fid])
+            if self.has_column("Farmer", "relationship_to_head"):
+                farmer_row["relationship_to_head"] = self.relationship_of.get(fid)
             # a farmer's phones, lands, crops, livestock and farm inputs follow the farmer: approved when and by
             # whom it was, and its status
             follows = (approval(farmer), (farmer_row["record_status"], farmer_row["record_status_reason"]))
@@ -754,9 +766,12 @@ class Transformer:
         row.update(mine["fields"])
         row.update({
             "legacy_id": str(fid),  # the Gen1 row, to trace the Gen2 record back
-            # The Gen2 Farmer ID is Gen2's to give, later: the migration leaves it empty and asks for none. The Gen1
+            # The Gen2 Farmer ID is Gen2's to give: finalize queues the farmer for one and puts TEMP- here. The Gen1
             # Farmer ID goes to legacy_farmer_id only (below).
             "functional_record_id": None,
+            # The farmer's data consent is yes for every migrated farmer, register and intake form alike (decided
+            # 14 Dec 2026): they consented when farmer profile registered them.
+            "consent_form": True,
             "first_name": f["given_name"], "middle_name": f["family_name"], "last_name": f["gf_name_eng"],
             **names,
             # The farmer's language: also the one the *_local names are written in
@@ -792,6 +807,8 @@ class Transformer:
         })
         # the registry's "Data migration related fields" (fieldmap.NEWER): only where it has them
         newer = {**self.id_fields(fid, foundational, fin, reg_ids.get("RID")), "is_orphan": C.yes_no(f.get("is_orphan")),
+                 # Gen1's "approximate birthdate", the other way round (farmer-registry 1.0.6); no birth date: no answer
+                 "knows_exact_birth_date": False if f.get("birthdate_not_exact") is True else (True if f["birthdate"] else None),
                  "import_sources": f.get("source_dbs") or None, "legacy_farmer_id": clean_farmer_id(f["farmer_id"])}
         row.update({column: value for column, value in newer.items() if self.has_column("Farmer", column)})
         # the typed region and zone fill the names Gen1 left empty; the woreda, kebele and language
@@ -898,7 +915,8 @@ class Transformer:
             "legacy_id": str(gid) if isinstance(gid, int) else None,
             "address_line_1": _answer((group or {}).get("address")),
             "household_head": _name(head["given_name"], head["family_name"], head["gf_name_eng"]),
-            "size_of_group": head["size_of_family"] or len(members),
+            # the head's answer as Gen1 has it; empty stays empty (the migration counts nothing)
+            "size_of_group": head["size_of_family"],
             "number_of_children": head["number_of_children_in_family"],
             "number_of_male_members": head["number_of_males_in_family"],
             "number_of_female_members": head["number_of_females_in_family"],
@@ -913,6 +931,7 @@ class Transformer:
             kinds = [k for k in (m.get("kinds") or "").split(",") if k and k.lower() != "head"]
             relationship = C.HEAD if is_head else self.code("household_member", m["id"], "kind",
                                                             kinds[0] if kinds else None, C.RELATIONSHIP)
+            self.relationship_of[f["id"]] = None if is_head else relationship
             # a member takes the household's status, so it keeps its head; one archived in farmer profile is
             # ARCHIVED (the head stays as the household is)
             member_status = ARCHIVED if f.get("active") is False and not is_head else own
@@ -994,6 +1013,7 @@ class Transformer:
             if size is not None and size > LARGE_PARCEL_HA:
                 self.issue("check", "land", l["id"], "total_land_area", size, f"over {LARGE_PARCEL_HA} ha: kept as is")
             year = l["year_of_acquisition"]
+            kebele = self.geo.pcode("kebele", l["kebele_code"])
             row.update({
                 "land_id": l["land_id"], "land_size": size, "unit": "HECTARE", "area_in_hectare": hectares(size, "HECTARE"),
                 "land_ownership_type": self.code("land", l["id"], "ownership_type", l["ownership_type"], C.LAND_OWNERSHIP),
@@ -1002,18 +1022,34 @@ class Transformer:
                 "year_of_acquisition": year.year if isinstance(year, date) else None,
                 **{column: l[column] or None for column in C.OPEN_TEXT["Land"]},  # as farmer profile has it
                 "remark": l["remark"],
-                "land_kebele": self.geo.pcode("kebele", l["kebele_code"]),
+                # As the registry keeps it (derivations._name_kebele): the kebele's name, as Gen1 shows it; its P-code
+                # is the land's location (geo_lowest_level_value_id) below
+                "land_kebele": self.geo.nodes[kebele]["level_value_mnemonic"] if kebele else None,
             })
             if l["certficate_provided"] and not l["has_certificate"]:
                 self.issue("check", "land", l["id"], "certficate_provided", True,
                            "Gen1 ticked certificate provided but has no certificate file: false in Gen2, as Gen2 sets it")
-            if l["kebele_code"] and not row["land_kebele"]:
+            # NRLAIS, as the Land API service answered Gen1: the answer as open text (reported while the registry has no
+            # column for it); Gen1's own valid / invalid and the check's time only where NRLAIS found the land or said it
+            # has none: an error, giving up, an ambiguous answer or no check leaves them empty, for Gen2 to check again
+            response = _answer(l.get("api_response_status"))
+            if response:
+                if self.has_column("Land", "nrlais_response"):
+                    row["nrlais_response"] = response
+                else:
+                    self.issue("dropped", "land", l["id"], "api_response_status", response,
+                               "NRLAIS response (open text): this registry has no nrlais_response column yet")
+            if self.has_column("Land", "nrlais_status"):
+                checked = (response or "").lower() in ("found", "not_found") and _answer(l.get("integration_status"))
+                row["nrlais_status"] = _answer(l.get("integration_status")) if checked else None
+                row["nrlais_checked_at"] = l.get("api_last_attempted_at") if checked else None
+            if l["kebele_code"] and not kebele:
                 self.issue("dropped", "land", l["id"], "land_kebele", l["kebele_code"],
                            "no P-code in Master Data for this kebele: left empty, the land located at its farmer's location")
             # where the land is: its own kebele, else where its farmer is (as Gen2's land report reads it)
-            pcode = row["land_kebele"] or farmer_row["geo_lowest_level_value_id"]
+            pcode = kebele or farmer_row["geo_lowest_level_value_id"]
             row.update({"geo_lowest_level_value_id": pcode, "country_code": "ET",
-                        "geo_code_hierarchy_json": self.geo.hierarchy(pcode) if row["land_kebele"]
+                        "geo_code_hierarchy_json": self.geo.hierarchy(pcode) if kebele
                         else farmer_row["geo_code_hierarchy_json"]})
             row.update(self.shape(l))
             out.append(self.checked("Land", "land", l["id"], row))

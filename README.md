@@ -138,15 +138,16 @@ SELECT pid, application_name, state, wait_event_type, pg_blocking_pids(pid), lef
 | 1 | Try it | `migrate.py --limit 100 --dry-run` | The report and its issues hold nothing unexpected. Nothing is kept |
 | 2a | Copy the files to Garage | Documents and land certificates, on the Garage server: `./move_to_garage.sh size`, `list`, `copy`, `check`, then `catchup 48` once a day until the switch (see "The switch" below). Farmer photos: `photos_to_garage.py run` (with `--filestore`: Gen1 production keeps every photo in Odoo's filestore, see `gen1-photos-to-garage/README.md`, "Gen1 production"), then `check --run out/photos-<date-time>` | Both `check`s show nothing missing or different. Days before the window: nothing in Gen2 changes |
 | 3 | Pause Gen2's number allocation | `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=0`, then on the registry's database: `SELECT count(*) FROM g2p_functional_id_generation_queue WHERE id_allocation_status = 'PROCESSING';` | The count is 0. Every scheduled job of the registry waits until step 8 (scores, publishing, file imports): plan the window |
-| 5 | Load | `migrate.py --all` | Exit code 0. With 3, some households failed or are conflicts: see [Stopping, resuming and fixing](#stopping-resuming-and-fixing). With 1, it stopped: the end of its log says why. Run it again after a fix; what is in is skipped |
+| 5 | Load | `migrate.py --all --no-completion-scores` (the scores are queued in step 8b, after the numbers; a small load can leave the option out) | Exit code 0. With 3, some households failed or are conflicts: see [Stopping, resuming and fixing](#stopping-resuming-and-fixing). With 1, it stopped: the end of its log says why. Run it again after a fix; what is in is skipped |
 | 6 | Check the load | `verify.py`, then `health.py` | `verify.py` exits 0, and `health-report.xlsx` has nothing red (see `docs/quality-assessment/reading-the-reports.md`) |
 | 6a | Link the files | Documents and land certificates: `map_documents.py plan`, resolve what it lists, `apply`, `fix-types`, `validate`. Farmer photos: `photos_to_garage.py link --run out/photos-<date-time> --dry-run`, then without `--dry-run`, then `verify --run ...`. The two don't depend on each other | `validate` and `verify` exit 0. `link` exits 0 too, or exits 1 only for farmers that are not to be migrated. Then `map_documents.py evidence <FR id>` for the sample farmer |
 | 7 | Record history | `history.py plan`, `history.py apply`, `history.py validate` | `validate` exits 0, and `left-out.csv` is read (see [Record history](#record-history)) |
-| 8 | Start the allocation again | `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | Gen2 gives a number to each household, and computes the completion scores. Farmers get no number from the migration: Gen2 gives Farmer IDs later |
-| 9 | Check again | `health.py`, once the queues are empty | Nothing red. Run health shows the numbers given out and the scores computed |
+| 8 | Start the allocation again | For a large load, first raise the speed: round size 1,000 and 4 Celery worker pods (on production in the registry's Helm release, elsewhere `deploy/numbering-window.sh <namespace> raise`; see [`docs/production-run.md`](docs/production-run.md)); then `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | No farmer or household has a `TEMP-` placeholder left: each farmer has a Gen2 Farmer ID (`FR-` and 10 digits), each household its number (`HH-`). Don't wait for the queue's status: Gen2 leaves many requests `PROCESSING` after giving the number. About an hour for production with these settings |
+| 8b | Queue the completion scores | `migrate.py --finalize-only`, 15 minutes after the last `TEMP-` placeholder has gone (until then a number request Gen2 took may still be running, and the queueing refuses: run it again) | Exit code 0. Only the scores are queued: a record with its number is not queued again. Gen2 can open to staff; the scores are computed while it is used, about 15 hours for production |
+| 9 | Check again | `health.py`, once no score row is `PENDING` and "Completion scores waiting" is 0 (it counts the scores computed, not the status Gen2 leaves) | Nothing red. Run health shows the numbers given out and the scores computed. Then put the speed settings back (`deploy/numbering-window.sh <namespace> restore`, or the Helm override removed) |
 
-Steps 3 to 8 are one window: while allocation is paused, households have a
-`TEMP-` placeholder in Gen2. There are no steps 2 and 4 any more (the Farmer ID
+Steps 3 to 8 are one window: while allocation is paused, farmers and households
+have a `TEMP-` placeholder in Gen2. There are no steps 2 and 4 any more (the Farmer ID
 check and reservation): the Gen1 Farmer ID goes to `legacy_farmer_id` only, so
 nothing is checked or reserved in Gen2's ID generator (see [Farmer IDs](#farmer-ids)).
 
@@ -223,9 +224,10 @@ farmer_profile/           the migration's code
 tests/                    tests (./run.sh test)
 Dockerfile                the job image, built on the registry's own staff-api image
 deploy/job.yaml           runs the image as a one-off Kubernetes Job
+deploy/numbering-window.sh  raises Gen2's numbering speed for the window, and puts it back (test, staging)
 deploy/migration-schema.sql  the audit and progress tables
 deploy/migration-report-schema.sql  the health report's tables
-docs/                     technical migration approach
+docs/                     technical migration approach; production-run.md: time, batches and workers for production
 .env.example              every setting, to copy to .env (.env is never committed)
 dev/                      local helpers, used by run.sh
   py.sh                     runs migrate.py or verify.py in the registry's image
@@ -275,8 +277,8 @@ run, `sql` or `verify`:
 - **Progress and issues:** the tables of the `migration` schema. See "Stopping, resuming
   and fixing" below.
 - **Queued work for the registry's workers:** rows in
-  `g2p_functional_id_generation_queue` (household ids; a farmer's Farmer ID comes from farmer profile
-  only) and
+  `g2p_functional_id_generation_queue` (Farmer IDs and household numbers, which Gen2's ID worker gives;
+  farmer profile's Farmer ID is kept in `legacy_farmer_id`) and
   `g2p_completion_score_computation_queue` (farmer completion scores).
 
 Farmer profile is only ever read.
@@ -349,8 +351,13 @@ dev/fake-mds.sh CROP_TEFF,ET04041110        # Master Data without teff and one k
 
 The migration puts a farmer's Farmer ID from farmer profile in Gen2's
 `legacy_farmer_id` only, a draft's too (decided 14 Dec 2026). Gen2's own Farmer
-ID (`functional_record_id`) is left empty: Gen2 gives it later, and the
-migration asks for none. `unique_id` is not migrated: Gen2 has no column for it.
+ID (`functional_record_id`, `FR-` and 10 digits) comes from Gen2's ID generator:
+at the end of the load the migration queues every register farmer for one, in
+bulk, as it queues every household for its number (OpenG2P's "generate a new ID"
+in [Functional ID migration: direct import vs intake](https://docs.openg2p.org/products/registry/registry/developer-zone/functional-id-migration-direct-import-vs-intake)).
+Until Gen2's ID worker has given it, the farmer shows a `TEMP-` placeholder. A
+draft (a submission in the farmer intake form) gets its Farmer ID when the
+submission is approved in Gen2. `unique_id` is not migrated: Gen2 has no column for it.
 
 **Any shape.** The Gen1 Farmer ID is kept as farmer profile has it, whatever its
 shape (8 digits, `fr-`, no `FR-`), because it can be on cards and in other
@@ -358,11 +365,42 @@ systems. Only spaces around it are left out. The health report counts the ones
 that aren't `FR-` and 10 digits. One that is not `FR-` and the person's
 `unique_id`, or that another person has too, holds nothing back.
 
-**No ID generator.** Nothing is checked or reserved in Gen2's ID generator, and
-the load doesn't need its database. Farmers are not queued for a number at the
-end of the load; households are. The queueing refuses when a record that has
-its number is also waiting in the queue: the allocation worker would write over
-it.
+**Nothing reserved.** The Gen1 Farmer ID is never used as Gen2's, so nothing is
+checked or reserved in Gen2's ID generator, and the load doesn't need its
+database. The queueing refuses when a record that has its number also has a
+request Gen2 will still take (`PENDING`) or took in the last 15 minutes: the
+allocation worker would write over it. A request Gen2 left `PROCESSING` after
+giving the number, as it often does, holds nothing back.
+
+### Numbering speed
+
+Gen2's workers take 4 requests from each queue every 20 seconds by default: about
+148,000 farmers and households would take 8 to 9 days, and their completion
+scores (about 2.76 million) months. For the load window, raise the speed, then
+put it back once the queues are empty (see
+[`docs/production-run.md`](docs/production-run.md) for the measurements and the
+options):
+
+| Setting | Default | For a large load |
+|---|---|---|
+| Round size: `REGISTRY_CELERY_BEAT_NO_OF_TASKS_TO_PROCESS` (Helm: `registry.celeryBeat.envVars`) | 4 | 1,000 |
+| Celery worker pods (Helm: `registry.celeryWorker.replicaCount`), 4 processes each | 1 | 4 |
+| Celery beat pods (`registry.celeryBeat.replicaCount`) | 1 | 1, always |
+
+With these, production's numbers take about an hour and its completion scores
+about 15 hours, queued after the numbers (step 8b). On production the registry
+team sets them in its Helm release; on the test registry or staging,
+`deploy/numbering-window.sh <namespace> raise 1000 4` and `restore`. The ID
+generator's pool (refilled 5,000 at a time) keeps up without a change.
+
+Watch the numbers with
+`SELECT (SELECT count(*) FROM g2p_register_farmers WHERE functional_record_id LIKE 'TEMP-%') + (SELECT count(*) FROM g2p_register_households WHERE functional_record_id LIKE 'TEMP-%');`
+(0 when every record has its number) and the requests with
+`SELECT id_allocation_status, count(*) FROM g2p_functional_id_generation_queue GROUP BY 1;`. Gen2 leaves many
+requests `PROCESSING` after giving the number (test run 23: 611 of 757): the placeholders, not the status, say when
+it is done.
+A request that failed 5 times is `FAILED`: fix the cause, then set it back with
+`UPDATE g2p_functional_id_generation_queue SET id_allocation_status = 'PENDING', id_allocation_no_of_attempts = 0 WHERE id_allocation_status = 'FAILED';`.
 
 **The registry needs `legacy_farmer_id`** (farmer-registry 1.0.2-develop.38 and
 later). A load that writes refuses on a registry without it, before writing
@@ -777,11 +815,11 @@ queues the same work for every migrated record that doesn't have it yet:
 - **Functional ids, Household:** a row in
   `g2p_functional_id_generation_queue` and a `TEMP-` placeholder id, exactly
   as the registry's approval does. The ID worker then allocates the real id.
-- **Farmer IDs are not queued**: the migration leaves Gen2's Farmer ID empty
-  (Gen2 gives it later) and keeps farmer profile's `farmer_id` in
-  `legacy_farmer_id`. A later run never writes a Farmer ID. The queueing
-  refuses when a farmer that has a number also has a request waiting: the ID
-  worker would write over the number (see "Farmer IDs").
+- **Functional ids, Farmer:** the same, a queue row and a `TEMP-` placeholder:
+  the ID worker gives the Gen2 Farmer ID. Farmer profile's `farmer_id` is kept
+  in `legacy_farmer_id`. A later run never writes a Farmer ID. The queueing
+  refuses when a farmer that has a number also has a request Gen2 will still act
+  on: the ID worker would write over the number (see "Farmer IDs").
 - **Completion scores, Farmer:** one `g2p_completion_score_computation_queue`
   row per section, about 35 rows per farmer. Use `--no-completion-scores` to
   leave them out.
@@ -912,9 +950,11 @@ These are reported per record, so each can be revisited:
 - **Draft farmers go to Gen2's farmer intake form, not the register.** A farmer
   (a yes to "Are you a farmer?") whose state is draft (or empty), not disabled
   and not archived, is written as a submission of
-  the farmer intake form (`g2p_intake_form_submissions`, `draft_status` DRAFT,
+  the farmer intake form "Farmer registration (Data Migration)" (`farmer_migration_intake`: the normal form
+  with the data migration related fields at the end; a registry from before 12 Dec 2026 has only "Farmer
+  registration", and the run's log says so) (`g2p_intake_form_submissions`, `draft_status` DRAFT,
   `approval_status` PENDING, `submission_source` PARTNER, `application_reference`
-  `GEN1-<Odoo id>`), with their phones, lands, crops, livestock, farm inputs and
+  the Gen1 id, the same as the farmer's `legacy_id`), with their phones, lands, crops, livestock, farm inputs and
   membership answers in the form's tables. **A draft farmer has no Gen2 Farmer
   ID**: Gen2 gives one when the submission is approved; the Gen 1 ID is kept in
   `legacy_farmer_id` and in the submission's `remarks`, as for every farmer. The household goes inside the submission when the draft is its only
@@ -974,8 +1014,12 @@ row id").
   registry has them, a farmer gets the status, description and expiry date of the
   FAN, the FIN and the RID as Gen1 has them, Fayda's answer, the Gen1 Farmer ID
   (`legacy_farmer_id`, a draft's too), the source databases and the orphan flag,
-  and a phone gets the date it was collected. Not filled: the NRLAIS check, which Gen2's
-  Land API service sets, and the enrichment, which farmer profile does not have.
+  and a phone gets the date it was collected; a land gets its NRLAIS status and check
+  time when Gen1 has NRLAIS's answer (found or not found). Not filled: the enrichment,
+  which farmer profile does not have.
+- **Data consent.** Every migrated farmer's data consent (`consent_form`) is yes, in the
+  register and in the farmer intake form (decided 14 Dec 2026): they consented when farmer
+  profile registered them.
 - **Crop disease.** Each crop keeps all distinct `INFESTATION_AGENT` codes.
   A disease without its own code becomes `AGENT_OTHER` and its name is reported.
 

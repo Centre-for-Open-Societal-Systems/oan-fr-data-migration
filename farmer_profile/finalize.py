@@ -6,11 +6,12 @@ requires functional ids gets a G2PFunctionalIdGenerationQueue row and a
 TEMP- placeholder id, and a register that requires completion scores gets a
 PENDING row per section. The registry's own workers then do the work. These
 statements queue the same rows for every migrated record that has none yet,
-so running them again queues nothing twice. Farmers are the exception
-(NO_NUMBER_REQUESTS): the migration leaves their Farmer ID empty and asks
-for none; Gen2 gives Farmer IDs later (their Gen1 Farmer ID is in
-legacy_farmer_id). queue() runs them; the SQL file (load.SqlFile) carries
-them after its inserts.
+in one statement per register (the bulk queueing of OpenG2P's "Functional ID
+migration: direct import vs intake", generate a new ID), so running them again
+queues nothing twice. Farmers too: Gen2's ID worker gives each one a Gen2
+Farmer ID (FR- and 10 digits) from the queue, as it gives households their
+number; the Gen1 Farmer ID stays in legacy_farmer_id. queue() runs them; the
+SQL file (load.SqlFile) carries them after its inserts.
 """
 from sqlalchemy import text
 
@@ -25,10 +26,12 @@ SELECT register_id, register_mnemonic, functional_id_generation_required, comple
 # A statement that only checks: it raises, and counts nothing
 CHECK = "check: "
 
-# Registers the migration asks Gen2 for no numbers: no request in g2p_functional_id_generation_queue. A farmer's
-# Gen2 Farmer ID is left empty, for Gen2 to give later; the Gen1 Farmer ID is kept in legacy_farmer_id only.
-NO_NUMBER_REQUESTS = {"Farmer"}
-
+# A number request (q) Gen2's allocation worker will still act on: PENDING, or taken (PROCESSING) in the last 15
+# minutes and maybe still running (production's task time limit is 11). Gen2 leaves many requests PROCESSING after
+# giving the number (test run 23, 16 Dec 2026: 611 of 757) and never takes them again: those write over nothing.
+STILL_WAITING = ("(q.id_allocation_status = 'PENDING' OR (q.id_allocation_status = 'PROCESSING' AND "
+                 "(q.id_allocation_latest_timestamp IS NULL OR "
+                 "q.id_allocation_latest_timestamp > (now() AT TIME ZONE 'UTC') - interval '15 minutes')))")
 
 def _literal(value: str) -> str:
     return "'" + str(value).replace("'", "''") + "'"
@@ -54,11 +57,11 @@ BEGIN
   IF EXISTS (SELECT 1 FROM {table} r JOIN g2p_functional_id_generation_queue q
                 ON q.register_id = {rid} AND q.internal_record_id = r.internal_record_id
              WHERE {mine('r')} AND coalesce(r.functional_record_id, '') <> ''
-               AND r.functional_record_id NOT LIKE 'TEMP-%' AND q.id_allocation_status IN ('PENDING', 'PROCESSING')) THEN
+               AND r.functional_record_id NOT LIKE 'TEMP-%' AND {STILL_WAITING}) THEN
     RAISE EXCEPTION '{mnemonic} records that have their number are waiting in g2p_functional_id_generation_queue for another: the allocation worker would write over it. Remove those requests first';
   END IF;
 END $guard$"""))
-        if ids_required and mnemonic not in NO_NUMBER_REQUESTS:
+        if ids_required:
             out.append((f"{mnemonic}: functional ids queued", f"""WITH todo AS (
     SELECT r.internal_record_id FROM {table} r
      WHERE {mine('r')} AND (r.functional_record_id IS NULL OR r.functional_record_id = '')
