@@ -263,7 +263,7 @@ def test_land_location_is_its_own_kebele_else_its_farmers(transformer):
     # the kebele's name, as the registry keeps it (its P-code is the land's location above)
     name = lambda code: transformer.geo.nodes[pcode(code)]["level_value_mnemonic"]  # noqa: E731
     assert [l["land_kebele"] for l in out.lands] == [name(home), name(other), None, None]
-    assert name(home) and not name(home).isdigit()
+    assert name(home) and name(home) != pcode(home)  # the name, not the P-code (a kebele's name may be a number)
     assert out.lands[1]["geo_code_hierarchy_json"] == transformer.geo.hierarchy(pcode(other))
     assert out.lands[2]["geo_code_hierarchy_json"] == out.lands[3]["geo_code_hierarchy_json"] == f["geo_code_hierarchy_json"]
     assert [(i.odoo_id, i.field) for i in out.issues if i.entity == "land"] == [(4, "land_kebele")]
