@@ -33,6 +33,9 @@ def test_a_draft_farmer_is_a_submission_without_a_farmer_id(world):
                      "g2p_intake_form_submissions s JOIN g2p_intake_form_farmers f USING (submission_id) "
                      "WHERE f.first_name = 'Abebe1'")[0]
     assert row == ("DRAFT", "PENDING", "PARTNER", application_reference(1))
+    # the application reference is the Gen1 id, as the farmer's legacy_id is
+    assert world.one("SELECT s.application_reference = f.legacy_id AND f.legacy_id = '1' FROM g2p_intake_form_submissions s "
+                     "JOIN g2p_intake_form_farmers f USING (submission_id) WHERE f.first_name = 'Abebe1'") is True
     assert world.one("SELECT submission_id FROM g2p_intake_form_farmers WHERE first_name = 'Abebe1'") == submission_id(1)
     assert world.one("SELECT functional_record_id FROM g2p_intake_form_farmers WHERE first_name = 'Abebe1'") is None
     # the farmer alone brings the household of one into the submission; farmer 4 links to the household in the register

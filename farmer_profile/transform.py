@@ -118,7 +118,9 @@ def submission_id(farmer_odoo_id) -> str:
 
 
 def application_reference(farmer_odoo_id) -> str:
-    return f"GEN1-{farmer_odoo_id}"
+    """A draft's (or rejected farmer's) application reference: the Gen1 id, the same as its legacy_id. Gen2's own
+    references carry a date and dashes (e.g. 20261216-12345-ABCDE), so a Gen1 id can't be one of them."""
+    return str(farmer_odoo_id)
 
 
 @dataclass

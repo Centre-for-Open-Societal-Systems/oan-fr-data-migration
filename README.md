@@ -935,7 +935,7 @@ These are reported per record, so each can be revisited:
   and not archived, is written as a submission of
   the farmer intake form (`g2p_intake_form_submissions`, `draft_status` DRAFT,
   `approval_status` PENDING, `submission_source` PARTNER, `application_reference`
-  `GEN1-<Odoo id>`), with their phones, lands, crops, livestock, farm inputs and
+  the Gen1 id, the same as the farmer's `legacy_id`), with their phones, lands, crops, livestock, farm inputs and
   membership answers in the form's tables. **A draft farmer has no Gen2 Farmer
   ID**: Gen2 gives one when the submission is approved; the Gen 1 ID is kept in
   `legacy_farmer_id` and in the submission's `remarks`, as for every farmer. The household goes inside the submission when the draft is its only
