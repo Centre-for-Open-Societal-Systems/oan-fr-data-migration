@@ -802,6 +802,8 @@ class Transformer:
         })
         # the registry's "Data migration related fields" (fieldmap.NEWER): only where it has them
         newer = {**self.id_fields(fid, foundational, fin, reg_ids.get("RID")), "is_orphan": C.yes_no(f.get("is_orphan")),
+                 # Gen1's "approximate birthdate", the other way round (farmer-registry 1.0.6); no birth date: no answer
+                 "knows_exact_birth_date": False if f.get("birthdate_not_exact") is True else (True if f["birthdate"] else None),
                  "import_sources": f.get("source_dbs") or None, "legacy_farmer_id": clean_farmer_id(f["farmer_id"])}
         row.update({column: value for column, value in newer.items() if self.has_column("Farmer", column)})
         # the typed region and zone fill the names Gen1 left empty; the woreda, kebele and language
@@ -1022,6 +1024,20 @@ class Transformer:
             if l["certficate_provided"] and not l["has_certificate"]:
                 self.issue("check", "land", l["id"], "certficate_provided", True,
                            "Gen1 ticked certificate provided but has no certificate file: false in Gen2, as Gen2 sets it")
+            # NRLAIS, as the Land API service answered Gen1: the answer as open text (reported while the registry has no
+            # column for it); Gen1's own valid / invalid and the check's time only where NRLAIS found the land or said it
+            # has none: an error, giving up, an ambiguous answer or no check leaves them empty, for Gen2 to check again
+            response = _answer(l.get("api_response_status"))
+            if response:
+                if self.has_column("Land", "nrlais_response"):
+                    row["nrlais_response"] = response
+                else:
+                    self.issue("dropped", "land", l["id"], "api_response_status", response,
+                               "NRLAIS response (open text): this registry has no nrlais_response column yet")
+            if self.has_column("Land", "nrlais_status"):
+                checked = (response or "").lower() in ("found", "not_found") and _answer(l.get("integration_status"))
+                row["nrlais_status"] = _answer(l.get("integration_status")) if checked else None
+                row["nrlais_checked_at"] = l.get("api_last_attempted_at") if checked else None
             if l["kebele_code"] and not kebele:
                 self.issue("dropped", "land", l["id"], "land_kebele", l["kebele_code"],
                            "no P-code in Master Data for this kebele: left empty, the land located at its farmer's location")

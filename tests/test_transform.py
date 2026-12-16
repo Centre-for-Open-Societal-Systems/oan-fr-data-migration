@@ -17,7 +17,7 @@ def transformer(models, pack_root):
 def farmer(id_, **kw):
     row = dict.fromkeys(
         "given_name family_name gf_name_eng first_name_amh family_name_amh gf_name_amh first_name_other "
-        "family_name_other gf_name_other gender birthdate age_int martial_status education is_disabled farming_type "
+        "family_name_other gf_name_other gender birthdate birthdate_not_exact age_int martial_status education is_disabled farming_type "
         "has_personal_phone has_national_id hh_is_household_head is_psnp_user email registration_date partner_latitude "
         "partner_longitude farmer_id state rejection_reason odk_instance_id is_duplicated size_of_family "
         "number_of_children_in_family number_of_males_in_family number_of_females_in_family "
@@ -75,6 +75,35 @@ def test_a_farmer_who_is_not_the_head_has_their_relationship_on_the_farmer_recor
         assert wife["relationship_to_head"] == wife_member["relationship_to_the_head"] and wife["relationship_to_head"]
     else:
         assert "relationship_to_head" not in wife
+
+
+def test_nrlais_as_the_land_api_answered_gen1(transformer):
+    """The answer as open text (reported while the registry has no column); the status and time only where NRLAIS
+    found the land or said it has none."""
+    t = datetime(2026, 11, 20, 8, 0)
+    out = transformer(data([farmer(1)], lands=[
+        land(1, 1, api_response_status="found", integration_status="valid", api_last_attempted_at=t),
+        land(2, 1, api_response_status="not_found", integration_status="invalid", api_last_attempted_at=t),
+        land(3, 1, api_response_status="api_error", integration_status="invalid", api_last_attempted_at=t),
+        land(4, 1, integration_status="invalid")]))
+    rows = {l["land_id"]: l for l in out.lands}
+    if transformer.has_column("Land", "nrlais_status"):
+        assert [(rows[k]["nrlais_status"], rows[k]["nrlais_checked_at"]) for k in ("L1", "L2", "L3", "L4")] == \
+            [("valid", t), ("invalid", t), (None, None), (None, None)]
+    if transformer.has_column("Land", "nrlais_response"):
+        assert rows["L1"]["nrlais_response"] == "found" and rows["L4"].get("nrlais_response") is None
+    else:
+        left = sorted((i.odoo_id, i.value) for i in out.issues if i.field == "api_response_status")
+        assert left == [(1, "found"), (2, "not_found"), (3, "api_error")]
+
+
+def test_knows_exact_birth_date_is_approximate_birthdate_the_other_way_round(transformer):
+    out = transformer(data([farmer(1, birthdate_not_exact=True), farmer(2, birthdate_not_exact=False),
+                            farmer(3, birthdate=None, hh_is_household_head="no")]))
+    if transformer.has_column("Farmer", "knows_exact_birth_date"):
+        from farmer_profile.transform import record_id
+        got = {f["internal_record_id"]: f["knows_exact_birth_date"] for f in out.farmers}
+        assert [got[record_id("farmer", i)] for i in (1, 2, 3)] == [False, True, None]
 
 
 def test_household_size_is_the_heads_answer_never_counted(transformer):
@@ -262,6 +291,7 @@ def land(id_, partner, **kw):
     row = dict(id=id_, partner_id=partner, land_id=f"L{id_}", ownership_type="owner", total_land_area=1.5,
                certficate_provided=None, has_certificate=False, year_of_acquisition=None, polygon_data=None, current_land_use=None,
                soil_fertility=None, means_of_acquisition=None, remark=None, kebele_code=None, creator=None,
+               integration_status=None, api_response_status=None, api_last_attempted_at=None,
                create_date=datetime(2025, 1, 1), write_date=datetime(2025, 1, 1))
     row.update(kw)
     return row

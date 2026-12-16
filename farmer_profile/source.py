@@ -51,7 +51,7 @@ def _code(alias):
 
 FARMERS = "WITH " + APPROVED_LABELS + "," + REJECTED_LABELS + """
 SELECT p.id, p.given_name, p.family_name, p.gf_name_eng, p.first_name_amh, p.family_name_amh, p.gf_name_amh,
-       p.gender, p.birthdate, p.age_int, p.martial_status, p.education, p.is_disabled, p.farming_type,
+       p.gender, p.birthdate, p.birthdate_not_exact, p.age_int, p.martial_status, p.education, p.is_disabled, p.farming_type,
        p.has_personal_phone, p.has_national_id, p.hh_is_household_head, p.is_psnp_user, p.email,
        p.registration_date, p.partner_latitude, p.partner_longitude, p.farmer_id, p.state, p.rejection_reason,
        p.odk_instance_id, {is_duplicated} AS is_duplicated, p.size_of_family, p.number_of_children_in_family,
@@ -221,6 +221,7 @@ def read(conn, farmer_ids: list[int]) -> dict:
                    l.land_certificate IS NOT NULL AS has_certificate,
                    l.year_of_acquisition, l.polygon_data, l.current_land_use, l.soil_fertility,
                    l.means_of_acquisition, l.remark, l.create_date, l.write_date, k.code AS kebele_code,
+                   l.integration_status, l.api_response_status, l.api_last_attempted_at,
                    u.login AS creator
               FROM g2p_land_information l LEFT JOIN g2p_kebele k ON k.id = l.land_kebele
               LEFT JOIN res_users u ON u.id = l.create_uid

@@ -155,7 +155,7 @@ res.partner | income | N | |
 res.partner | district | N | |
 res.partner | addl_name | N | |
 res.partner | birth_place | N | |
-res.partner | birthdate_not_exact | N | |
+res.partner | birthdate_not_exact | M | Farmer.knows_exact_birth_date | the other way round (approximate: no); no birth date: empty; where the registry has the column
 res.partner | tags_ids | N | |
 res.partner | unique_id | N | |
 res.partner | related_1_ids | N | | relationships between registrants
@@ -255,7 +255,9 @@ g2p.land.information | land_certificate | Y | Land.certificate_storage_id | a fi
 g2p.land.information | create_date | M | Land.created_at |
 g2p.land.information | create_uid | M | Land.created_by | the user's login
 g2p.land.information | write_date | M | Land.last_approved_at |
-g2p.land.information | integration_status | T | |
+g2p.land.information | integration_status | M | Land.nrlais_status | Gen1's valid / invalid, only where NRLAIS answered found or not_found; otherwise empty, for Gen2's Land API service to check again
+g2p.land.information | api_response_status | M | Land.nrlais_response | NRLAIS's answer as open text, as it is; reported while the registry has no column for it
+g2p.land.information | api_last_attempted_at | M | Land.nrlais_checked_at | with nrlais_status
 g2p.land.information | reviewed_by | W | | farmer review
 g2p.land.information | is_reviewed | W | | farmer review
 g2p.land.information | reviewed_on | W | | farmer review
@@ -359,7 +361,9 @@ NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "oth
          ("Farmer", "fin_expiry_date"), ("Farmer", "rid_status"), ("Farmer", "rid_description"),
          ("Farmer", "rid_expiry_date"), ("Farmer", "legacy_farmer_id"), ("HouseholdMember", "fin"),
          # farmer-registry 1.0.6 (15 Dec 2026): a farmer who is not the head, how they are related to them
-         ("Farmer", "relationship_to_head"),
+         ("Farmer", "relationship_to_head"), ("Farmer", "knows_exact_birth_date"),
+         # NRLAIS on a land (1.0.6: nrlais_status, nrlais_checked_at); nrlais_response: no registry has it yet
+         ("Land", "nrlais_status"), ("Land", "nrlais_checked_at"), ("Land", "nrlais_response"),
          ("Farmer", "import_sources"), ("Farmer", "is_orphan"), ("FarmerPhone", "date_collected")}
 
 TARGET = {
