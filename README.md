@@ -143,7 +143,7 @@ SELECT pid, application_name, state, wait_event_type, pg_blocking_pids(pid), lef
 | 6a | Link the files | Documents and land certificates: `map_documents.py plan`, resolve what it lists, `apply`, `fix-types`, `validate`. Farmer photos: `photos_to_garage.py link --run out/photos-<date-time> --dry-run`, then without `--dry-run`, then `verify --run ...`. The two don't depend on each other | `validate` and `verify` exit 0. `link` exits 0 too, or exits 1 only for farmers that are not to be migrated. Then `map_documents.py evidence <FR id>` for the sample farmer |
 | 7 | Record history | `history.py plan`, `history.py apply`, `history.py validate` | `validate` exits 0, and `left-out.csv` is read (see [Record history](#record-history)) |
 | 8 | Start the allocation again | For a large load, first raise the speed: round size 1,000 and 4 Celery worker pods (on production in the registry's Helm release, elsewhere `deploy/numbering-window.sh <namespace> raise`; see [`docs/production-run.md`](docs/production-run.md)); then `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | No farmer or household has a `TEMP-` placeholder left: each farmer has a Gen2 Farmer ID (`FR-` and 10 digits), each household its number (`HH-`). Don't wait for the queue's status: Gen2 leaves many requests `PROCESSING` after giving the number. About an hour for production with these settings |
-| 8b | Queue the completion scores | `migrate.py --finalize-only` | Exit code 0. Only the scores are queued: a record with its number is not queued again. Gen2 can open to staff; the scores are computed while it is used, about 15 hours for production |
+| 8b | Queue the completion scores | `migrate.py --finalize-only`, 15 minutes after the last `TEMP-` placeholder has gone (until then a number request Gen2 took may still be running, and the queueing refuses: run it again) | Exit code 0. Only the scores are queued: a record with its number is not queued again. Gen2 can open to staff; the scores are computed while it is used, about 15 hours for production |
 | 9 | Check again | `health.py`, once no score row is `PENDING` and "Completion scores waiting" is 0 (it counts the scores computed, not the status Gen2 leaves) | Nothing red. Run health shows the numbers given out and the scores computed. Then put the speed settings back (`deploy/numbering-window.sh <namespace> restore`, or the Helm override removed) |
 
 Steps 3 to 8 are one window: while allocation is paused, farmers and households
@@ -367,8 +367,10 @@ that aren't `FR-` and 10 digits. One that is not `FR-` and the person's
 
 **Nothing reserved.** The Gen1 Farmer ID is never used as Gen2's, so nothing is
 checked or reserved in Gen2's ID generator, and the load doesn't need its
-database. The queueing refuses when a record that has its number is also
-waiting in the queue: the allocation worker would write over it.
+database. The queueing refuses when a record that has its number also has a
+request Gen2 will still take (`PENDING`) or took in the last 15 minutes: the
+allocation worker would write over it. A request Gen2 left `PROCESSING` after
+giving the number, as it often does, holds nothing back.
 
 ### Numbering speed
 
@@ -816,8 +818,8 @@ queues the same work for every migrated record that doesn't have it yet:
 - **Functional ids, Farmer:** the same, a queue row and a `TEMP-` placeholder:
   the ID worker gives the Gen2 Farmer ID. Farmer profile's `farmer_id` is kept
   in `legacy_farmer_id`. A later run never writes a Farmer ID. The queueing
-  refuses when a farmer that has a number also has a request waiting: the ID
-  worker would write over the number (see "Farmer IDs").
+  refuses when a farmer that has a number also has a request Gen2 will still act
+  on: the ID worker would write over the number (see "Farmer IDs").
 - **Completion scores, Farmer:** one `g2p_completion_score_computation_queue`
   row per section, about 35 rows per farmer. Use `--no-completion-scores` to
   leave them out.

@@ -26,6 +26,13 @@ SELECT register_id, register_mnemonic, functional_id_generation_required, comple
 # A statement that only checks: it raises, and counts nothing
 CHECK = "check: "
 
+# A number request (q) Gen2's allocation worker will still act on: PENDING, or taken (PROCESSING) in the last 15
+# minutes and maybe still running (production's task time limit is 11). Gen2 leaves many requests PROCESSING after
+# giving the number (test run 23, 16 Dec 2026: 611 of 757) and never takes them again: those write over nothing.
+STILL_WAITING = ("(q.id_allocation_status = 'PENDING' OR (q.id_allocation_status = 'PROCESSING' AND "
+                 "(q.id_allocation_latest_timestamp IS NULL OR "
+                 "q.id_allocation_latest_timestamp > (now() AT TIME ZONE 'UTC') - interval '15 minutes')))")
+
 def _literal(value: str) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
@@ -50,7 +57,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM {table} r JOIN g2p_functional_id_generation_queue q
                 ON q.register_id = {rid} AND q.internal_record_id = r.internal_record_id
              WHERE {mine('r')} AND coalesce(r.functional_record_id, '') <> ''
-               AND r.functional_record_id NOT LIKE 'TEMP-%' AND q.id_allocation_status IN ('PENDING', 'PROCESSING')) THEN
+               AND r.functional_record_id NOT LIKE 'TEMP-%' AND {STILL_WAITING}) THEN
     RAISE EXCEPTION '{mnemonic} records that have their number are waiting in g2p_functional_id_generation_queue for another: the allocation worker would write over it. Remove those requests first';
   END IF;
 END $guard$"""))

@@ -140,6 +140,8 @@ was computed. So:
   left, not when the requests are COMPLETED;
 - the health report counts a score as done when it is computed, whatever its
   row's status;
+- the migration's queueing (step 8b and later runs) treats a number request
+  as still running only if it is PENDING or was taken in the last 15 minutes;
 - a request left PROCESSING is never tried again by Gen2: one whose number or
   score is missing has to be set back to PENDING. For the registry team.
 
@@ -179,8 +181,10 @@ The README's steps, with these settings:
 4. **Step 8:** raise the settings (round size 1,000, 4 worker pods), start the beat
    again. Wait until no record has a `TEMP-` placeholder, about an hour:
    `SELECT (SELECT count(*) FROM g2p_register_farmers WHERE functional_record_id LIKE 'TEMP-%') + (SELECT count(*) FROM g2p_register_households WHERE functional_record_id LIKE 'TEMP-%');`
-5. **Step 8b:** `migrate.py --finalize-only` queues the completion scores (nothing
-   else: a record with its number is not queued again). Gen2 can open to staff.
+5. **Step 8b:** 15 minutes after the last placeholder has gone, `migrate.py
+   --finalize-only` queues the completion scores (nothing else: a record with its
+   number is not queued again). Before that, a number request Gen2 took may still
+   be running and the queueing refuses; run it again. Gen2 can open to staff.
 6. **Step 9:** `health.py` once no score row is PENDING and "Completion scores
    waiting" is 0, about 15 hours later. Then put the settings back (round size 4,
    one worker pod).

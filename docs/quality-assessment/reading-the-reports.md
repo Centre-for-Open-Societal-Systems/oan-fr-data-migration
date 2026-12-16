@@ -219,8 +219,8 @@ failed. The migration queues every farmer and household for a number; Gen2's ID 
 | Household numbers waiting | none |  | These households are waiting for Gen2 to give them a number. Gen2 shows TEMP-... until then. | Wait, and run health again. If it does not go down, ask the registry team whether the worker is running. |
 | Household numbers not queued | 0 |  | These households have no number, and Gen2 has not been asked for one. | Run migrate --finalize-only. |
 | Household numbers failed | 0 |  | Gen2 tried to give these households a number and gave up. Gen2 shows TEMP-... | Ask the registry team: the error is in Gen2's queue. |
-| Completion scores done | none |  | Gen2 calculates how much of each farmer's form is filled in, section by section. This is how many sections are done. |  |
-| Completion scores waiting | none |  | These sections are waiting for Gen2 to calculate their score. | Wait, and run health again. If it does not go down, ask the registry team whether the worker is running. |
+| Completion scores done | none |  | Gen2 calculates how much of each farmer's form is filled in, section by section. This is how many sections are done: their score is computed, whatever status Gen2 left on the queue row (it often stays PROCESSING). |  |
+| Completion scores waiting | none |  | These sections are waiting for Gen2 to calculate their score (no score computed yet). | Wait, and run health again. If it does not go down, ask the registry team whether the worker is running. |
 | Completion scores failed | 0 |  | Gen2 tried to calculate these scores and gave up. | Ask the registry team: the error is in Gen2's queue. |
 
 ### Quality
@@ -312,7 +312,7 @@ farmers in Gen2: no farmer waiting to have their number written over, and no far
 | Gen1 IDs not carried: the person is not a farmer, and their member record has no column for the type | none |  | A person who answered no to 'Are you a farmer?' is in Gen2 as a household member only, and that record has columns for the Fayda ID and the ODK member ID, not for the RID, the ODK farmer ID, Mavuno Farmer ID or PSUT. These IDs stay in Gen1 only. migration-report.xlsx, sheet Issues, names the people and the types, never the IDs. | Correct the answer in Gen1 if the person is a farmer, or accept it. |
 | Gen1 Farmer IDs not FR- and 10 digits, carried over as they are | none |  | Of the farmers with a Farmer ID in Gen1, how many have one of another shape (fewer or more digits, fr-, no FR-). legacy_farmer_id keeps it as Gen1 has it, spaces around it left out, because it can be on cards and in other systems. |  |
 | Land IDs that arrived | 100% |  | Of the lands that had a land ID in Gen1, how many have it in Gen2. | Ask the migration team to find out why. |
-| Farmers with a number, waiting in Gen2's queue for another | 0 | **yes** | These farmers have their number, and Gen2 has also been asked to give them one. Gen2 would write the new number over the one they have. | Ask the registry team to remove these requests from Gen2's queue before its worker runs. |
+| Farmers with a number, waiting in Gen2's queue for another | 0 | **yes** | These farmers have their number, and a request for another that Gen2 will still take (PENDING) or took in the last 15 minutes. Gen2 would write the new number over the one they have. A request Gen2 left PROCESSING longer ago is not counted: Gen2 does not take it again. | Ask the registry team to remove these requests from Gen2's queue before its worker runs. |
 | Farmers in Gen2 the migration did not load | 0 |  | Farmers in Gen2 that are not from Gen1. The migration assumes Gen2 had no farmers of its own when it started, so these are flagged: their numbers and data were not checked against Gen1. | Find out where they come from: registered in Gen2 directly, or loaded in another way. |
 
 

@@ -95,7 +95,9 @@ def test_completion_scores_queued_after_the_numbers(world):
         for n in (1, 2, 3):
             give(world, f"Abebe{n}", f"FR-700000000{n}")
         world.rows("UPDATE g2p_register_households SET functional_record_id = 'HH-' || left(md5(internal_record_id), 10)")
-        world.rows("UPDATE g2p_functional_id_generation_queue SET id_allocation_status = 'COMPLETED'")
+        # as Gen2 leaves most of them: PROCESSING after giving the number (test run 23), never taken again
+        world.rows("UPDATE g2p_functional_id_generation_queue SET id_allocation_status = 'PROCESSING', "
+                   "id_allocation_latest_timestamp = (now() AT TIME ZONE 'UTC') - interval '1 hour'")
         code, out = world.migrate("--finalize-only")
         assert code == 0, out[-3000:]
         assert world.rows("SELECT compute_status, count(*), count(DISTINCT internal_record_id) FROM "
@@ -115,7 +117,26 @@ def test_completion_scores_queued_after_the_numbers(world):
                    "internal_record_id, section_id, 50, now()::timestamp FROM g2p_completion_score_computation_queue "
                    "ORDER BY internal_record_id LIMIT 2")
         world.health()
+        assert world.measured("Farmers with a number, waiting in Gen2's queue for another", "farmer")[0] == 0
         assert world.measured("Completion scores done")[:2] == (2, 3)
         assert world.measured("Completion scores waiting")[:1] == (1,)
     finally:
         world.rows("UPDATE g2p_register_definitions SET completion_score_required = false")
+
+
+def test_a_request_gen2_left_processing_holds_nothing_back(world):
+    """Gen2 leaves requests PROCESSING after giving the number and never takes them again: an old one writes over
+    nothing; one taken in the last 15 minutes may still be running."""
+    world.farmers(1)
+    assert world.migrate("--all")[0] == 0
+    give(world, "Abebe1", "FR-7000000001")
+    world.rows("UPDATE g2p_functional_id_generation_queue SET id_allocation_status = 'PROCESSING', "
+               "id_allocation_latest_timestamp = (now() AT TIME ZONE 'UTC') - interval '2 minutes' WHERE register_id = 'r-f'")
+    code, out = world.migrate("--finalize-only")
+    assert code == 1 and "would write over it" in out, out[-3000:]
+    world.rows("UPDATE g2p_functional_id_generation_queue SET id_allocation_latest_timestamp = "
+               "(now() AT TIME ZONE 'UTC') - interval '1 hour' WHERE register_id = 'r-f'")
+    code, out = world.migrate("--finalize-only")
+    assert code == 0, out[-3000:]
+    world.health()
+    assert world.measured("Farmers with a number, waiting in Gen2's queue for another", "farmer")[:1] == (0,)

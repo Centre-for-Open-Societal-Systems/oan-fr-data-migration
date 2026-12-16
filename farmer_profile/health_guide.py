@@ -318,8 +318,9 @@ GUIDE = {
         "systems.", ""),
     "Land IDs that arrived": ("Of the lands that had a land ID in Gen1, how many have it in Gen2.", _BROKEN),
     "Farmers with a number, waiting in Gen2's queue for another": (
-        "These farmers have their number, and Gen2 has also been asked to give them one. Gen2 would write the new number over "
-        "the one they have.",
+        "These farmers have their number, and a request for another that Gen2 will still take (PENDING) or took in the last "
+        "15 minutes. Gen2 would write the new number over the one they have. A request Gen2 left PROCESSING longer ago is not "
+        "counted: Gen2 does not take it again.",
         "Ask the registry team to remove these requests from Gen2's queue before its worker runs."),
     "Farmers in Gen2 the migration did not load": (
         "Farmers in Gen2 that are not from Gen1. The migration assumes Gen2 had no farmers of its own when it started, so "

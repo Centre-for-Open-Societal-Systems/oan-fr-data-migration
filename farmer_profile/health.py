@@ -26,6 +26,7 @@ from sqlalchemy import text
 
 from . import fieldmap as F
 from . import db, farmer_ids, source, tracking
+from .finalize import STILL_WAITING
 from . import history as H
 from .load import copy_data
 from .transform import FARM_INPUT_FIELDS, ID_TYPES, LARGE_PARCEL_HA, NOT_A_FARMER, ADDED_AS_OTHER, record_id
@@ -1201,7 +1202,7 @@ class Health:
             SELECT count(DISTINCT r.internal_record_id) FROM {t} r JOIN g2p_functional_id_generation_queue q
                 ON q.internal_record_id = r.internal_record_id
              WHERE {self.mine('r')} AND coalesce(r.functional_record_id, '') <> '' AND r.functional_record_id NOT LIKE 'TEMP-%'
-               AND q.id_allocation_status IN ('PENDING', 'PROCESSING')""")
+               AND {STILL_WAITING}""")
         self.zero(IDS, "Farmers with a number, waiting in Gen2's queue for another", waiting, blocking=True,
                   record_type="farmer")
         # the register's, not the intake form's: a submission staff are working on in Gen2 is no farmer yet
