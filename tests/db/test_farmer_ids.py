@@ -73,3 +73,39 @@ def test_a_farmer_in_gen2_the_migration_did_not_load(world):
     code, out = world.health()
     assert code == 3, out[-3000:]
     assert world.measured("Farmers in Gen2 the migration did not load", "farmer") == (1, None, "RED")
+
+
+def test_completion_scores_queued_after_the_numbers(world):
+    """The order for a large load (docs/production-run.md): load with --no-completion-scores, Gen2 numbers every record,
+    then --finalize-only queues the scores, and nothing else: no record is queued for a number twice."""
+    world.rows("UPDATE g2p_register_definitions SET completion_score_required = true WHERE register_mnemonic = 'Farmer'")
+    section = {"section_id": "s1", "register_id": "r-f", "section_register_id": "r-f", "is_list": False}
+    for column, kind in world.rows("SELECT column_name, data_type FROM information_schema.columns WHERE table_name = "
+                                   "'g2p_register_sections' AND is_nullable = 'NO' AND column_default IS NULL"):
+        section.setdefault(column, False if kind == "boolean" else 0 if kind in ("integer", "numeric", "double precision", "bigint", "smallint", "real") else "s1")
+    world.rows(f"INSERT INTO g2p_register_sections ({', '.join(section)}) VALUES ({', '.join(['%s'] * len(section))})",
+               *section.values())
+    try:
+        world.farmers(3)
+        code, out = world.migrate("--all", "--no-completion-scores")
+        assert code == 0, out[-3000:]
+        assert world.one("SELECT count(*) FROM g2p_completion_score_computation_queue") == 0
+        assert world.one("SELECT count(*) FROM g2p_functional_id_generation_queue") == 6  # 3 farmers, 3 households
+        # what Gen2's ID worker does in the window: every record gets its number, every request is done
+        for n in (1, 2, 3):
+            give(world, f"Abebe{n}", f"FR-700000000{n}")
+        world.rows("UPDATE g2p_register_households SET functional_record_id = 'HH-' || left(md5(internal_record_id), 10)")
+        world.rows("UPDATE g2p_functional_id_generation_queue SET id_allocation_status = 'COMPLETED'")
+        code, out = world.migrate("--finalize-only")
+        assert code == 0, out[-3000:]
+        assert world.rows("SELECT compute_status, count(*), count(DISTINCT internal_record_id) FROM "
+                          "g2p_completion_score_computation_queue GROUP BY 1") == [("PENDING", 3, 3)]
+        assert world.one("SELECT count(*) FROM g2p_functional_id_generation_queue") == 6
+        assert sorted(r[0] for r in world.rows("SELECT functional_record_id FROM g2p_register_farmers")) == [
+            "FR-7000000001", "FR-7000000002", "FR-7000000003"]
+        assert world.one("SELECT count(*) FROM g2p_register_households WHERE functional_record_id LIKE 'HH-%'") == 3
+        # again: nothing more
+        assert world.migrate("--finalize-only")[0] == 0
+        assert world.one("SELECT count(*) FROM g2p_completion_score_computation_queue") == 3
+    finally:
+        world.rows("UPDATE g2p_register_definitions SET completion_score_required = false")

@@ -138,12 +138,13 @@ SELECT pid, application_name, state, wait_event_type, pg_blocking_pids(pid), lef
 | 1 | Try it | `migrate.py --limit 100 --dry-run` | The report and its issues hold nothing unexpected. Nothing is kept |
 | 2a | Copy the files to Garage | Documents and land certificates, on the Garage server: `./move_to_garage.sh size`, `list`, `copy`, `check`, then `catchup 48` once a day until the switch (see "The switch" below). Farmer photos: `photos_to_garage.py run` (with `--filestore`: Gen1 production keeps every photo in Odoo's filestore, see `gen1-photos-to-garage/README.md`, "Gen1 production"), then `check --run out/photos-<date-time>` | Both `check`s show nothing missing or different. Days before the window: nothing in Gen2 changes |
 | 3 | Pause Gen2's number allocation | `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=0`, then on the registry's database: `SELECT count(*) FROM g2p_functional_id_generation_queue WHERE id_allocation_status = 'PROCESSING';` | The count is 0. Every scheduled job of the registry waits until step 8 (scores, publishing, file imports): plan the window |
-| 5 | Load | `migrate.py --all` | Exit code 0. With 3, some households failed or are conflicts: see [Stopping, resuming and fixing](#stopping-resuming-and-fixing). With 1, it stopped: the end of its log says why. Run it again after a fix; what is in is skipped |
+| 5 | Load | `migrate.py --all --no-completion-scores` (the scores are queued in step 8b, after the numbers; a small load can leave the option out) | Exit code 0. With 3, some households failed or are conflicts: see [Stopping, resuming and fixing](#stopping-resuming-and-fixing). With 1, it stopped: the end of its log says why. Run it again after a fix; what is in is skipped |
 | 6 | Check the load | `verify.py`, then `health.py` | `verify.py` exits 0, and `health-report.xlsx` has nothing red (see `docs/quality-assessment/reading-the-reports.md`) |
 | 6a | Link the files | Documents and land certificates: `map_documents.py plan`, resolve what it lists, `apply`, `fix-types`, `validate`. Farmer photos: `photos_to_garage.py link --run out/photos-<date-time> --dry-run`, then without `--dry-run`, then `verify --run ...`. The two don't depend on each other | `validate` and `verify` exit 0. `link` exits 0 too, or exits 1 only for farmers that are not to be migrated. Then `map_documents.py evidence <FR id>` for the sample farmer |
 | 7 | Record history | `history.py plan`, `history.py apply`, `history.py validate` | `validate` exits 0, and `left-out.csv` is read (see [Record history](#record-history)) |
-| 8 | Start the allocation again | For a large load, first raise the allocation's speed (see [Numbering speed](#numbering-speed)); then `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | Gen2 gives a number to each farmer (`FR-` and 10 digits) and each household (`HH-`), and computes the completion scores. Put the speed settings back once the queue is empty |
-| 9 | Check again | `health.py`, once the queues are empty | Nothing red. Run health shows the numbers given out and the scores computed |
+| 8 | Start the allocation again | For a large load, first raise the speed: round size 1,000 and 4 Celery worker pods (on production in the registry's Helm release, elsewhere `deploy/numbering-window.sh <namespace> raise`; see [`docs/production-run.md`](docs/production-run.md)); then `kubectl -n <namespace> scale deploy/<beat deployment> --replicas=<as before>` | Every request in `g2p_functional_id_generation_queue` is `COMPLETED`: each farmer has a Gen2 Farmer ID (`FR-` and 10 digits), each household its number (`HH-`). About 2 hours for production with these settings |
+| 8b | Queue the completion scores | `migrate.py --finalize-only` | Exit code 0. Only the scores are queued: a record with its number is not queued again. Gen2 can open to staff; the scores are computed while it is used, about 1.5 days for production |
+| 9 | Check again | `health.py`, once the queues are empty | Nothing red. Run health shows the numbers given out and the scores computed. Then put the speed settings back (`deploy/numbering-window.sh <namespace> restore`, or the Helm override removed) |
 
 Steps 3 to 8 are one window: while allocation is paused, farmers and households
 have a `TEMP-` placeholder in Gen2. There are no steps 2 and 4 any more (the Farmer ID
@@ -223,9 +224,10 @@ farmer_profile/           the migration's code
 tests/                    tests (./run.sh test)
 Dockerfile                the job image, built on the registry's own staff-api image
 deploy/job.yaml           runs the image as a one-off Kubernetes Job
+deploy/numbering-window.sh  raises Gen2's numbering speed for the window, and puts it back (test, staging)
 deploy/migration-schema.sql  the audit and progress tables
 deploy/migration-report-schema.sql  the health report's tables
-docs/                     technical migration approach
+docs/                     technical migration approach; production-run.md: time, batches and workers for production
 .env.example              every setting, to copy to .env (.env is never committed)
 dev/                      local helpers, used by run.sh
   py.sh                     runs migrate.py or verify.py in the registry's image
@@ -370,15 +372,24 @@ waiting in the queue: the allocation worker would write over it.
 
 ### Numbering speed
 
-Gen2's allocation takes 4 requests every 20 seconds by default (12 a minute):
-about 148,000 farmers and households would take 8 to 9 days. For the load window,
-raise it on the registry's Helm release, then put it back once the queue is empty:
+Gen2's workers take 4 requests from each queue every 20 seconds by default: about
+148,000 farmers and households would take 8 to 9 days, and their completion
+scores (about 2.76 million) months. For the load window, raise the speed, then
+put it back once the queues are empty (see
+[`docs/production-run.md`](docs/production-run.md) for the measurements and the
+options):
 
 | Setting | Default | For a large load |
 |---|---|---|
-| `REGISTRY_CELERY_BEAT_NO_OF_TASKS_TO_PROCESS` (celery beat) | 4 | about 500 |
-| Celery worker replicas | 1 | about 4 |
-| ID generator `poolMinThreshold` | 1000 | about the number of records to number |
+| Round size: `REGISTRY_CELERY_BEAT_NO_OF_TASKS_TO_PROCESS` (Helm: `registry.celeryBeat.envVars`) | 4 | 1,000 |
+| Celery worker pods (Helm: `registry.celeryWorker.replicaCount`), 4 processes each | 1 | 4 |
+| Celery beat pods (`registry.celeryBeat.replicaCount`) | 1 | 1, always |
+
+With these, production's numbers take about 2 hours and its completion scores
+about 1.5 days, queued after the numbers (step 8b). On production the registry
+team sets them in its Helm release; on the test registry or staging,
+`deploy/numbering-window.sh <namespace> raise 1000 4` and `restore`. The ID
+generator's pool (refilled 5,000 at a time) keeps up without a change.
 
 Watch the queue with
 `SELECT id_allocation_status, count(*) FROM g2p_functional_id_generation_queue GROUP BY 1;`.
