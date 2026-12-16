@@ -903,7 +903,8 @@ class Transformer:
             "legacy_id": str(gid) if isinstance(gid, int) else None,
             "address_line_1": _answer((group or {}).get("address")),
             "household_head": _name(head["given_name"], head["family_name"], head["gf_name_eng"]),
-            "size_of_group": head["size_of_family"] or len(members),
+            # the head's answer as Gen1 has it; empty stays empty (the migration counts nothing)
+            "size_of_group": head["size_of_family"],
             "number_of_children": head["number_of_children_in_family"],
             "number_of_male_members": head["number_of_males_in_family"],
             "number_of_female_members": head["number_of_females_in_family"],

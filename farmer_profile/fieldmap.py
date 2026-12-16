@@ -101,7 +101,7 @@ res.partner | hh_income_type | M | Farmer.income_sources, Farmer.source_of_incom
 res.partner | additional_g2p_info | M | Farmer.source_of_income_other, Farmer.other_woreda, Farmer.other_kebele, Farmer.other_language, Farmer.region_name, Farmer.zone_name | the free-text 'Other' answers, by question (case, spaces and punctuation ignored): income to source_of_income_other, woreda, kebele and primary language to other_*, region and zone to the names Gen1 left empty; the typed cooperative and union names go to MembershipDetails.primary_cooperative_name and cooperative_union_name when the list answer is 'Other' (see primary_cooperatives); beside any other list answer they are reported, dropped; the land kebele reported, dropped (no Gen2 column yet); a value that is not a JSON object reported, dropped
 res.partner | enumerator_id | M | Farmer.enumerator_name, Farmer.enumerator_user_id, Farmer.data_collection_date | see g2p.enumerator
 res.partner | eid | N | | enumerator_user_id comes from the enumerator record
-res.partner | size_of_family | M | Household.size_of_group | the head's answer; empty: the members counted
+res.partner | size_of_family | M | Household.size_of_group | the head's answer, as it is; empty stays empty (nothing counted)
 res.partner | number_of_children_in_family | M | Household.number_of_children | the head's answer
 res.partner | number_of_males_in_family | M | Household.number_of_male_members | the head's answer
 res.partner | number_of_females_in_family | M | Household.number_of_female_members | the head's answer

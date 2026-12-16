@@ -59,6 +59,15 @@ def test_farmer_alone_gets_a_household_and_names(transformer):
     assert any(i.field == "household" for i in out.issues)
 
 
+def test_household_size_is_the_heads_answer_never_counted(transformer):
+    """Gen1's answers as they are: no answer stays empty, whatever the number of members."""
+    out = transformer(data([farmer(1)]))
+    assert out.households[0]["size_of_group"] is None
+    out = transformer(data([farmer(1, size_of_family=6, number_of_males_in_family=3, number_of_females_in_family=3)]))
+    h = out.households[0]
+    assert (h["size_of_group"], h["number_of_male_members"], h["number_of_female_members"]) == (6, 3, 3)
+
+
 def test_names_in_amharic_and_in_the_farmers_language_are_both_kept(transformer):
     """Issue #35: each set of names in its own columns; primary_Language is the farmer's language."""
     amharic = dict(first_name_amh="አበበ", family_name_amh="ከበደ", gf_name_amh="ቶላ")
