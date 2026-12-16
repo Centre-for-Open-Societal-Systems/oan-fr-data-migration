@@ -59,6 +59,24 @@ def test_farmer_alone_gets_a_household_and_names(transformer):
     assert any(i.field == "household" for i in out.issues)
 
 
+def test_a_farmer_who_is_not_the_head_has_their_relationship_on_the_farmer_record(transformer):
+    """The same Gen1 kind as on their household member record; the head has none (a registry without the column:
+    left out)."""
+    out = transformer(data(
+        [farmer(1), farmer(2, hh_is_household_head="no")], households=[{"id": 900}],
+        memberships=[{"id": 11, "household_id": 900, "farmer_id": 1, "kinds": "Head"},
+                     {"id": 12, "household_id": 900, "farmer_id": 2, "kinds": "Wife - Head"}]))
+    from farmer_profile.transform import record_id
+    head = next(f for f in out.farmers if f["internal_record_id"] == record_id("farmer", 1))
+    wife = next(f for f in out.farmers if f["internal_record_id"] == record_id("farmer", 2))
+    wife_member = next(m for m in out.members if m["internal_record_id"] == record_id("member", 12))
+    if transformer.has_column("Farmer", "relationship_to_head"):
+        assert head["relationship_to_head"] is None
+        assert wife["relationship_to_head"] == wife_member["relationship_to_the_head"] and wife["relationship_to_head"]
+    else:
+        assert "relationship_to_head" not in wife
+
+
 def test_household_size_is_the_heads_answer_never_counted(transformer):
     """Gen1's answers as they are: no answer stays empty, whatever the number of members."""
     out = transformer(data([farmer(1)]))

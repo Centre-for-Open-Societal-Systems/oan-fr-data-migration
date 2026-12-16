@@ -486,11 +486,16 @@ class Transformer:
                 out.placement["alone_not_migrated"] += 1
                 self.issue("skipped", "household_member", fid, "household", None, ALONE_NOT_A_FARMER)
 
+        # each person's relationship to their household's head, as household() works it out (None for the head):
+        # a farmer's Farmer record takes it too, where the registry has the column (farmer-registry 1.0.6)
+        self.relationship_of = {}
         for gid, memberships in members_of.items():
             self.household(gid, groups.get(gid), memberships, people, ids, details)
 
         for fid, farmer in farmers.items():
             farmer_row = self.farmer(farmer, household_of[fid], ids.get(fid, {}), incomes.get(fid, []), details[fid])
+            if self.has_column("Farmer", "relationship_to_head"):
+                farmer_row["relationship_to_head"] = self.relationship_of.get(fid)
             # a farmer's phones, lands, crops, livestock and farm inputs follow the farmer: approved when and by
             # whom it was, and its status
             follows = (approval(farmer), (farmer_row["record_status"], farmer_row["record_status_reason"]))
@@ -919,6 +924,7 @@ class Transformer:
             kinds = [k for k in (m.get("kinds") or "").split(",") if k and k.lower() != "head"]
             relationship = C.HEAD if is_head else self.code("household_member", m["id"], "kind",
                                                             kinds[0] if kinds else None, C.RELATIONSHIP)
+            self.relationship_of[f["id"]] = None if is_head else relationship
             # a member takes the household's status, so it keeps its head; one archived in farmer profile is
             # ARCHIVED (the head stays as the household is)
             member_status = ARCHIVED if f.get("active") is False and not is_head else own

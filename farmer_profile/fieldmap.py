@@ -210,7 +210,7 @@ res.partner | consent_request_ids | W | | consent management
 
 g2p.group.membership | group | M | HouseholdMember.link_internal_record_id, Farmer.link_internal_record_id | the household
 g2p.group.membership | individual | M | HouseholdMember.first_name | the member's names and details come from the farmer
-g2p.group.membership | kind | M | HouseholdMember.relationship_to_the_head, HouseholdMember.is_head | Gen1's kind as it is (Head, Wife - Head, Husband - Head, Son, Daughter, Other): the ETH-OAN codes since openg2p-data PR 94
+g2p.group.membership | kind | M | HouseholdMember.relationship_to_the_head, HouseholdMember.is_head, Farmer.relationship_to_head | Gen1's kind as it is (Head, Wife - Head, Husband - Head, Son, Daughter, Other): the ETH-OAN codes since openg2p-data PR 94
 g2p.group.membership | is_ended | M | | ended memberships are not migrated
 g2p.group.membership | status | N | |
 g2p.group.membership | start_date | N | |
@@ -358,6 +358,8 @@ NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "oth
          ("Farmer", "foundational_id_description"), ("Farmer", "fin_status"), ("Farmer", "fin_description"),
          ("Farmer", "fin_expiry_date"), ("Farmer", "rid_status"), ("Farmer", "rid_description"),
          ("Farmer", "rid_expiry_date"), ("Farmer", "legacy_farmer_id"), ("HouseholdMember", "fin"),
+         # farmer-registry 1.0.6 (15 Dec 2026): a farmer who is not the head, how they are related to them
+         ("Farmer", "relationship_to_head"),
          ("Farmer", "import_sources"), ("Farmer", "is_orphan"), ("FarmerPhone", "date_collected")}
 
 TARGET = {
