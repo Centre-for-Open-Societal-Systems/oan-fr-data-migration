@@ -136,3 +136,34 @@ def test_a_household_without_exactly_one_head_is_not_migrated_and_its_farmers_ar
     assert placed() == (2, 3, 6, 3)
     code, out = world.verify()
     assert code == 0, out[-3000:]
+
+
+def test_a_household_without_a_head_that_is_a_copy_of_another_is_reported_as_one(world):
+    """Gen1 production 24764: the same family as 24757 imported twice, its head lost (17 Dec 2026). 900: head 1 with
+    2 and 3, not farmers. 901: 4 and 5, the same as 2 and 3 (names, gender, birth date, role), and no head. 902: 6,
+    no head either, but nobody's twin: not a copy."""
+    from farmer_profile import source
+    from farmer_profile.health import NO_HEAD as REASON, NO_HEAD_COPY as COPY
+    from farmer_profile.transform import NO_HEAD_COPY, NO_HEAD_NOT_A_FARMER
+    world.farmers(6)
+    world.household(900, 1, 2, 3)
+    world.household(901, 4, 5)
+    world.household(902, 6)
+    world.source("UPDATE g2p_group_membership_g2p_group_membership_kind_rel SET g2p_group_membership_kind_id = 4 "
+                 "WHERE g2p_group_membership_id IN (901004, 902006)")
+    world.source("UPDATE res_partner p SET given_name = q.given_name, birthdate = q.birthdate FROM res_partner q "
+                 "WHERE (p.id, q.id) IN ((4, 2), (5, 3))")
+    world.source("UPDATE res_partner SET is_farmer = 'no', hh_is_household_head = 'no' WHERE id IN (2, 3, 4, 5, 6)")
+    assert source.headless(world.gen1) == [901, 902]
+    assert source.copies(world.gen1, [901, 902]) == {901: (900, {4: 2, 5: 3})}
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert [k for k, r in world.issues("skipped") if r == NO_HEAD_COPY] == ["solo-4", "solo-5"]
+    assert [k for k, r in world.issues("skipped") if r == NO_HEAD_NOT_A_FARMER] == ["solo-6"]
+    assert "2  people who are not farmers, in such a household that is a copy of another" in out, out[-3000:]
+    assert world.one("SELECT count(*) FROM g2p_register_household_members WHERE record_status = 'ACTIVE'") == 3
+    world.health()
+    assert world.measured("Out of scope, by reason", "household", COPY)[0] == 1
+    assert world.measured("Out of scope, by reason", "member", COPY)[0] == 2
+    assert world.measured("Out of scope, by reason", "household", REASON)[0] == 1
+    assert world.measured("Unexplained", "member")[0] == 0
