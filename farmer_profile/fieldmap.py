@@ -219,8 +219,8 @@ g2p.group.membership | create_date | M | HouseholdMember.created_at | the farmer
 g2p.group.membership | write_date | M | HouseholdMember.last_approved_at | the farmer's dates
 
 g2p.reg.id | partner_id | M | Farmer.foundational_id, HouseholdMember.foundational_id, HouseholdMember.fin |
-g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.fin, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.fin, HouseholdMember.odk_member_id | FAN: foundational_id, 16 digits; UID (FIN): fin, 12 digits; both without spaces (else reported, left out); RID: rid; ODK ack ids; Mavuno Farmer ID: pula_id. PSUT: psut, up to 100 characters. Other types without a column are reported. A second, different ID of one type: the first kept, reported
-g2p.reg.id | value | M | Farmer.foundational_id, Farmer.fin, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.fin, HouseholdMember.odk_member_id |
+g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.fin, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, Farmer.odk_member_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.fin, HouseholdMember.odk_member_id | FAN: foundational_id, 16 digits; UID (FIN): fin, 12 digits; both without spaces (else reported, left out); RID: rid; ODK ack ids; Mavuno Farmer ID: pula_id. PSUT: psut, up to 100 characters. Other types without a column are reported. A second, different ID of one type: the first kept, reported
+g2p.reg.id | value | M | Farmer.foundational_id, Farmer.fin, Farmer.rid, Farmer.odk_farmer_id, Farmer.odk_member_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.fin, HouseholdMember.odk_member_id |
 g2p.reg.id | status | M | Farmer.foundational_id_status, Farmer.fin_status, Farmer.rid_status | of the FAN, the FIN and the RID, as it is, where the registry has the columns
 g2p.reg.id | expiry_date | M | Farmer.foundational_id_expiry_date, Farmer.fin_expiry_date, Farmer.rid_expiry_date | as the status
 g2p.reg.id | description | M | Farmer.foundational_id_description, Farmer.fin_description, Farmer.rid_description | as the status
@@ -364,7 +364,9 @@ NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "oth
          ("Farmer", "relationship_to_head"), ("Farmer", "knows_exact_birth_date"),
          # NRLAIS on a land (1.0.6: nrlais_status, nrlais_checked_at); nrlais_response: no registry has it yet
          ("Land", "nrlais_status"), ("Land", "nrlais_checked_at"), ("Land", "nrlais_response"),
-         ("Farmer", "import_sources"), ("Farmer", "is_orphan"), ("FarmerPhone", "date_collected")}
+         ("Farmer", "import_sources"), ("Farmer", "is_orphan"), ("FarmerPhone", "date_collected"),
+         # farmer-registry 1.0.7 (17 Dec 2026): the ODK member ID on the farmer as well
+         ("Farmer", "odk_member_id")}
 
 TARGET = {
     ("Farmer", "functional_record_id"): (AFTER, "the registry's ID worker allocates it (FR- and 10 digits) from the queue the "

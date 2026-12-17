@@ -809,6 +809,8 @@ class Transformer:
         newer = {**self.id_fields(fid, foundational, fin, reg_ids.get("RID")), "is_orphan": C.yes_no(f.get("is_orphan")),
                  # Gen1's "approximate birthdate", the other way round (farmer-registry 1.0.6); no birth date: no answer
                  "knows_exact_birth_date": False if f.get("birthdate_not_exact") is True else (True if f["birthdate"] else None),
+                 # Gen1's ODK member ID, on the farmer too (farmer-registry 1.0.7); the member record has it as well
+                 "odk_member_id": reg_ids.get("Member ODK ACK ID"),
                  "import_sources": f.get("source_dbs") or None, "legacy_farmer_id": clean_farmer_id(f["farmer_id"])}
         row.update({column: value for column, value in newer.items() if self.has_column("Farmer", column)})
         # the typed region and zone fill the names Gen1 left empty; the woreda, kebele and language
