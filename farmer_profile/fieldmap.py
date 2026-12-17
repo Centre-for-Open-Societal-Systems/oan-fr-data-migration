@@ -244,7 +244,7 @@ g2p.land.information | land_id | M | Land.land_id |
 g2p.land.information | ownership_type | M | Land.land_ownership_type | LAND_OWNERSHIP_TYPE
 g2p.land.information | total_land_area | M | Land.land_size, Land.area_in_hectare | unit HECTARE
 g2p.land.information | certficate_provided | R | Land.certificate_provided | whether the land has a certificate file (land_certificate), as Gen2 sets it
-g2p.land.information | year_of_acquisition | M | Land.year_of_acquisition | the date, as Gen1 has it (ISO, YYYY-MM-DD); registry 1.0.7 keeps a date, not a year
+g2p.land.information | year_of_acquisition | M | Land.year_of_acquisition | the date, as Gen1 has it (ISO, YYYY-MM-DD); the registry keeps a date, not a year
 g2p.land.information | polygon_data | M | Land.shape_coordinates_json, Land.shape_type | GeoJSON Polygon, [lon, lat], closed; from [[lat, lon], ...] or from 'lon,lat; lon,lat' text (decided 10 Dec 2026)
 g2p.land.information | current_land_use | M | Land.current_land_use | open text, kept as it is (codes.OPEN_TEXT)
 g2p.land.information | soil_fertility | M | Land.soil_fertility | open text, kept as it is (codes.OPEN_TEXT)
