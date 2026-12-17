@@ -332,11 +332,14 @@ def test_a_changed_id_is_recorded_without_its_values(world):
     rows = world.rows("SELECT kind, field, old_value, new_value FROM migration.change WHERE action = 'UPDATED' "
                       "AND field IN ('foundational_id', 'rid', 'odk_farmer_id', 'odk_member_id', 'pula_id', 'psut', "
                       "'national_id_masked')")
+    from farmer_profile.transform import Transformer
+    # a registry with the farmer's odk_member_id (1.0.7) has the ODK member ID on the farmer too
+    on_farmer = [("farmer", "odk_member_id", hidden, hidden)] if Transformer.has_column("Farmer", "odk_member_id") else []
     assert sorted(rows) == sorted([
         ("farmer", "foundational_id", hidden, hidden), ("farmer", "rid", hidden, hidden),
         ("farmer", "odk_farmer_id", hidden, hidden), ("farmer", "pula_id", None, hidden),
         ("farmer", "psut", hidden, None), ("farmer", "national_id_masked", "*" * 12 + "3456", "*" * 12 + "3457"),
-        ("member", "foundational_id", hidden, hidden), ("member", "odk_member_id", hidden, hidden)])
+        ("member", "foundational_id", hidden, hidden), ("member", "odk_member_id", hidden, hidden), *on_farmer])
     secrets = ("5678", "RID-", "ODK-", "MV-", "PSUT-")
     logged = world.rows("SELECT coalesce(old_value, '') || ' ' || coalesce(new_value, '') FROM migration.change")
     assert not [v for (v,) in logged if any(s in v for s in secrets)]
