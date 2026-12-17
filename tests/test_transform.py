@@ -164,6 +164,25 @@ def test_ids_a_household_member_has_no_column_for_are_reported(transformer):
     assert out.farmers[0]["rid"] == "R-1" and not [i for i in out.issues if i.field == "reg_ids"]
 
 
+def test_a_farmers_odk_member_id_is_on_the_farmer_and_on_their_member_record(transformer):
+    """Gen1's Member ODK ACK ID of a farmer: on the Farmer record too, where the registry has the column (1.0.7)."""
+    ids = reg_ids(1, **{"Member ODK ACK ID": "M-1", "Farmer ODK ACK ID": "F-1"})
+    out = transformer(data([farmer(1)], households=[{"id": 900}],
+                           memberships=[{"id": 11, "household_id": 900, "farmer_id": 1, "kinds": "Head"}], ids=ids))
+    from farmer_profile.transform import record_id
+    f = out.farmers[0]
+    assert f["odk_farmer_id"] == "F-1"
+    if transformer.has_column("Farmer", "odk_member_id"):
+        assert f["odk_member_id"] == "M-1"
+    else:
+        assert "odk_member_id" not in f
+    member = next(m for m in out.members if m["internal_record_id"] == record_id("member", 11))
+    assert member["odk_member_id"] == "M-1"
+    # no Member ODK ACK ID in Gen1: none on the farmer either
+    out = transformer(data([farmer(1)], ids=reg_ids(1, **{"Farmer ODK ACK ID": "F-1"})))
+    assert out.farmers[0].get("odk_member_id") is None
+
+
 def test_a_second_id_of_a_type_keeps_the_first_and_is_reported(transformer):
     """Issue #42: the same value twice (spaces aside) is not reported."""
     ids = [{"partner_id": 1, "id_type": "FAN", "value": v} for v in (
@@ -991,6 +1010,22 @@ def test_a_household_without_one_head_is_not_migrated_and_its_farmer_is(transfor
     assert set(out.placement) <= set(PLACEMENT)
     from farmer_profile import source
     assert source.fingerprint({"farmers": [], "headless": rows}) == source.fingerprint({"farmers": []})
+
+
+def test_a_household_without_one_head_that_is_a_copy_says_so(transformer):
+    """source.copies: its people are the same as a migrated household's (Gen1 production 24764 = 24757). Someone who
+    is not a farmer is not migrated again; a farmer is migrated without a household, as before, and is reported."""
+    from farmer_profile.transform import NO_HEAD, NO_HEAD_COPY, NO_HEAD_COPY_FARMER, PLACEMENT
+    rows = [{"household_id": 9, "farmer_id": 1, "copy_of": 8, "twin": 11},
+            {"household_id": 9, "farmer_id": 2, "copy_of": 8, "twin": 12}]
+    out = transformer(data([farmer(1, hh_is_household_head="yes"), farmer(2, is_farmer="no")], headless=rows))
+    assert out.households == [] and out.members == [] and len(out.farmers) == 1
+    got = {(i.severity, i.entity, i.odoo_id, i.field, str(i.value), i.reason) for i in out.issues if i.field in ("household", "duplicate")}
+    assert got == {("check", "farmer", 1, "household", "9", NO_HEAD),
+                   ("check", "farmer", 1, "duplicate", "farmer 11 in household 8", NO_HEAD_COPY_FARMER),
+                   ("skipped", "household_member", 2, "household", "9 is a copy of 8 (this person: 12)", NO_HEAD_COPY)}
+    assert out.placement["no_head_copy"] == 1 and not out.placement["no_head_not_migrated"]
+    assert set(out.placement) <= set(PLACEMENT)
 
 
 def test_a_draft_beside_only_disabled_farmers_is_reported(transformer):

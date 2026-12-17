@@ -76,6 +76,8 @@ NOT_A_FARMER_KEPT_ON_FARMER = ("CASE WHEN " + NOT_FARMER + " THEN 'Not a farmer 
 # A record whose person the migration does not read (not a registrant): archived people are read (loaded ARCHIVED)
 NOT_IN_SCOPE = "Its person is not a registrant in Gen1"
 NO_HEAD = "The household has no one head in Gen1: not migrated"
+NO_HEAD_COPY = ("The household has no one head in Gen1 and is a copy of another, migrated household (the same people): "
+                "not migrated again, its people are in Gen2 through that one")
 _OUT_OF_SCOPE = {"farmer": (NOT_IN_SCOPE, ""),
                  "household": ("No active farmer is in it", ""),
                  "member": ("No active farmer is in the household", "The membership has ended in Gen1"),
@@ -357,12 +359,15 @@ class Health:
         self.copy("h_gen1", f"SELECT 'farmer', p.id, p.id, NULL, {NOT_FARMER}, CASE WHEN {NOT_FARMER} THEN "
                             f"'{NOT_A_FARMER_WHY}' END FROM res_partner p WHERE {people}", (extra,), with_id)
         no_head = source.headless(self.conn)
-        self.copy("h_gen1", f"SELECT 'household', p.id, NULL, p.id, false, CASE WHEN p.id = ANY(%s) THEN '{NO_HEAD}' END "
+        copied = sorted(source.copies(self.conn, no_head))  # of those, the copies of a migrated household
+        self.copy("h_gen1", f"SELECT 'household', p.id, NULL, p.id, false, CASE WHEN p.id = ANY(%s) THEN '{NO_HEAD_COPY}' "
+                            f"WHEN p.id = ANY(%s) THEN '{NO_HEAD}' END "
                             "FROM res_partner p WHERE p.is_group AND (p.is_registrant OR p.id = ANY(%s))",
-                  (no_head, [h for u in planned for h in u.households]), with_id)
+                  (copied, no_head, [h for u in planned for h in u.households]), with_id)
         self.copy("h_gen1", "SELECT 'member', m.id, m.individual, m.\"group\", coalesce(m.is_ended, false), "
-                            f"CASE WHEN m.\"group\" = ANY(%s) AND NOT coalesce(m.is_ended, false) THEN '{NO_HEAD}' END "
-                            "FROM g2p_group_membership m WHERE m.\"group\" IS NOT NULL", (no_head,), with_id)
+                            "CASE WHEN NOT coalesce(m.is_ended, false) THEN CASE WHEN m.\"group\" = ANY(%s) "
+                            f"THEN '{NO_HEAD_COPY}' WHEN m.\"group\" = ANY(%s) THEN '{NO_HEAD}' END END "
+                            "FROM g2p_group_membership m WHERE m.\"group\" IS NOT NULL", (copied, no_head), with_id)
         self.no_head = len(no_head)
         for kind, table, ruled_out, why in (
                 ("phone", "g2p_phone_number", f"x.disabled IS NOT NULL OR {NOT_FARMER}",

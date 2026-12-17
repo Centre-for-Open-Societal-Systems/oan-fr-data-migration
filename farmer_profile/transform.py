@@ -44,6 +44,14 @@ NO_HEAD = ("its household has no one head in farmer profile: the household is no
            "one; Gen2 asks for one when the farmer is next registered or approved)")
 NO_HEAD_NOT_A_FARMER = ("not a farmer, and its household has no one head in farmer profile: the household is not "
                         "migrated")
+# ... and its people are a copy of a household the migration places (source.copies: same names, gender, birth date
+# and role, one for one; Gen1 production 24764 = 24757 imported twice, 17 Dec 2026): they are in Gen2 through that one
+NO_HEAD_COPY = ("not a farmer, and its household has no one head in farmer profile; its people are the same as those of "
+                "another household, which is migrated (the value: names, gender, birth date and role): a copy, not "
+                "migrated again, they are in Gen2 through that household")
+NO_HEAD_COPY_FARMER = ("in a household with no one head in farmer profile that is a copy of another, migrated household "
+                       "(same names, gender, birth date and role): may be the same person as the farmer in the value, "
+                       "who is migrated there")
 # Archived in farmer profile: Gen2's own status for it (decided 8 Dec 2026)
 ARCHIVED = ("ARCHIVED", "Archived in farmer profile")
 # A farmer in this state (not disabled) is a draft: Gen2's register has no draft status, so a draft farmer is
@@ -78,6 +86,8 @@ PLACEMENT = {
     "alone_not_migrated": "people who are not farmers, in no household: not migrated",
     "no_head": "farmers whose household has no one head in farmer profile: the household is not migrated",
     "no_head_not_migrated": "people who are not farmers, in such a household: not migrated",
+    "no_head_copy": "people who are not farmers, in such a household that is a copy of another (the same people): "
+                    "not migrated again, they are in Gen2 through that household",
 }
 # Gen2's farmer intake forms and the Farmer register they feed (farmer-extension, register-metadata
 # g2p_intake_form_definitions.sql): "Farmer registration (Data Migration)", the normal form with the data migration
@@ -452,6 +462,7 @@ class Transformer:
                 self.issue("check", _entity(fid, farmers), fid, "household", ", ".join(map(str, gids)),
                            "in several households in farmer profile: linked to the lowest household id")
         no_head = {row["farmer_id"]: row["household_id"] for row in data.get("headless", ())}
+        copy_of = {row["farmer_id"]: (row["copy_of"], row.get("twin")) for row in data.get("headless", ()) if row.get("copy_of")}
         for fid, person in people.items():
             alone = fid not in household_of
             if fid not in farmers and not alone:
@@ -467,6 +478,14 @@ class Transformer:
                     out.placement["no_head"] += 1
                     household_of[fid] = None
                     self.issue("check", "farmer", fid, "household", no_head[fid], NO_HEAD)
+                    if fid in copy_of:
+                        other, twin = copy_of[fid]
+                        self.issue("check", "farmer", fid, "duplicate", f"farmer {twin} in household {other}", NO_HEAD_COPY_FARMER)
+                elif fid in copy_of:
+                    other, twin = copy_of[fid]
+                    out.placement["no_head_copy"] += 1
+                    self.issue("skipped", "household_member", fid, "household",
+                               f"{no_head[fid]} is a copy of {other} (this person: {twin})", NO_HEAD_COPY)
                 else:
                     out.placement["no_head_not_migrated"] += 1
                     self.issue("skipped", "household_member", fid, "household", no_head[fid], NO_HEAD_NOT_A_FARMER)
@@ -809,6 +828,8 @@ class Transformer:
         newer = {**self.id_fields(fid, foundational, fin, reg_ids.get("RID")), "is_orphan": C.yes_no(f.get("is_orphan")),
                  # Gen1's "approximate birthdate", the other way round (farmer-registry 1.0.6); no birth date: no answer
                  "knows_exact_birth_date": False if f.get("birthdate_not_exact") is True else (True if f["birthdate"] else None),
+                 # Gen1's ODK member ID, on the farmer too (farmer-registry 1.0.7); the member record has it as well
+                 "odk_member_id": reg_ids.get("Member ODK ACK ID"),
                  "import_sources": f.get("source_dbs") or None, "legacy_farmer_id": clean_farmer_id(f["farmer_id"])}
         row.update({column: value for column, value in newer.items() if self.has_column("Farmer", column)})
         # the typed region and zone fill the names Gen1 left empty; the woreda, kebele and language

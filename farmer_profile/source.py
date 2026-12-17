@@ -172,6 +172,54 @@ def select_farmers(conn, limit=None, ids=None, complete=False) -> list[int]:
         return [r[0] for r in cur.fetchall()]
 
 
+def copies(conn, households: list[int]) -> dict[int, tuple[int, dict[int, int]]]:
+    """The households without one head that are a copy of one the migration places: every person in them (in scope,
+    now) has a twin there, one for one, with the same given, family and grandfather name, gender, birth date and
+    role. Gen1 production's 24764 is 24757 imported twice from ODK, its head lost (17 Dec 2026): its people are in Gen2
+    through 24757. household -> (the household it copies, {person: their twin})."""
+    if not households:
+        return {}
+    kinds = lambda m: ("(SELECT string_agg(k.name, ',' ORDER BY k.name) FROM g2p_group_membership_g2p_group_membership_kind_rel r "  # noqa: E731
+                       f"JOIN g2p_group_membership_kind k ON k.id = r.g2p_group_membership_kind_id WHERE r.g2p_group_membership_id = {m}.id)")
+    with conn.cursor() as cur:
+        cur.execute('SELECT m."group", m.individual FROM g2p_group_membership m JOIN res_partner p ON p.id = m.individual '
+                    'WHERE m."group" = ANY(%s) AND NOT coalesce(m.is_ended, false) AND ' + IN_SCOPE, (households,))
+        people = {}
+        for h, pid in cur.fetchall():
+            people.setdefault(h, set()).add(pid)
+        cur.execute(f"""
+            SELECT m."group", m.individual, t."group", t.individual
+              FROM g2p_group_membership m JOIN res_partner p ON p.id = m.individual
+              JOIN res_partner q ON q.id <> p.id AND q.is_registrant AND NOT q.is_group
+               AND q.given_name IS NOT DISTINCT FROM p.given_name AND q.family_name IS NOT DISTINCT FROM p.family_name
+               AND q.gf_name_eng IS NOT DISTINCT FROM p.gf_name_eng AND q.gender IS NOT DISTINCT FROM p.gender
+               AND q.birthdate IS NOT DISTINCT FROM p.birthdate
+              JOIN g2p_group_membership t ON t.individual = q.id AND NOT coalesce(t.is_ended, false)
+               AND t."group" IS NOT NULL AND t."group" <> m."group"
+             WHERE m."group" = ANY(%s) AND NOT coalesce(m.is_ended, false) AND {IN_SCOPE}
+               AND {kinds('m')} IS NOT DISTINCT FROM {kinds('t')}""", (households,))
+        twins = {}  # (household, other household) -> {person: [their twins there]}
+        for h, pid, other, twin in cur.fetchall():
+            twins.setdefault((h, other), {}).setdefault(pid, []).append(twin)
+        others = sorted({o for _, o in twins})
+        cur.execute(HEADED.format(' AND m."group" = ANY(%s)'), (others,))
+        placed = {r[0] for r in cur.fetchall()}
+    out = {}
+    for (h, other), by_person in sorted(twins.items()):
+        if h in out or other not in placed or set(by_person) != people.get(h, set()):
+            continue
+        pairs, used = {}, set()
+        for pid in sorted(by_person, key=lambda p: len(by_person[p])):  # one twin each, the scarce first
+            twin = next((t for t in sorted(by_person[pid]) if t not in used), None)
+            if twin is None:
+                break
+            pairs[pid] = twin
+            used.add(twin)
+        if len(pairs) == len(people[h]):
+            out[h] = (other, pairs)
+    return out
+
+
 def read(conn, farmer_ids: list[int]) -> dict:
     with conn.cursor() as cur:
         # The households of these farmers that are migrated, and every member of them
@@ -193,6 +241,12 @@ def read(conn, farmer_ids: list[int]) -> dict:
              WHERE m.individual = ANY(%s) AND NOT coalesce(m.is_ended, false) AND m."group" IS NOT NULL
                AND m."group" NOT IN (""" + headed + """)
              ORDER BY 1, 2""", (farmer_ids, farmer_ids))
+        # the ones that are a copy of a household the migration places: which household, and each person's twin there
+        copy = copies(conn, sorted({r["household_id"] for r in no_head}))
+        for r in no_head:
+            if r["household_id"] in copy:
+                other, pairs = copy[r["household_id"]]
+                r["copy_of"], r["twin"] = other, pairs.get(r["farmer_id"])
         everyone = sorted(set(farmer_ids) | {m["farmer_id"] for m in memberships})
         # The household (group) itself: its address, whether it is disabled or archived, and its kind
         households = _rows(cur, """
