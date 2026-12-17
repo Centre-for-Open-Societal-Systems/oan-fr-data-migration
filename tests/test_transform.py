@@ -326,6 +326,12 @@ def test_land_location_is_its_own_kebele_else_its_farmers(transformer):
     assert [(i.odoo_id, i.field) for i in out.issues if i.entity == "land"] == [(4, "land_kebele")]
 
 
+def test_land_year_of_acquisition_is_the_gen1_date(transformer):
+    out = transformer(data([farmer(1)], lands=[land(1, 1, year_of_acquisition=date(2015, 6, 20)),
+                                               land(2, 1, year_of_acquisition=None)]))
+    assert [l["year_of_acquisition"] for l in out.lands] == ["2015-06-20", None]
+
+
 def test_land_codes_and_shape(transformer):
     out = transformer(data([farmer(1)], lands=[land(1, 1, means_of_acquisition="Rent", soil_fertility="High",
                                                     polygon_data="[[9.0, 38.0], [9.1, 38.0], [9.1, 38.1]]")]))

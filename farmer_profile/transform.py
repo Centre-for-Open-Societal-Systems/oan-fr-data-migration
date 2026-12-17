@@ -1019,7 +1019,7 @@ class Transformer:
                 "land_ownership_type": self.code("land", l["id"], "ownership_type", l["ownership_type"], C.LAND_OWNERSHIP),
                 # As Gen2 sets it on every save: whether the land has a certificate file
                 "certificate_provided": bool(l["has_certificate"]),
-                "year_of_acquisition": year.year if isinstance(year, date) else None,
+                "year_of_acquisition": year.isoformat() if isinstance(year, date) else None,
                 **{column: l[column] or None for column in C.OPEN_TEXT["Land"]},  # as farmer profile has it
                 "remark": l["remark"],
                 # As the registry keeps it (derivations._name_kebele): the kebele's name, as Gen1 shows it; its P-code
