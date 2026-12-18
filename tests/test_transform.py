@@ -316,6 +316,17 @@ def land(id_, partner, **kw):
     return row
 
 
+def test_year_of_acquisition_is_the_date_where_the_registry_keeps_a_date(transformer):
+    """Gen1 keeps a date. A registry with a date column (1.0.7-develop.144 on) gets it as it is; one before, its year."""
+    from datetime import date as d
+    out = transformer(data([farmer(1)], lands=[land(1, 1, year_of_acquisition=d(2016, 3, 9)), land(2, 1)]))
+    got = [l["year_of_acquisition"] for l in out.lands]
+    if transformer.is_date_column("Land", "year_of_acquisition"):
+        assert got == [d(2016, 3, 9), None]
+    else:
+        assert got == [2016, None]
+
+
 def test_certificate_provided_is_whether_the_land_has_a_file(transformer):
     """As Gen2 sets it on every save, not Gen1's tick box: a land ticked without a file is reported."""
     out = transformer(data([farmer(1)], lands=[

@@ -734,6 +734,15 @@ class Transformer:
         return row
 
     @staticmethod
+    def is_date_column(register, column) -> bool:
+        """Whether the registry keeps this column as a date (Land.year_of_acquisition: a date since farmer-registry
+        1.0.7-develop.144, a year as a number before)."""
+        import sqlalchemy as sa
+        from .load import _plan
+        col = _plan(register)[0].__table__.columns.get(column)
+        return col is not None and isinstance(col.type, sa.Date)
+
+    @staticmethod
     def has_column(register, column) -> bool:
         """Whether the registry's register has this column (some are newer than the oldest registry
         the migration still runs on: fieldmap.NEWER)."""
@@ -1040,7 +1049,9 @@ class Transformer:
                 "land_ownership_type": self.code("land", l["id"], "ownership_type", l["ownership_type"], C.LAND_OWNERSHIP),
                 # As Gen2 sets it on every save: whether the land has a certificate file
                 "certificate_provided": bool(l["has_certificate"]),
-                "year_of_acquisition": year.year if isinstance(year, date) else None,
+                # Gen1's date as it is where the registry keeps a date; else its year
+                "year_of_acquisition": (year if self.is_date_column("Land", "year_of_acquisition") else year.year)
+                if isinstance(year, date) else None,
                 **{column: l[column] or None for column in C.OPEN_TEXT["Land"]},  # as farmer profile has it
                 "remark": l["remark"],
                 # As the registry keeps it (derivations._name_kebele): the kebele's name, as Gen1 shows it; its P-code
