@@ -896,7 +896,7 @@ class Transformer:
 
     def id_fields(self, fid, foundational, fin, rid) -> dict:
         """What farmer profile holds with each ID that is migrated, as it is: its status, description and expiry date;
-        and Fayda's own answer, for the FAN (else the FIN)."""
+        and Fayda's own answer, for the FAN (else the FIN), and the RID's in its own columns (farmer-registry #516)."""
         rows = {"foundational_id": self.id_rows.get((fid, "FAN"), {}) if foundational else {},
                 "fin": self.id_rows.get((fid, "UID"), {}) if fin else {},
                 "rid": self.id_rows.get((fid, "RID"), {}) if rid else {}}
@@ -905,8 +905,11 @@ class Transformer:
             out.update({f"{name}_status": row.get("status") or None, f"{name}_description": row.get("description") or None,
                         f"{name}_expiry_date": row.get("expiry_date")})
         answer = rows["foundational_id"] or rows["fin"]
-        return {**out, "fayda_validated": {"true": True, "false": False}.get(answer.get("fayda_processed")),
-                "fayda_response": answer.get("fayda_response_status") or None}
+        validated = {"true": True, "false": False}
+        return {**out, "fayda_validated": validated.get(answer.get("fayda_processed")),
+                "fayda_response": answer.get("fayda_response_status") or None,
+                "rid_validated": validated.get(rows["rid"].get("fayda_processed")),
+                "rid_response": rows["rid"].get("fayda_response_status") or None}
 
     def household(self, gid, group, memberships, people, ids, details):
         members = [(m, people.get(m["farmer_id"])) for m in memberships]

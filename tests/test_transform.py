@@ -672,6 +672,24 @@ def test_the_registrys_data_migration_fields(transformer, monkeypatch):
         assert [f[c] for c in (*ID_FIELDS, *MIGRATION_FIELDS)] == [None] * 15
 
 
+def test_the_rids_fayda_answer_is_in_its_own_columns_where_the_registry_has_them(transformer, monkeypatch):
+    """farmer-registry #516 (1.0.8): rid_validated and rid_response hold Fayda's answer for the RID, as Gen1 has it;
+    the FAN's stays in fayda_validated and fayda_response."""
+    rid = with_the_id("RID", "R-1", status="invalid", fayda_processed="false", fayda_response_status="REJECTED")
+    fan = with_the_id("FAN", "1111222233334444", fayda_processed="true", fayda_response_status="PROCESSED")
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: True))
+    f = transformer(data([farmer(1)], ids=[rid, fan])).farmers[0]
+    assert [f[c] for c in ("fayda_validated", "fayda_response", "rid_validated", "rid_response")] == \
+        [True, "PROCESSED", False, "REJECTED"]
+    f = transformer(data([farmer(1)], ids=[with_the_id("RID", "R-1")])).farmers[0]
+    assert [f[c] for c in ("fayda_validated", "fayda_response", "rid_validated", "rid_response")] == [None] * 4
+    # a registry without the columns (before 1.0.8) gets none of them
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: column not in
+                                                                       ("rid_validated", "rid_response")))
+    f = transformer(data([farmer(1)], ids=[rid])).farmers[0]
+    assert "rid_validated" not in f and "rid_response" not in f and f["rid_status"] == "invalid"
+
+
 def test_the_fin_is_kept_out_of_the_reports_like_every_id():
     from farmer_profile.delta import HIDDEN
     from farmer_profile.verification import shown

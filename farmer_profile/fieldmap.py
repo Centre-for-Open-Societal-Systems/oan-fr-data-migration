@@ -224,8 +224,8 @@ g2p.reg.id | value | M | Farmer.foundational_id, Farmer.fin, Farmer.rid, Farmer.
 g2p.reg.id | status | M | Farmer.foundational_id_status, Farmer.fin_status, Farmer.rid_status | of the FAN, the FIN and the RID, as it is, where the registry has the columns
 g2p.reg.id | expiry_date | M | Farmer.foundational_id_expiry_date, Farmer.fin_expiry_date, Farmer.rid_expiry_date | as the status
 g2p.reg.id | description | M | Farmer.foundational_id_description, Farmer.fin_description, Farmer.rid_description | as the status
-g2p.reg.id | fayda_processed | M | Farmer.fayda_validated | of the FAN, else the FIN, where the registry has the column
-g2p.reg.id | fayda_response_status | M | Farmer.fayda_response | of the FAN, else the FIN, where the registry has the column
+g2p.reg.id | fayda_processed | M | Farmer.fayda_validated, Farmer.rid_validated | of the FAN, else the FIN; the RID's in rid_validated (farmer-registry #516); where the registry has the columns
+g2p.reg.id | fayda_response_status | M | Farmer.fayda_response, Farmer.rid_response | as fayda_processed
 
 g2p.phone.number | partner_id | M | FarmerPhone.link_internal_record_id |
 g2p.phone.number | phone_no | M | FarmerPhone.phone_number | normalized; duplicates of a farmer dropped
@@ -366,7 +366,9 @@ NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "oth
          ("Land", "nrlais_status"), ("Land", "nrlais_checked_at"), ("Land", "nrlais_response"),
          ("Farmer", "import_sources"), ("Farmer", "is_orphan"), ("FarmerPhone", "date_collected"),
          # farmer-registry 1.0.7 (17 Dec 2026): the ODK member ID on the farmer as well
-         ("Farmer", "odk_member_id")}
+         ("Farmer", "odk_member_id"),
+         # farmer-registry #516 (1.0.8, 18 Dec 2026): Fayda's answer for the RID
+         ("Farmer", "rid_validated"), ("Farmer", "rid_response")}
 
 TARGET = {
     ("Farmer", "functional_record_id"): (AFTER, "the registry's ID worker allocates it (FR- and 10 digits) from the queue the "
