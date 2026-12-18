@@ -198,6 +198,38 @@ def test_households_left_out(hist):
     assert w.one("SELECT count(*) FROM migration.history_version WHERE register = 'Farmer'") == 2
 
 
+def test_a_first_partial_load_archives_only_its_records_changes_and_the_full_one_the_rest(hist):
+    """apply --migrated-only (production's first load of 2,000, 18 Dec 2026): the changes, lines and update requests
+    of the records loaded so far, nothing else; a full apply after it adds the rest, the lines before the partial
+    one's included."""
+    w = hist
+    w.farmers(4)
+    w.household(900, 1, 2)
+    w.household(901, 3, 4)
+    change(w, 1, "res.partner", 3, "write", 6, "2026-01-05 09:00", 100, [("given_name", "a", "b")])
+    change(w, 2, "res.partner", 1, "write", 6, "2026-01-06 09:00", 101, [("given_name", "c", "d")])
+    change(w, 3, "res.partner", 4, "write", 6, "2026-01-07 09:00", 102, [("given_name", "e", "f")])
+    change(w, 4, "res.partner", 2, "write", 6, "2026-01-08 09:00", 103, [("family_name", "g", "h")])
+    w.source("INSERT INTO res_partner_change_request (id, partner_id, name, state, create_date) VALUES "
+             "(1, 1, 'r1', 'approved', now()), (2, 3, 'r2', 'approved', now())")
+    assert w.migrate("--ids", "1", "2")[0] == 0
+    code, out = history(w, "apply", "--migrated-only", "--only", "archive")
+    assert code == 0, out
+    assert w.rows("SELECT gen1_log_id, status FROM migration.gen1_change_log ORDER BY 1") == [(2, "linked"), (4, "linked")]
+    assert w.rows("SELECT gen1_log_id FROM migration.gen1_change_log_line ORDER BY 1") == [(2,), (4,)]
+    assert w.one("SELECT count(*) FROM migration.gen1_archive_partial") == 1
+    assert history(w, "apply", "--migrated-only", "--only", "requests")[0] == 0
+    assert w.rows("SELECT gen1_request_id FROM migration.gen1_change_request") == [(1,)]
+    # the rest of farmer profile, then the full archive: every change and line, the partial mark gone
+    assert w.migrate()[0] == 0
+    code, out = history(w, "apply", "--only", "archive")
+    assert code == 0, out
+    assert w.rows("SELECT gen1_log_id, status FROM migration.gen1_change_log ORDER BY 1") == \
+        [(1, "linked"), (2, "linked"), (3, "linked"), (4, "linked")]
+    assert w.one("SELECT count(*) FROM migration.gen1_change_log_line") == 4
+    assert w.one("SELECT count(*) FROM migration.gen1_archive_partial") == 0
+
+
 def test_photos_are_kept_once(hist):
     w = hist
     w.farmers(1)

@@ -783,9 +783,12 @@ class Health:
             return
         try:
             if audit is not None:
+                # only the loaded records' changes so far (history.py apply --migrated-only): not all of Gen1's yet
+                partial = H.is_partial(self.raw)
+                note = {"split_by": "Archive", "split_value": "only the loaded records' changes so far"} if partial else {}
                 for (metric, gen1), (_, _, mine) in zip(archived, HISTORY_ARCHIVED):
                     self.all_of(QUALITY, metric, self.one(f"SELECT count(*) FROM migration.{mine}"),
-                                H.one(audit, f"SELECT count(*) FROM {gen1}"), blocking=True)
+                                H.one(audit, f"SELECT count(*) FROM {gen1}"), blocking=not partial, **note)
         finally:
             if audit is not None:
                 audit.close()
