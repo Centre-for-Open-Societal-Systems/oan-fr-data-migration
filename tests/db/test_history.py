@@ -220,6 +220,10 @@ def test_a_first_partial_load_archives_only_its_records_changes_and_the_full_one
     assert w.one("SELECT count(*) FROM migration.gen1_archive_partial") == 1
     assert history(w, "apply", "--migrated-only", "--only", "requests")[0] == 0
     assert w.rows("SELECT gen1_request_id FROM migration.gen1_change_request") == [(1,)]
+    # measured against the loaded records' part of Gen1: the check passes
+    assert history(w, "apply", "--migrated-only", "--only", "versions")[0] == 0
+    code, out = history(w, "validate")
+    assert code == 0, out
     # the rest of farmer profile, then the full archive: every change and line, the partial mark gone
     assert w.migrate()[0] == 0
     code, out = history(w, "apply", "--only", "archive")

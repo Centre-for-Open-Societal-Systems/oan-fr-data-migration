@@ -782,20 +782,19 @@ class Health:
             self.log.warning("history.py has not run: the record history is not checked")
             return
         try:
+            # what Gen1 has: all of it, or after a partial archive (history.py apply --migrated-only) the loaded
+            # records' changes only, so a first load of part of farmer profile is measured against its own part
+            in_gen1 = H.gen1_counts(self.raw, audit, self.conn)
+            note = {"split_by": "Archive", "split_value": "the loaded records' only"} if H.is_partial(self.raw) else {}
             if audit is not None:
-                # only the loaded records' changes so far (history.py apply --migrated-only): not all of Gen1's yet
-                partial = H.is_partial(self.raw)
-                note = {"split_by": "Archive", "split_value": "only the loaded records' changes so far"} if partial else {}
                 for (metric, gen1), (_, _, mine) in zip(archived, HISTORY_ARCHIVED):
-                    self.all_of(QUALITY, metric, self.one(f"SELECT count(*) FROM migration.{mine}"),
-                                H.one(audit, f"SELECT count(*) FROM {gen1}"), blocking=not partial, **note)
+                    self.all_of(QUALITY, metric, self.one(f"SELECT count(*) FROM migration.{mine}"), in_gen1[mine],
+                                blocking=True, **note)
         finally:
             if audit is not None:
                 audit.close()
-        in_gen1 = H.one(self.conn, "SELECT count(*) FROM res_partner_change_request") \
-            if H.table_exists(self.conn, "public", "res_partner_change_request") else 0
-        self.all_of(QUALITY, HISTORY_REQUESTS, self.one("SELECT count(*) FROM migration.gen1_change_request"), in_gen1,
-                    blocking=True)
+        self.all_of(QUALITY, HISTORY_REQUESTS, self.one("SELECT count(*) FROM migration.gen1_change_request"),
+                    in_gen1.get("gen1_change_request", 0), blocking=True, **note)
         try:
             problems, counts = H.check(self.raw, H.registers(self.raw))
         except H.SetupError as exc:

@@ -364,6 +364,29 @@ def _logs_of(audit, records, size, chunk=5000):
             yield from stream(audit, LOG_BY_RECORD_SQL, size, (model, ids[i:i + chunk]))
 
 
+def gen1_counts(dst, audit=None, src=None) -> dict:
+    """What the archive should hold, counted in Gen1: all of it, or after a partial archive (apply --migrated-only)
+    the changes, field lines and update requests of the loaded records only."""
+    partial, out = is_partial(dst), {}
+    ids = _ids_by_model(gen1_records(dst)) if partial else {}
+    chunks = lambda xs: (xs[i:i + 5000] for i in range(0, len(xs), 5000))
+    if audit is not None:
+        if partial:
+            out["gen1_change_log"] = sum(one(audit, "SELECT count(*) FROM g2p_change_log WHERE model_model = %s AND "
+                                                    "res_id = ANY(%s)", (m, c)) for m, xs in ids.items() for c in chunks(xs))
+            out["gen1_change_log_line"] = sum(one(audit, "SELECT count(*) FROM g2p_change_log_line WHERE log_id IN (SELECT "
+                                                         "id FROM g2p_change_log WHERE model_model = %s AND res_id = ANY(%s))",
+                                                  (m, c)) for m, xs in ids.items() for c in chunks(xs))
+        else:
+            out["gen1_change_log"] = one(audit, "SELECT count(*) FROM g2p_change_log")
+            out["gen1_change_log_line"] = one(audit, "SELECT count(*) FROM g2p_change_log_line")
+    if src is not None and table_exists(src, "public", "res_partner_change_request"):
+        out["gen1_change_request"] = sum(one(src, "SELECT count(*) FROM res_partner_change_request WHERE partner_id = "
+                                                  "ANY(%s)", (c,)) for c in chunks(ids["res.partner"])) if partial else \
+            one(src, "SELECT count(*) FROM res_partner_change_request")
+    return out
+
+
 def archive_log(dst, audit, src, run_id, size, log, migrated_only=False) -> collections.Counter:
     """Farmer profile's change log into migration.gen1_change_log(_line): all of it, or (migrated_only) only the
     changes of the records the migration has so far."""
@@ -1126,19 +1149,15 @@ def check(dst, regs, audit=None, src=None) -> tuple[list, dict]:
         problems.append(("archive", "gen1_change_log_line", r["gen1_line_id"], "not_accounted_for"))
     counts["lines"] = dict((r["used"] or "(none yet)", r["n"]) for r in rows(
         dst, "SELECT used, count(*) AS n FROM migration.gen1_change_log_line GROUP BY 1 ORDER BY 1"))
-    if audit is not None:
-        for gen1, mine, label in (("g2p_change_log", "gen1_change_log", "changes"),
-                                  ("g2p_change_log_line", "gen1_change_log_line", "field lines")):
-            a, b = one(audit, f"SELECT count(*) FROM {gen1}"), one(dst, f"SELECT count(*) FROM migration.{mine}")
-            counts[mine] = b
-            if a != b:
-                problems.append(("archive", mine, "", f"Gen1 has {a} {label}, the archive {b}"))
-    if src is not None and table_exists(src, "public", "res_partner_change_request"):
-        a = one(src, "SELECT count(*) FROM res_partner_change_request")
-        b = one(dst, "SELECT count(*) FROM migration.gen1_change_request")
-        counts["gen1_change_request"] = b
+    # what Gen1 has: all of it, or after a partial archive (apply --migrated-only) the loaded records' only
+    scope = " of the loaded records" if is_partial(dst) else ""
+    for mine, a in gen1_counts(dst, audit, src).items():
+        label = {"gen1_change_log": "changes", "gen1_change_log_line": "field lines",
+                 "gen1_change_request": "update requests"}[mine]
+        b = one(dst, f"SELECT count(*) FROM migration.{mine}")
+        counts[mine] = b
         if a != b:
-            problems.append(("archive", "gen1_change_request", "", f"Gen1 has {a} update requests, the archive {b}"))
+            problems.append(("archive", mine, "", f"Gen1 has {a} {label}{scope}, the archive {b}"))
     for r in rows(dst, """SELECT gen1_log_id, gen2_id FROM migration.gen1_change_log c WHERE status = 'linked'
                            AND NOT EXISTS (SELECT 1 FROM migration.migrated_record m WHERE m.gen2_id = c.gen2_id)"""):
         problems.append(("archive", "gen1_change_log", r["gen1_log_id"], f"linked to unknown record {r['gen2_id']}"))
