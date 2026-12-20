@@ -1010,9 +1010,15 @@ row id").
   ID), and so is a FIN the registry has no field for. `national_id_masked` is
   twelve `*` and the FAN's last four digits. A registry loaded before this rule
   has FINs as Fayda IDs: empty it and load again.
+- **Has a national ID (20 Dec 2026).** Yes for a farmer whose FAN or FIN is migrated, whatever
+  farmer profile's answer: many have one and the answer no, and Gen2 shows the Fayda ID only on a
+  yes (on a no it asks for the RID). Without either it is farmer profile's answer, and no when
+  there is none. A farmer loaded before this rule keeps the old answer until the household is
+  written again (`--overwrite`): a rerun looks only for changes in farmer profile.
 - **Data migration related fields** (farmer-registry PR 402). Where the
   registry has them, a farmer gets the status, description and expiry date of the
-  FAN, the FIN and the RID as Gen1 has them, Fayda's answer, the Gen1 Farmer ID
+  FAN, the FIN and the RID as Gen1 has them, Fayda's answer (of the FAN, else the FIN;
+  the FIN's and the RID's in columns of their own too, 1.0.10 on), the Gen1 Farmer ID
   (`legacy_farmer_id`, a draft's too), the source databases and the orphan flag,
   and a phone gets the date it was collected; a land gets its NRLAIS status and check
   time when Gen1 has NRLAIS's answer (found or not found). Not filled: the enrichment,

@@ -809,7 +809,9 @@ class Transformer:
             "disabled": C.yes_no(f["is_disabled"]),
             "farming_type": self.code("farmer", fid, "farming_type", f["farming_type"], C.FARMING_TYPE),
             "has_personal_phone": C.yes_no(f["has_personal_phone"]),
-            "has_national_id": C.yes_no(f["has_national_id"]) if f["has_national_id"] else bool(foundational or fin),
+            # a FAN or a FIN is a national ID, whatever Gen1's answer (20 Dec 2026): Gen1 says no for most farmers who
+            # have one, and Gen2 shows the Fayda ID only on a yes (on a no it asks for the RID instead)
+            "has_national_id": bool(foundational or fin) or C.yes_no(f["has_national_id"]) or False,
             "is_household_head": C.yes_no(f["hh_is_household_head"]),
             "is_psnp_user": f["is_psnp_user"],
             "is_farmer": C.yes_no(f["is_farmer"]),  # always yes: only a yes gets a Farmer record
@@ -896,7 +898,8 @@ class Transformer:
 
     def id_fields(self, fid, foundational, fin, rid) -> dict:
         """What farmer profile holds with each ID that is migrated, as it is: its status, description and expiry date;
-        and Fayda's own answer, for the FAN (else the FIN), and the RID's in its own columns (farmer-registry #516)."""
+        and Fayda's own answer, for the FAN (else the FIN), and the FIN's and the RID's each in its own columns too, as
+        the registry's own check writes them (farmer-registry #516, #525)."""
         rows = {"foundational_id": self.id_rows.get((fid, "FAN"), {}) if foundational else {},
                 "fin": self.id_rows.get((fid, "UID"), {}) if fin else {},
                 "rid": self.id_rows.get((fid, "RID"), {}) if rid else {}}
@@ -908,8 +911,8 @@ class Transformer:
         validated = {"true": True, "false": False}
         return {**out, "fayda_validated": validated.get(answer.get("fayda_processed")),
                 "fayda_response": answer.get("fayda_response_status") or None,
-                "rid_validated": validated.get(rows["rid"].get("fayda_processed")),
-                "rid_response": rows["rid"].get("fayda_response_status") or None}
+                **{f"{name}_validated": validated.get(rows[name].get("fayda_processed")) for name in ("fin", "rid")},
+                **{f"{name}_response": rows[name].get("fayda_response_status") or None for name in ("fin", "rid")}}
 
     def household(self, gid, group, memberships, people, ids, details):
         members = [(m, people.get(m["farmer_id"])) for m in memberships]

@@ -73,7 +73,7 @@ res.partner | education | M | Farmer.education_level, HouseholdMember.education_
 res.partner | is_disabled | M | Farmer.disabled, HouseholdMember.is_disabled | yes/no
 res.partner | farming_type | M | Farmer.farming_type | FARMING_TYPE code list
 res.partner | has_personal_phone | M | Farmer.has_personal_phone | yes/no
-res.partner | has_national_id | M | Farmer.has_national_id | yes/no; empty: whether a FIN or FAN is there
+res.partner | has_national_id | M | Farmer.has_national_id | yes when a FAN or FIN is there, whatever the answer (20 Dec 2026: Gen2 shows the Fayda ID only on a yes); else the answer, and no when it is empty
 res.partner | hh_is_household_head | M | Farmer.is_household_head | yes/no; also picks the head when the membership does not say; a farmer in no household gets one of their own only when yes (decided 9 Dec 2026)
 res.partner | is_psnp_user | M | Farmer.is_psnp_user |
 res.partner | is_farmer | M | Farmer.is_farmer | yes/no; only yes is a farmer (decided 8 Dec 2026). No, or no answer: no Farmer record, a household member only (their lands and crops reported, skipped)
@@ -224,8 +224,8 @@ g2p.reg.id | value | M | Farmer.foundational_id, Farmer.fin, Farmer.rid, Farmer.
 g2p.reg.id | status | M | Farmer.foundational_id_status, Farmer.fin_status, Farmer.rid_status | of the FAN, the FIN and the RID, as it is, where the registry has the columns
 g2p.reg.id | expiry_date | M | Farmer.foundational_id_expiry_date, Farmer.fin_expiry_date, Farmer.rid_expiry_date | as the status
 g2p.reg.id | description | M | Farmer.foundational_id_description, Farmer.fin_description, Farmer.rid_description | as the status
-g2p.reg.id | fayda_processed | M | Farmer.fayda_validated, Farmer.rid_validated | of the FAN, else the FIN; the RID's in rid_validated (farmer-registry #516); where the registry has the columns
-g2p.reg.id | fayda_response_status | M | Farmer.fayda_response, Farmer.rid_response | as fayda_processed
+g2p.reg.id | fayda_processed | M | Farmer.fayda_validated, Farmer.fin_validated, Farmer.rid_validated | of the FAN, else the FIN; the FIN's and the RID's in fin_validated and rid_validated too (farmer-registry #525, #516); where the registry has the columns
+g2p.reg.id | fayda_response_status | M | Farmer.fayda_response, Farmer.fin_response, Farmer.rid_response | as fayda_processed
 
 g2p.phone.number | partner_id | M | FarmerPhone.link_internal_record_id |
 g2p.phone.number | phone_no | M | FarmerPhone.phone_number | normalized; duplicates of a farmer dropped
@@ -368,7 +368,9 @@ NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "oth
          # farmer-registry 1.0.7 (17 Dec 2026): the ODK member ID on the farmer as well
          ("Farmer", "odk_member_id"),
          # farmer-registry #516 (1.0.8, 18 Dec 2026): Fayda's answer for the RID
-         ("Farmer", "rid_validated"), ("Farmer", "rid_response")}
+         ("Farmer", "rid_validated"), ("Farmer", "rid_response"),
+         # farmer-registry #525 (1.0.10, 20 Dec 2026): and for the FIN
+         ("Farmer", "fin_validated"), ("Farmer", "fin_response")}
 
 TARGET = {
     ("Farmer", "functional_record_id"): (AFTER, "the registry's ID worker allocates it (FR- and 10 digits) from the queue the "

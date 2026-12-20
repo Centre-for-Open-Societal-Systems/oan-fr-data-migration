@@ -690,6 +690,38 @@ def test_the_rids_fayda_answer_is_in_its_own_columns_where_the_registry_has_them
     assert "rid_validated" not in f and "rid_response" not in f and f["rid_status"] == "invalid"
 
 
+def test_the_fins_fayda_answer_is_in_its_own_columns_where_the_registry_has_them(transformer, monkeypatch):
+    """farmer-registry #525 (1.0.10): fin_validated and fin_response hold Fayda's answer for the FIN. With no FAN it is
+    in fayda_validated and fayda_response too, as the registry's own check of a FIN writes it."""
+    columns = ("fayda_validated", "fayda_response", "fin_validated", "fin_response")
+    fin = with_the_id("UID", "123456789012", fayda_processed="false", fayda_response_status="REJECTED")
+    fan = with_the_id("FAN", "1111222233334444", fayda_processed="true", fayda_response_status="PROCESSED")
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: True))
+    f = transformer(data([farmer(1)], ids=[fin, fan])).farmers[0]
+    assert [f[c] for c in columns] == [True, "PROCESSED", False, "REJECTED"]
+    f = transformer(data([farmer(1)], ids=[fin])).farmers[0]
+    assert [f[c] for c in columns] == [False, "REJECTED", False, "REJECTED"]
+    # a FIN that is left out (not 12 digits) takes its answer with it
+    f = transformer(data([farmer(1)], ids=[{**fin, "value": "12 34"}])).farmers[0]
+    assert [f[c] for c in columns] == [None] * 4
+    # a registry without the columns (before 1.0.10) gets none of them
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: not column.startswith("fin_")))
+    f = transformer(data([farmer(1)], ids=[fin])).farmers[0]
+    assert not {"fin_validated", "fin_response"} & set(f) and f["fayda_response"] == "REJECTED"
+
+
+def test_a_farmer_with_a_fan_or_fin_has_a_national_id_whatever_gen1_answered(transformer):
+    """20 Dec 2026: most Gen1 farmers with a Fayda ID have the answer no, and Gen2 hides the Fayda ID on a no."""
+    def answer(gen1, *ids):
+        return transformer(data([farmer(1, has_national_id=gen1)], ids=list(ids))).farmers[0]["has_national_id"]
+    fan, fin = with_the_id("FAN", "1111222233334444"), with_the_id("UID", "123456789012")
+    assert [answer(gen1, i) for i in (fan, fin) for gen1 in ("no", "yes", None)] == [True] * 6
+    # neither: the answer as it is, no when there is none; a RID is for who has no Fayda ID, and one left out is none
+    rid, bad = with_the_id("RID", "R-1"), with_the_id("FAN", "1234")
+    assert [answer(gen1) for gen1 in ("no", "yes", None)] == [False, True, False]
+    assert [answer("no", rid), answer(None, rid), answer("no", bad)] == [False, False, False]
+
+
 def test_the_fin_is_kept_out_of_the_reports_like_every_id():
     from farmer_profile.delta import HIDDEN
     from farmer_profile.verification import shown
