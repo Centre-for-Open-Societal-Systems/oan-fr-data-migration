@@ -82,6 +82,30 @@ def test_an_untouched_draft_is_rewritten_when_gen1_changes_it(world):
     assert intake(world, "lands") == 4
 
 
+def test_a_rewritten_draft_keeps_its_photo_and_land_certificates(world):
+    """They are linked after the load, by the file steps: a rewrite (Gen1 changed, or --overwrite) must not drop them."""
+    start(world)
+    farmer = world.one("SELECT gen2_id FROM migration.migrated_record WHERE kind = 'farmer' AND odoo_id = 1")
+    land = world.one("SELECT min(internal_record_id::text) FROM g2p_intake_form_lands WHERE link_internal_record_id = %s", farmer)
+    world.rows("UPDATE g2p_intake_form_farmers SET record_image_document_id = 'photo-1' WHERE internal_record_id = %s", farmer)
+    world.rows("UPDATE g2p_intake_form_lands SET certificate_storage_id = 'certificate-1' WHERE internal_record_id = %s", land)
+
+    def links():
+        return (world.one("SELECT first_name FROM g2p_intake_form_farmers WHERE internal_record_id = %s", farmer),
+                world.rows("SELECT internal_record_id::text, record_image_document_id FROM g2p_intake_form_farmers "
+                           "WHERE record_image_document_id IS NOT NULL"),
+                world.rows("SELECT internal_record_id::text, certificate_storage_id FROM g2p_intake_form_lands "
+                           "WHERE certificate_storage_id IS NOT NULL"))
+    world.source("UPDATE res_partner SET given_name = 'Changed' WHERE id = 1")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert links() == ("Changed", [(farmer, "photo-1")], [(land, "certificate-1")])
+    household = world.one("SELECT household_key FROM migration.migrated_record WHERE kind = 'farmer' AND odoo_id = 1")
+    code, out = world.migrate("--overwrite", household)
+    assert code == 0, out[-3000:]
+    assert links() == ("Changed", [(farmer, "photo-1")], [(land, "certificate-1")])
+
+
 def test_a_draft_approved_in_gen1_is_a_conflict_not_a_second_record(world):
     start(world)
     world.source("UPDATE res_partner SET state = 'approved' WHERE id = 1")

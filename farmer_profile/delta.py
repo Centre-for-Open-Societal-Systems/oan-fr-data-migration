@@ -25,6 +25,7 @@ import importlib
 import io
 
 from sqlalchemy import types as sa_types
+from sqlalchemy.dialects import postgresql
 
 from . import fieldmap as F
 from . import load
@@ -192,11 +193,23 @@ def _submission_id(farmer_odoo_id) -> str:
     return submission_id(farmer_odoo_id)
 
 
+@functools.lru_cache(maxsize=None)
+def _filled_later(table) -> dict:
+    """An intake table's columns that a later step fills, with their SQL types: a farmer's photo
+    (gen1-photos-to-garage), a land's certificate (minio-to-garage)."""
+    for register in F.REGISTERS:
+        columns = getattr(_models(), f"G2PIntakeForm{register}").__table__
+        if columns.name == table:
+            return {c.name: c.type.compile(dialect=postgresql.dialect()) for c in columns.columns if c.name not in KEEP
+                    and F.target_status(register, c.name, F.sources_of(register, c.name))[0] in (F.AFTER, F.T_NOT_YET)}
+    return {}
+
+
 def write_intake(cur, prepared: load.Prepared) -> list[tuple]:
     """The draft farmers' submissions: the ones the registry has are rewritten (their rows deleted and made
-    again; draft_problems said nobody has worked on them), the others added. Returns (action, gen2_id, field,
-    old, new) as write() does: ADDED for the records of a new submission, one UPDATED for each farmer of a
-    rewritten one."""
+    again; draft_problems said nobody has worked on them), the others added. The photo and the land certificates
+    linked to them since the load are kept. Returns (action, gen2_id, field, old, new) as write() does: ADDED for
+    the records of a new submission, one UPDATED for each farmer of a rewritten one."""
     if load.SUBMISSIONS not in prepared.tables or not prepared.tables[load.SUBMISSIONS][1]:
         return []
     models = _models()
@@ -204,8 +217,15 @@ def write_intake(cur, prepared: load.Prepared) -> list[tuple]:
     sids = [str(r[names.index("submission_id")]) for r in rows]
     cur.execute(f"SELECT submission_id::text FROM {_q(load.SUBMISSIONS)} WHERE submission_id::text = ANY(%s)", (sids,))
     existing = [r[0] for r in cur.fetchall()]
+    linked = []  # (table, column, its type, the records' ids, their values)
     for table in _intake_tables(models):
         if existing:
+            for column, kind in _filled_later(table).items():
+                cur.execute(f"SELECT internal_record_id::text, {_q(column)}::text FROM {_q(table)} "
+                            f"WHERE submission_id::text = ANY(%s) AND {_q(column)} IS NOT NULL", (existing,))
+                found = cur.fetchall()
+                if found:
+                    linked.append((table, column, kind, [r[0] for r in found], [r[1] for r in found]))
             cur.execute(f"DELETE FROM {_q(table)} WHERE submission_id::text = ANY(%s)", (existing,))
     farmers = models.G2PIntakeFormFarmer.__tablename__
     out = []
@@ -224,6 +244,9 @@ def write_intake(cur, prepared: load.Prepared) -> list[tuple]:
                 out.append(("ADDED", gen2_id, "", None, None))
             elif table == farmers:
                 out.append(("UPDATED", gen2_id, "submission", None, "rewritten from farmer profile"))
+    for table, column, kind, ids, values in linked:
+        cur.execute(f"UPDATE {_q(table)} t SET {_q(column)} = k.value::{kind} FROM unnest(%s::text[], %s::text[]) "
+                    f"AS k(id, value) WHERE t.internal_record_id::text = k.id AND t.{_q(column)} IS NULL", (ids, values))
     return out
 
 
