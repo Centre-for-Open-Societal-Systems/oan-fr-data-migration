@@ -278,6 +278,13 @@ def test_scores_are_computed_again(world):
         world.source("UPDATE res_partner SET given_name = 'X' WHERE id = 10")
         world.migrate()
         assert world.one("SELECT count(*) FROM g2p_completion_score_computation_queue WHERE compute_status = 'PENDING'") == 1
+        # scores turned off (production, 18 Dec 2026): an update queues none either
+        world.rows("UPDATE g2p_completion_score_computation_queue SET compute_status = 'COMPLETED'")
+        world.source("UPDATE res_partner SET given_name = 'Again' WHERE id = 10")
+        code, out = world.migrate("--all", "--no-completion-scores")
+        assert code == 0, out[-3000:]
+        assert world.one("SELECT first_name FROM g2p_register_farmers WHERE legacy_id = '10'") == "Again"
+        assert world.one("SELECT count(*) FROM g2p_completion_score_computation_queue WHERE compute_status = 'PENDING'") == 0
     finally:
         world.rows("UPDATE g2p_register_definitions SET completion_score_required = false")
 

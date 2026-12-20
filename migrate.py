@@ -111,7 +111,7 @@ def parse_args(argv):
     parser.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1),
                         help="processes preparing batches in parallel (default: up to 4)")
     parser.add_argument("--no-finalize", action="store_true", help="do not queue functional ids and scores")
-    parser.add_argument("--no-completion-scores", action="store_true", help="queue functional ids only")
+    parser.add_argument("--no-completion-scores", action="store_true", help="queue functional ids only: no scores for the records added, nor for those updated")
     parser.add_argument("--pack-only", action="store_true",
                         help="check codes and locations against the country pack, not the Master Data Service "
                              "(local tests only; without it MDS_API_URL must be set)")
@@ -457,7 +457,8 @@ class Loader:
                 o["changes"] = by_unit[key]
                 batch.updated(o["unit"], o["fingerprint"], o["issues"], o["records"],
                               {r[2] for r in previous[key]} - produced[key], by_unit[key])
-            finalize.requeue_scores(cur, models, {c[3] for o in going for c in o["changes"] if c[1] == "farmer"})
+            if not (self.args.no_completion_scores or self.args.no_finalize):
+                finalize.requeue_scores(cur, models, {c[3] for o in going for c in o["changes"] if c[1] == "farmer"})
             if self.tracked:
                 tracking.apply(cur, self.run_id, batch)
                 tracking.accept_edits(cur, {k for o in going if o.get("forced") for k in o["owners"]})
