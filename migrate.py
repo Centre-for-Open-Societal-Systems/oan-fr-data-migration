@@ -315,8 +315,9 @@ def _restart(outcomes, start):
 class Loader:
     """Writes the units of a batch, and finds the ones that cannot be written."""
 
-    def __init__(self, engine, log, run_id, tracked, dry_run):
+    def __init__(self, engine, log, run_id, tracked, dry_run, scores=True):
         self.engine, self.log, self.run_id, self.tracked, self.dry_run = engine, log, run_id, tracked, dry_run
+        self.scores = scores  # queue the completion scores of updated farmers again (not with --no-completion-scores)
 
     def sort_out(self, outcomes):
         """Units new to the migration's tables may be in the registry already (from
@@ -457,7 +458,7 @@ class Loader:
                 o["changes"] = by_unit[key]
                 batch.updated(o["unit"], o["fingerprint"], o["issues"], o["records"],
                               {r[2] for r in previous[key]} - produced[key], by_unit[key])
-            if not (self.args.no_completion_scores or self.args.no_finalize):
+            if self.scores:
                 finalize.requeue_scores(cur, models, {c[3] for o in going for c in o["changes"] if c[1] == "farmer"})
             if self.tracked:
                 tracking.apply(cur, self.run_id, batch)
@@ -684,7 +685,8 @@ class Run:
                     if have_tables else tracking.NoState()
                 yield b, [(u, state.plan(u)) for u in group]
 
-        loader = Loader(self.engine, log, self.run_id, self.tracked, args.dry_run)
+        loader = Loader(self.engine, log, self.run_id, self.tracked, args.dry_run,
+                        scores=not (args.no_completion_scores or args.no_finalize))
         with open(self.run_dir / "issues.csv", "w", newline="", encoding="utf-8") as handle:
             out = csv.DictWriter(handle, fieldnames=tracking.ISSUE_COLUMNS)
             out.writeheader()
