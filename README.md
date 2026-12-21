@@ -971,7 +971,11 @@ These are reported per record, so each can be revisited:
   stays in the register with its members, and the drafts link to it. Gen2
   removes a link to a household that is not in the register yet when the
   submission is approved, so the head's submission has to be approved first.
-  A draft that is approved in Gen 1 or Gen 2 later, or a
+  A draft approved in Gen 1 later moves to the register when nobody worked on
+  its submission in Gen 2: the submission is deleted, and the farmer's records
+  are written to the register as a first load writes an approved farmer's (the
+  same ids, the photo and land certificates linked since, a Gen2 number queued;
+  decided 21 Dec 2026). A draft approved in Gen 2, or a
   submission that staff worked on in Gen 2, is a conflict, not overwritten;
   an untouched submission is rewritten when Gen 1 changes it. The report and
   health check count these farmers separately ("Farmer drafts in the farmer

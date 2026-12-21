@@ -16,9 +16,12 @@ Neither is done to a household the registry has edited since (tracking.edited):
 that is a conflict, for a person to decide.
 
 A draft farmer is in Gen2's farmer intake form, not its register (transform.route). A change to it
-rewrites its submission, when nobody has touched the submission in Gen2. Where a farmer is no longer
-where it was loaded (approved in farmer profile since, or back to draft), or its submission was
-changed or approved in Gen2, draft_problems() says so and the household is a conflict.
+rewrites its submission, when nobody has touched the submission in Gen2. A draft farmer profile has
+approved since it was loaded moves to the register, when nobody has touched its submission in Gen2:
+the submission is deleted and its records are added to the register, as a first load would have
+written them (take_submissions). Where a farmer is otherwise no longer where it was loaded (back to
+draft), or its submission was changed or approved in Gen2, draft_problems() says so and the
+household is a conflict.
 """
 import functools
 import importlib
@@ -41,6 +44,8 @@ QUIET = {"search_text", "record_name", "last_approved_at", "last_approved_by", "
 HIDDEN = {"foundational_id", "fin", "rid", "odk_farmer_id", "odk_member_id", "pula_id", "psut"}
 REDACTED = "[redacted]"
 REMOVED_REASON = "No longer in farmer profile (migration)"
+# A draft approved in farmer profile since the load, whose submission nobody worked on in Gen2
+MOVED = "approved in farmer profile since it was loaded: moved from the farmer intake form to the register"
 
 
 def _models():
@@ -139,6 +144,16 @@ def write(cur, prepared: load.Prepared) -> list[tuple]:
     return out + write_intake(cur, prepared)
 
 
+def write_moving(cur, prepared: load.Prepared, moving=()) -> list[tuple]:
+    """write(), after the submissions of the drafts that move to the register are deleted (moving: (odoo_id,
+    gen2_id, submission_id) from draft_problems); the photo and land certificates linked to them since the load
+    are put on their register rows. One UPDATED (field submission) for each farmer that moved."""
+    linked = take_submissions(cur, [s for _, _, s in moving])
+    out = write(cur, prepared)
+    _put_links(cur, linked)
+    return out + [("UPDATED", gen2_id, "submission", None, MOVED) for _, gen2_id, _ in moving]
+
+
 def _intake_tables(models) -> list[str]:
     """The intake form's tables, the children first (a submission is deleted after its rows)."""
     tables = [getattr(models, f"G2PIntakeForm{r}").__tablename__ for r in reversed(F.REGISTERS)]
@@ -154,9 +169,20 @@ def untouched(row) -> bool:
             and last_updated_at == first_created_at)
 
 
-def draft_problems(cur, models, prepared, records) -> list[str]:
+def _submission(cur, farmer_odoo_id):
+    """A draft farmer's submission, held until the transaction ends: (draft_status, approval_status,
+    first_created_at, last_updated_at), or None."""
+    cur.execute(f"SELECT draft_status, approval_status, first_created_at, last_updated_at FROM "
+                f"{_q(load.SUBMISSIONS)} WHERE submission_id = %s FOR UPDATE", (_submission_id(farmer_odoo_id),))
+    return cur.fetchone()
+
+
+def draft_problems(cur, models, prepared, records, moving=None) -> list[str]:
     """Why an update cannot bring this household's draft farmers: they are not where the update puts them,
-    or their submission was worked on in Gen2. [] when it can. records: (kind, odoo_id, gen2_id) now in."""
+    or their submission was worked on in Gen2. [] when it can. records: (kind, odoo_id, gen2_id) now in.
+    moving, a list: a draft farmer profile approved since the load, whose submission nobody worked on in Gen2,
+    is no problem: (odoo_id, gen2_id, submission_id) is added to it, for write_moving() to move it to the register.
+    Without it, such a farmer is a problem as before."""
     farmers = [(odoo_id, gen2_id) for kind, odoo_id, gen2_id in records if kind == "farmer"]
     if not farmers:
         return []
@@ -177,12 +203,17 @@ def draft_problems(cur, models, prepared, records) -> list[str]:
         elif now == "intake" and in_register:
             out.append(f"farmer {odoo_id} was approved in farmer profile when it was loaded, and is a draft there now")
         elif now == "register" and in_intake and not in_register:
-            out.append(f"farmer {odoo_id} was a draft when it was loaded, and is no longer one in farmer profile: "
-                       "its submission in Gen2 has to be approved or rejected there")
+            row = _submission(cur, odoo_id)
+            if moving is not None and row is not None and untouched(row):
+                moving.append((odoo_id, gen2_id, _submission_id(odoo_id)))
+            elif row is not None and not untouched(row):
+                out.append(f"farmer {odoo_id} was a draft when it was loaded, and is approved in farmer profile now; "
+                           f"its submission was worked on in Gen2 ({row[0]}, {row[1]}): it has to be decided there")
+            else:
+                out.append(f"farmer {odoo_id} was a draft when it was loaded, and is no longer one in farmer profile: "
+                           "its submission in Gen2 has to be approved or rejected there")
         elif now == "intake" and in_intake:
-            cur.execute(f"SELECT draft_status, approval_status, first_created_at, last_updated_at FROM "
-                        f"{_q(load.SUBMISSIONS)} WHERE submission_id = %s FOR UPDATE", (_submission_id(odoo_id),))
-            row = cur.fetchone()
+            row = _submission(cur, odoo_id)
             if row is not None and not untouched(row):
                 out.append(f"farmer {odoo_id}: its submission was worked on in Gen2 ({row[0]}, {row[1]})")
     return out
@@ -205,6 +236,51 @@ def _filled_later(table) -> dict:
     return {}
 
 
+def _register_table(intake_table) -> str:
+    """The register table an intake form table's rows go to when the submission is approved."""
+    models = _models()
+    for register in F.REGISTERS:
+        if getattr(models, f"G2PIntakeForm{register}").__tablename__ == intake_table:
+            return getattr(models, f"G2PRegister{register}").__tablename__
+    raise KeyError(intake_table)
+
+
+def _links_of(cur, table, sids, to=None) -> list[tuple]:
+    """The photo and land certificates linked to these submissions' rows of an intake table since the load:
+    (the table to put them on, column, its type, the records' ids, their values), one per column that has any."""
+    out = []
+    for column, kind in _filled_later(table).items():
+        cur.execute(f"SELECT internal_record_id::text, {_q(column)}::text FROM {_q(table)} "
+                    f"WHERE submission_id::text = ANY(%s) AND {_q(column)} IS NOT NULL", (sids,))
+        found = cur.fetchall()
+        if found:
+            out.append((to or table, column, kind, [r[0] for r in found], [r[1] for r in found]))
+    return out
+
+
+def _put_links(cur, linked):
+    """Put the links _links_of() found back, on the rows of the same records that have none."""
+    for table, column, kind, ids, values in linked:
+        cur.execute(f"UPDATE {_q(table)} t SET {_q(column)} = k.value::{kind} FROM unnest(%s::text[], %s::text[]) "
+                    f"AS k(id, value) WHERE t.internal_record_id::text = k.id AND t.{_q(column)} IS NULL", (ids, values))
+
+
+def take_submissions(cur, sids) -> list[tuple]:
+    """The submissions of drafts farmer profile approved since the load (draft_problems: nobody worked on them in
+    Gen2), deleted with their rows, as Gen2 empties a submission into the register when it approves it; write()
+    then adds the records to the register, with the same ids. Returns their links, for _put_links() to put on the
+    register's rows."""
+    sids = list(sids)
+    if not sids:
+        return []
+    linked = []
+    for table in _intake_tables(_models()):
+        if table != load.SUBMISSIONS:
+            linked += _links_of(cur, table, sids, _register_table(table))
+        cur.execute(f"DELETE FROM {_q(table)} WHERE submission_id::text = ANY(%s)", (sids,))
+    return linked
+
+
 def write_intake(cur, prepared: load.Prepared) -> list[tuple]:
     """The draft farmers' submissions: the ones the registry has are rewritten (their rows deleted and made
     again; draft_problems said nobody has worked on them), the others added. The photo and the land certificates
@@ -220,12 +296,7 @@ def write_intake(cur, prepared: load.Prepared) -> list[tuple]:
     linked = []  # (table, column, its type, the records' ids, their values)
     for table in _intake_tables(models):
         if existing:
-            for column, kind in _filled_later(table).items():
-                cur.execute(f"SELECT internal_record_id::text, {_q(column)}::text FROM {_q(table)} "
-                            f"WHERE submission_id::text = ANY(%s) AND {_q(column)} IS NOT NULL", (existing,))
-                found = cur.fetchall()
-                if found:
-                    linked.append((table, column, kind, [r[0] for r in found], [r[1] for r in found]))
+            linked += _links_of(cur, table, existing)
             cur.execute(f"DELETE FROM {_q(table)} WHERE submission_id::text = ANY(%s)", (existing,))
     farmers = models.G2PIntakeFormFarmer.__tablename__
     out = []
@@ -244,9 +315,7 @@ def write_intake(cur, prepared: load.Prepared) -> list[tuple]:
                 out.append(("ADDED", gen2_id, "", None, None))
             elif table == farmers:
                 out.append(("UPDATED", gen2_id, "submission", None, "rewritten from farmer profile"))
-    for table, column, kind, ids, values in linked:
-        cur.execute(f"UPDATE {_q(table)} t SET {_q(column)} = k.value::{kind} FROM unnest(%s::text[], %s::text[]) "
-                    f"AS k(id, value) WHERE t.internal_record_id::text = k.id AND t.{_q(column)} IS NULL", (ids, values))
+    _put_links(cur, linked)
     return out
 
 

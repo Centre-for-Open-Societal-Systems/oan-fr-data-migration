@@ -431,7 +431,9 @@ class Loader:
             for o in outcomes:
                 touched = edited & {r[2] for r in previous[o["unit"].key]}
                 # a draft farmer's place: the farmer intake form, unless it was approved there or in farmer profile
-                problems = delta.draft_problems(cur, models, o["prepared"], previous[o["unit"].key])
+                # (approved in farmer profile, and its submission untouched in Gen2: it moves to the register)
+                moving = []
+                problems = delta.draft_problems(cur, models, o["prepared"], previous[o["unit"].key], moving)
                 if problems:
                     o.update(do="conflict", what=f"changed in farmer profile ({o['what']}), and: " + "; ".join(problems)
                                                  + ": not touched")
@@ -441,8 +443,12 @@ class Loader:
                                                  f"{len(touched)} of its records since: not touched")
                     batch.conflict(o["unit"], o["fingerprint"], o["what"])
                 else:
+                    if moving:
+                        o["what"] += f"; {len(moving)} draft farmer(s) {delta.MOVED}"
+                    o["moving"] = moving
                     going.append(o)
-            changes = delta.write(cur, load.merge(o["prepared"] for o in going)) if going else []
+            changes = delta.write_moving(cur, load.merge(o["prepared"] for o in going),
+                                         [m for o in going for m in o["moving"]]) if going else []
             known = {r[2]: (r[0], r[1]) for rs in previous.values() for r in rs}
             known.update({r[2]: (r[0], r[1]) for o in going for r in o["records"]})
             owner = {i: o["unit"].key for o in going for i in produced[o["unit"].key]}
