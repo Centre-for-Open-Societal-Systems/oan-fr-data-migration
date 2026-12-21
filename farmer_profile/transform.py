@@ -780,6 +780,15 @@ class Transformer:
             self.issue("dropped", "farmer", fid, "additional_g2p_info", None, "not a JSON object: left out")
         typed = lambda question: _answer(extra.pop(question, (None, None))[1])  # noqa: E731
         language = self.code("farmer", fid, "primary_Language", f["language"], self.codes.language)
+        # Gen1's ODK import left the language empty when the form's answer did not match its list ("other": the list's
+        # Other Languages has code Other) and kept the answer as a typed one. An answer that is on the list is the
+        # language; a language typed in words stays in other_language.
+        said = _answer(extra.get("primarylanguage", (None, None))[1])
+        if language is None and not f["language"] and said and self.codes.language(said):
+            language = self.codes.language(said)
+            extra.pop("primarylanguage")
+            self.issue("check", "farmer", fid, "primary_Language", said,
+                       "empty in farmer profile; its ODK answer, kept beside it, is on the language list: taken")
         names = self.names(f)
         income = [C.lookup(C.INCOME, name) for name in income_names]
         others = [n for n, code in zip(income_names, income) if code is None and n not in (None, "")]

@@ -233,6 +233,19 @@ def test_free_text_answers_on_a_registry_with_the_other_columns(transformer, mon
     assert not [i for i in out.issues if i.field.startswith("additional_g2p_info")]
 
 
+def test_an_odk_language_answer_gen1_did_not_match_is_the_language(transformer, monkeypatch):
+    """Gen1's ODK import kept "other" as a typed answer and left the language empty: it is the list's Other. A language
+    Gen1 has, or one typed in words, stays as it was."""
+    import json
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: True))
+    out = transformer(data([farmer(1, additional_g2p_info=json.dumps(json.dumps({"Primary Language": "other"}))),
+                            farmer(2, language="Amharic", additional_g2p_info=json.dumps({"Primary Language": "other"})),
+                            farmer(3, additional_g2p_info=json.dumps({"Primary Language": "Typed L"}))]))
+    got = {f["legacy_id"]: (f["mother_tongue"], f["language_spoken"], f["other_language"]) for f in out.farmers}
+    assert got == {"1": ("Other", "Other", None), "2": ("Amharic", "Amharic", "other"), "3": (None, None, "Typed L")}
+    assert [(i.severity, i.odoo_id, i.value) for i in out.issues if i.field == "primary_Language"] == [("check", 1, "other")]
+
+
 def test_free_text_answers_that_are_not_an_object(transformer):
     for text, reported in (("not json", True), ('["a list"]', True), ("", False), (None, False), ("{}", False)):
         out = transformer(data([farmer(1, additional_g2p_info=text)]))

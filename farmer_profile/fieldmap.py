@@ -62,7 +62,7 @@ res.partner | gf_name_amh | M | Farmer.grandfather_name_amharic, HouseholdMember
 res.partner | first_name_other | M | Farmer.first_name_local, HouseholdMember.first_name_local | the name in the farmer's language; one Gen2's form would refuse for that language is reported
 res.partner | family_name_other | M | Farmer.middle_name_local, HouseholdMember.middle_name_local |
 res.partner | gf_name_other | M | Farmer.last_name_local, HouseholdMember.last_name_local |
-res.partner | primary_Language | M | Farmer.mother_tongue, Farmer.language_spoken | through the LANGUAGE code list; local_language is left empty
+res.partner | primary_Language | M | Farmer.mother_tongue, Farmer.language_spoken | through the LANGUAGE code list; local_language is left empty; empty, with an ODK answer on the list kept as a typed one (Gen1's ODK import missed "other"): that answer
 res.partner | gender | M | Farmer.gender, HouseholdMember.gender | GENDER code list
 res.partner | birthdate | M | Farmer.birth_date, HouseholdMember.birth_date |
 res.partner | birthdate_ec | R | Farmer.birth_date_ec, HouseholdMember.birth_date_ec | computed again from birthdate
