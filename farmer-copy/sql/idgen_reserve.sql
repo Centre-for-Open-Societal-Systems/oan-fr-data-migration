@@ -4,7 +4,6 @@ SELECT format('SELECT count(*) FROM (SELECT 1 FROM %I p JOIN fc_number n ON n.id
               'id_pool_' || t, t)
   FROM unnest(ARRAY['farmer', 'household']) t
 \gexec
-\gexec
 -- TAKEN already, with no record on the target that carries it
 SELECT format($q$SELECT '@taken|' || count(*) FROM %I p JOIN fc_number n ON n.id_value = p.id_value AND n.id_type = %L
                   WHERE p.status = 'TAKEN' AND NOT n.have$q$, 'id_pool_' || t, t)

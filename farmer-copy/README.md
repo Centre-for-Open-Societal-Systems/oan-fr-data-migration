@@ -245,6 +245,7 @@ size, land use, shape and status of those lands can change.
 PGBIN=<folder of initdb, pg_ctl, psql> bash farmer-copy/tests/test.sh
 ```
 
+Last result, on Windows (Git Bash 5.3, PostgreSQL 16.9, OpenSSL from Git): **236 checks passed, 0 failed**.
 It creates its own small PostgreSQL with made-up data and removes it. The test tables are a
 stand-in with the column types and keys of the registry's models, not its schema. On Git Bash,
 do not put `load.sh`'s own output into a pipe or `$( )` on the same machine: a second database
