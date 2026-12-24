@@ -276,10 +276,11 @@ def _xy_points(text):
 
 
 def fayda(value):
-    """A Fayda ID without its spaces (farmer profile writes a FIN as 0000 0000 0000), or None."""
+    """A Fayda ID without its spaces and dashes (farmer profile writes a FIN as 0000 0000 0000, and some as
+    0000-0000-0000: decided 23 Dec 2026), or None."""
     if value is None:
         return None
-    return re.sub(r"\s+", "", str(value)) or None
+    return re.sub(r"[\s-]+", "", str(value)) or None
 
 
 def fayda_shape(value) -> str:
@@ -365,6 +366,11 @@ def _member_answered(person) -> bool:
 OTHER_COOPERATIVE = {"primary_cooperative": "other pc", "cooperative_union": "other cu"}
 # Their questions in additional_g2p_info, as _question() keys them
 TYPED_COOPERATIVE = {"primary_cooperative": "primarycooperative", "cooperative_union": "cooperativeunion"}
+# ... and the registry's columns for the typed name (farmer-registry #543; fieldmap.NEWER), and its 'Other' picks
+OTHER_COOPERATIVE_COLUMN = {"primary_cooperative": "other_primary_cooperative", "cooperative_union": "other_coop_union"}
+OTHER_PICK = {"primary_cooperative": "Other PC", "cooperative_union": "Other CU"}
+# The kebele typed beside "Other" for a land: Gen1 keeps one per farmer
+TYPED_LAND_KEBELE = "landkebele"
 
 
 def cooperative_name(person, which):
@@ -378,6 +384,22 @@ def cooperative_name(person, which):
     if pick and pick.lower() == OTHER_COOPERATIVE[which]:
         return typed, None
     return pick, typed
+
+
+def cooperative_answer(person, which, has_other_column):
+    """(the name Gen2 gets, the typed name for its other_* column, the typed answer left out) for a cooperative or a
+    union. A registry with the other_* columns (farmer-registry #543) keeps the list's 'Other' as the pick and the
+    typed name beside it; one without them takes the typed name as the name (cooperative_name). Gen1's ODK import
+    leaves the pick empty when the farmer chose 'other' and keeps only the typed name: with the columns, that is
+    'Other PC' / 'Other CU' and the typed name."""
+    name, left_out = cooperative_name(person, which)
+    pick = _answer(person[which])
+    if has_other_column:
+        if pick and pick.lower() == OTHER_COOPERATIVE[which]:
+            return pick, name, None
+        if not pick and left_out:
+            return OTHER_PICK[which], left_out, None
+    return name, None, left_out
 
 
 def _ec(value):
@@ -417,6 +439,7 @@ class Transformer:
     def __call__(self, data: dict) -> Result:
         out = Result()
         self.out = out
+        self.typed_land_kebele = {}  # farmer -> (question, the land kebele typed beside "Other"): farmer() fills it
         ids = self.reg_ids(data["ids"], {f["id"]: "farmer" if is_farmer(f) else "household_member"
                                          for f in data["farmers"]})
         incomes, phones = {}, {}
@@ -870,6 +893,11 @@ class Transformer:
                            f"free-text answer: this registry has no {column} column yet")
         for question in TYPED_COOPERATIVE.values():  # membership_details takes them (or reports them)
             extra.pop(question, None)
+        # the land kebele typed beside "Other": lands() puts it on the farmer's lands that have no kebele
+        if self.has_column("Land", "other_land_kebele"):
+            key, value = extra.pop(TYPED_LAND_KEBELE, (None, None))
+            if _answer(value):
+                self.typed_land_kebele[fid] = (key, _answer(value))  # the question as Gen1 spells it, and the answer
         for question, (key, value) in extra.items():
             if _answer(value):
                 self.issue("dropped", "farmer", fid, f"additional_g2p_info.{key}", None, "free-text answer: no Gen2 column")
@@ -1051,6 +1079,10 @@ class Transformer:
 
     def lands(self, fid, farmer_row, rows, follows) -> list:
         out = []
+        question, typed_kebele = self.typed_land_kebele.get(fid, (None, None))
+        if typed_kebele and all(l["kebele_code"] for l in rows):
+            self.issue("dropped", "farmer", fid, f"additional_g2p_info.{question}", None,
+                       "typed land kebele, but every land of the farmer has a kebele (or there is no land): left out")
         for l in rows:
             row = _base("land", l["id"], l["create_date"], l["write_date"], link=farmer_row["internal_record_id"],
                         creator=l["creator"], approval=follows[0], status=follows[1])
@@ -1093,6 +1125,9 @@ class Transformer:
             if l["kebele_code"] and not kebele:
                 self.issue("dropped", "land", l["id"], "land_kebele", l["kebele_code"],
                            "no P-code in Master Data for this kebele: left empty, the land located at its farmer's location")
+            # the kebele typed beside "Other": Gen1 keeps one per farmer, so every land of theirs without a kebele has it
+            if typed_kebele and not l["kebele_code"]:
+                row["other_land_kebele"] = typed_kebele
             # where the land is: its own kebele, else where its farmer is (as Gen2's land report reads it)
             pcode = kebele or farmer_row["geo_lowest_level_value_id"]
             row.update({"geo_lowest_level_value_id": pcode, "country_code": "ET",
@@ -1221,13 +1256,22 @@ class Transformer:
         """The farmer's answers on cooperative, union and cluster: one row, made only when the farmer answered
         something. Its id is the farmer's, as farmer profile keeps them on the farmer."""
         fid = f["id"]
-        names = {}
+        names, others = {}, {}
         for which, field_ in (("primary_cooperative", "primary_cooperatives"), ("cooperative_union", "cooperative_unions")):
-            names[which], left_out = cooperative_name(f, which)
-            if left_out:  # the report names the field, not what was typed
+            column = OTHER_COOPERATIVE_COLUMN[which]
+            has_other = self.has_column("MembershipDetails", column)
+            names[which], typed_name, left_out = cooperative_answer(f, which, has_other)
+            picked_other = bool(f[which]) and str(f[which]).strip().lower() == OTHER_COOPERATIVE[which]
+            if has_other:
+                others[column] = typed_name
+            if picked_other and has_other:
+                if not typed_name:
+                    self.issue("check", "membership", fid, field_, f[which],
+                               f"'Other' chosen and no name typed: kept as the pick, {column} empty")
+            elif left_out:  # the report names the field, not what was typed
                 self.issue("dropped", "membership", fid, f"additional_g2p_info.{TYPED_COOPERATIVE[which]}", None,
                            "typed name beside a list answer that is not 'Other' (or beside none): left out")
-            elif f[which] and str(f[which]).strip().lower() == OTHER_COOPERATIVE[which] and not names[which]:
+            elif picked_other and not names[which]:
                 self.issue("dropped", "membership", fid, field_, f[which], "'Other' chosen and no name typed: left empty")
         commodity = None
         if f["primary_commodity"] not in (None, ""):
@@ -1243,6 +1287,7 @@ class Transformer:
             "is_farmer_cluster_member": C.yes_no(f["is_member_in_farmer_cluster"]),
             "farmer_cluster_role": _answer(f["role_in_farmer_cluster"]),
             "primary_commodity": commodity,
+            **others,
         }
         if not _member_answered(f):
             return

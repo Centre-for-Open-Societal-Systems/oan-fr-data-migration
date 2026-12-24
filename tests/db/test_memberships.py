@@ -89,10 +89,47 @@ def test_a_cooperative_the_farmer_typed_beside_other_is_loaded_and_compared(worl
                  "WHERE id = 1")
     code, out = world.migrate()
     assert code == 0, out[-3000:]
+    # a registry with the other_* columns (farmer-registry #543) keeps the pick, the typed name beside it
+    has_other = world.one("SELECT count(*) FROM information_schema.columns WHERE table_name = "
+                          "'g2p_register_membership_details' AND column_name = 'other_primary_cooperative'")
     assert world.rows("SELECT primary_cooperative_name, cooperative_union_name FROM g2p_register_membership_details "
-                      "WHERE internal_record_id = %s", record_id("membership", 1)) == [("Typed Coop", "Typed Union")]
+                      "WHERE internal_record_id = %s", record_id("membership", 1)) == \
+        [("Other PC", "Other CU") if has_other else ("Typed Coop", "Typed Union")]
     world.health()
     assert world.measured("Values lost without a reason", "membership")[0] == 0
     assert world.measured("Unexplained", "membership")[0] == 0
     code, out = world.verify()
     assert code == 0, out[-4000:]
+
+
+def test_typed_beside_other_goes_to_the_registrys_other_columns(world):
+    """farmer-registry #543: a cooperative or union picked as 'Other' keeps the pick and the name typed beside it; the
+    land kebele typed beside 'Other' goes on the farmer's lands without a kebele. Verify compares both."""
+    import pytest
+    if not world.one("SELECT count(*) FROM information_schema.columns WHERE table_name = 'g2p_register_lands' "
+                     "AND column_name = 'other_land_kebele'"):
+        pytest.skip("this registry has no columns for what is typed beside 'Other' (farmer-registry #543)")
+    world.farmers(1)  # lands 11 and 12
+    world.source("INSERT INTO g2p_kebele VALUES (900, '140101101001', 'K') ON CONFLICT (id) DO NOTHING")
+    world.source("UPDATE g2p_land_information SET land_kebele = 900 WHERE id = 11")
+    world.source("UPDATE res_partner SET is_member_of_primary_cooperative = 'yes', primary_cooperatives = 3, "
+                 "is_member_of_cooperative_union = 'yes', cooperative_unions = 2, additional_g2p_info = "
+                 "'{\"Primary Cooperative\": \"Typed Coop\", \"Cooperative Union\": \"Typed Union\", \"Land Kebele\": \"Typed LK\"}' "
+                 "WHERE id = 1")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.rows("SELECT primary_cooperative_name, other_primary_cooperative, cooperative_union_name, other_coop_union "
+                      "FROM g2p_register_membership_details WHERE internal_record_id = %s", record_id("membership", 1)) == \
+        [("Other PC", "Typed Coop", "Other CU", "Typed Union")]
+    assert world.rows("SELECT internal_record_id, other_land_kebele FROM g2p_register_lands ORDER BY land_id") == \
+        [(record_id("land", 11), None), (record_id("land", 12), "Typed LK")]
+    code, out = world.verify()
+    assert code == 0, out[-4000:]
+    world.rows("UPDATE g2p_register_lands SET other_land_kebele = NULL")
+    world.rows("UPDATE g2p_register_membership_details SET other_coop_union = 'Wrong'")
+    code, out = world.verify()
+    text = (world.folder() / "summary.txt").read_text() + out
+    assert code == 1, out[-4000:]
+    for check in ("land: the kebele typed beside 'Other' on each land without a kebele",
+                  "membership: cooperative union typed beside 'Other'"):
+        assert check in text, (check, text[-4000:])

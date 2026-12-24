@@ -211,8 +211,9 @@ def test_free_text_answers_go_to_their_columns(transformer):
     assert f["income_sources"] == ["other"] and f["source_of_income_other"] == "Bees"
     assert f["woreda_name"] is None and f["kebele_name"] is None
     dropped = sorted((i.field, i.reason) for i in out.issues if i.field.startswith("additional_g2p_info"))
-    expected = [("additional_g2p_info.primarycooperative",
-                 "typed name beside a list answer that is not 'Other' (or beside none): left out")]
+    # no pick and a typed cooperative: 'Other PC' on a registry with other_primary_cooperative, else left out
+    expected = [] if transformer.has_column("MembershipDetails", "other_primary_cooperative") else \
+        [("additional_g2p_info.primarycooperative", "typed name beside a list answer that is not 'Other' (or beside none): left out")]
     if not have:
         expected += [(f"additional_g2p_info.{q}", f"free-text answer: this registry has no {c} column yet")
                      for q, c in (("kebele", "other_kebele"), ("primarylanguage", "other_language"),
@@ -531,25 +532,99 @@ def typed(**answers):
     return json.dumps(answers)
 
 
-def test_a_cooperative_typed_beside_other_is_the_name(transformer):
-    """Gen1's lists have 'Other PC' and 'Other CU': the farmer types the name. Gen2's form does the same."""
+def other_columns(transformer, monkeypatch, have):
+    """The registry with (farmer-registry #543) or without the columns for what is typed beside 'Other'."""
+    real = type(transformer).has_column
+    new = {("Land", "other_land_kebele"), ("MembershipDetails", "other_primary_cooperative"),
+           ("MembershipDetails", "other_coop_union")}
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(
+        lambda register, column: have if (register, column) in new else real(register, column)))
+
+
+@pytest.mark.parametrize("have", [False, True])
+def test_a_cooperative_typed_beside_other(transformer, monkeypatch, have):
+    """Gen1's lists have 'Other PC' and 'Other CU': the farmer types the name. A registry with the other_* columns
+    keeps the pick and the typed name beside it, as its form does; one without them takes the typed name as the name."""
+    other_columns(transformer, monkeypatch, have)
     out = transformer(data([farmer(1, is_member_of_primary_cooperative="yes", primary_cooperative="Other PC",
                                    is_member_of_cooperative_union="yes", cooperative_union="Other CU",
                                    additional_g2p_info=typed(**{"Primary Cooperative": " Typed Coop ",
                                                                 "Cooperative Union": "Typed Union"}))]))
     r = out.memberships[0]
-    assert (r["primary_cooperative_name"], r["cooperative_union_name"]) == ("Typed Coop", "Typed Union")
+    if have:
+        assert (r["primary_cooperative_name"], r["other_primary_cooperative"], r["cooperative_union_name"],
+                r["other_coop_union"]) == ("Other PC", "Typed Coop", "Other CU", "Typed Union")
+    else:
+        assert (r["primary_cooperative_name"], r["cooperative_union_name"]) == ("Typed Coop", "Typed Union")
+        assert "other_primary_cooperative" not in r and "other_coop_union" not in r
     assert not [i for i in out.issues if i.entity in ("membership", "farmer") and i.severity == "dropped"]
 
 
-def test_other_without_a_typed_name_leaves_the_name_empty_and_says_so(transformer):
+@pytest.mark.parametrize("have", [False, True])
+def test_other_without_a_typed_name_says_so(transformer, monkeypatch, have):
+    other_columns(transformer, monkeypatch, have)
     out = transformer(data([farmer(1, is_member_of_primary_cooperative="yes", primary_cooperative="Other PC")]))
-    assert out.memberships[0]["primary_cooperative_name"] is None
-    assert [(i.severity, i.field, i.value) for i in out.issues if i.entity == "membership"] == \
-        [("dropped", "primary_cooperatives", "Other PC")]
+    r = out.memberships[0]
+    issues = [(i.severity, i.field, i.value) for i in out.issues if i.entity == "membership"]
+    if have:  # the pick is kept, nothing typed beside it
+        assert (r["primary_cooperative_name"], r["other_primary_cooperative"]) == ("Other PC", None)
+        assert issues == [("check", "primary_cooperatives", "Other PC")]
+    else:
+        assert r["primary_cooperative_name"] is None
+        assert issues == [("dropped", "primary_cooperatives", "Other PC")]
 
 
-def test_a_typed_name_beside_a_listed_cooperative_is_left_out_and_the_listed_one_kept(transformer):
+@pytest.mark.parametrize("have", [False, True])
+def test_a_typed_name_beside_a_listed_cooperative_is_left_out_either_way(transformer, monkeypatch, have):
+    other_columns(transformer, monkeypatch, have)
+    out = transformer(data([farmer(1, primary_cooperative="Hiwet", additional_g2p_info=typed(**{"Primary Cooperative": "X"}))]))
+    r = out.memberships[0]
+    assert r["primary_cooperative_name"] == "Hiwet" and r.get("other_primary_cooperative") is None
+    assert [(i.severity, i.field) for i in out.issues if i.entity == "membership"] == \
+        [("dropped", "additional_g2p_info.primarycooperative")]
+
+
+def test_a_typed_name_and_no_pick_is_other_on_a_registry_with_the_columns(transformer, monkeypatch):
+    """Gen1's ODK import leaves the pick empty when the farmer chose 'other', and keeps the typed name."""
+    other_columns(transformer, monkeypatch, True)
+    out = transformer(data([farmer(1, is_member_of_primary_cooperative="yes", is_member_of_cooperative_union="yes",
+                                   additional_g2p_info=typed(**{"Primary Cooperative": "Typed Coop",
+                                                                "Cooperative Union": "Typed Union"}))]))
+    r = out.memberships[0]
+    assert (r["primary_cooperative_name"], r["other_primary_cooperative"], r["cooperative_union_name"],
+            r["other_coop_union"]) == ("Other PC", "Typed Coop", "Other CU", "Typed Union")
+    assert not [i for i in out.issues if i.entity == "membership"]
+
+
+@pytest.mark.parametrize("have", [False, True])
+def test_a_land_kebele_typed_beside_other(transformer, monkeypatch, have):
+    """Gen1 keeps one typed land kebele per farmer; its lands without a kebele are the ones that chose 'Other'."""
+    other_columns(transformer, monkeypatch, have)
+    home = "140101101001"
+    out = transformer(data([farmer(1, kebele_code=home, additional_g2p_info=typed(**{"Land Kebele": " Typed LK "}))],
+                           lands=[land(1, 1, kebele_code=home), land(2, 1), land(3, 1)]))
+    issues = [(i.severity, i.entity, i.field, i.reason) for i in out.issues if "landkebele" in i.field.lower().replace(" ", "")]
+    if have:
+        assert [l.get("other_land_kebele") for l in out.lands] == [None, "Typed LK", "Typed LK"]
+        assert issues == []
+    else:
+        assert all("other_land_kebele" not in l for l in out.lands)
+        assert issues == [("dropped", "farmer", "additional_g2p_info.Land Kebele", "free-text answer: no Gen2 column")]
+
+
+def test_a_typed_land_kebele_with_no_land_to_put_it_on_is_reported(transformer, monkeypatch):
+    other_columns(transformer, monkeypatch, True)
+    home = "140101101001"
+    out = transformer(data([farmer(1, kebele_code=home, additional_g2p_info=typed(**{"Land Kebele": "Typed LK"})),
+                            farmer(2, additional_g2p_info=typed(**{"Land Kebele": "Typed LK"}))],
+                           lands=[land(1, 1, kebele_code=home)]))
+    assert [l.get("other_land_kebele") for l in out.lands] == [None]
+    assert [(i.odoo_id, i.field, i.value) for i in out.issues if "landkebele" in i.field.lower().replace(" ", "")] == \
+        [(1, "additional_g2p_info.Land Kebele", None), (2, "additional_g2p_info.Land Kebele", None)]
+
+
+def test_a_typed_name_beside_a_listed_cooperative_is_left_out_and_the_listed_one_kept(transformer, monkeypatch):
+    other_columns(transformer, monkeypatch, False)
     out = transformer(data([farmer(1, primary_cooperative="Hiwet", cooperative_union="Hadnet raya",
                                    additional_g2p_info=typed(**{"Primary Cooperative": "Typed Coop"})),
                             farmer(2, is_member_of_primary_cooperative="yes",
@@ -596,6 +671,19 @@ def test_fayda_id_loses_its_spaces_and_is_masked(transformer):
     assert (f["foundational_id"], f["national_id_masked"]) == ("1111222233334444", "************4444")
 
 
+def test_dashes_in_a_fan_or_fin_are_left_out_as_spaces_are(transformer, monkeypatch):
+    """Decided 23 Dec 2026: Gen1 has FANs and FINs written 0000-0000-0000-0000; the number is migrated."""
+    monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: True))
+    ids = reg_ids(1, FAN="1111-2222-3333-4444", UID="1234-5678-9012") + reg_ids(2, FAN="1111-2222-3333-444")
+    out = transformer(data([farmer(1), farmer(2)], ids=ids))
+    assert [(f["foundational_id"], f["fin"]) for f in out.farmers] == [("1111222233334444", "123456789012"), (None, None)]
+    assert [(i.odoo_id, i.field, i.value) for i in out.issues if i.field in ("fin", "foundational_id")] == \
+        [(2, "foundational_id", "15 digits")]
+    # the same number written with spaces and with dashes is one FAN, not two
+    out = transformer(data([farmer(1)], ids=reg_ids(1, FAN="1111 2222 3333 4444") + reg_ids(1, FAN="1111-2222-3333-4444")))
+    assert not [i for i in out.issues if i.field == "reg_ids"]
+
+
 def test_the_fin_is_never_the_fayda_id(transformer, monkeypatch):
     """Decided 11 Dec 2026 (farmer-registry PR 408): the FIN goes to fin only, a farmer's and a household member's."""
     monkeypatch.setattr(type(transformer), "has_column", staticmethod(lambda register, column: True))
@@ -619,7 +707,8 @@ def test_the_fin_is_never_the_fayda_id(transformer, monkeypatch):
 def test_fayda_shape_tells_what_an_id_is_made_of_without_it():
     from farmer_profile.transform import fayda_shape
     assert fayda_shape("1234 5678") == "8 digits"
-    assert fayda_shape("1234-5678-9012") == "12 digits, 2 other characters"
+    assert fayda_shape("1234-5678-9012") == "12 digits"  # dashes do not count either (23 Dec 2026)
+    assert fayda_shape("1234/5678/9012") == "12 digits, 2 other characters"
     assert fayda_shape("12345678901O") == "11 digits, 1 other character"
     assert fayda_shape("7") == "1 digit"
     assert fayda_shape("ABC") == "0 digits, 3 other characters"
@@ -637,8 +726,12 @@ def test_an_id_of_another_length_is_left_out(transformer):
     assert run(UID="1234 5678") == (None, None, [("dropped", "fin", "8 digits", fin)])
     assert run(UID="1111222233334444") == (None, None, [("dropped", "fin", "16 digits", fin)])
     assert run(FAN="123456789012") == (None, None, [("dropped", "foundational_id", "12 digits", fan)])
+    # dashes are left out as spaces are (23 Dec 2026): this FIN is 12 digits
+    has_fin = transformer.has_column("Farmer", "fin")
     assert run(UID="1234-5678-9012", FAN="1111 2222 3333 4444") == \
-        ("1111222233334444", None, [("dropped", "fin", "12 digits, 2 other characters", fin)])
+        ("1111222233334444", "123456789012" if has_fin else None,
+         [] if has_fin else [("dropped", "fin", None, "FIN (UID): this registry has no field for it yet")])
+    assert run(UID="1234/5678/9012") == (None, None, [("dropped", "fin", "12 digits, 2 other characters", fin)])
     f = transformer(data([farmer(1)], ids=reg_ids(1, FAN="1234"))).farmers[0]
     assert f["national_id_masked"] is None and f["has_national_id"] is False
 

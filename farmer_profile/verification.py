@@ -27,7 +27,8 @@ from . import fieldmap as F
 from .tracking import mine
 from .codes import COMMODITY_ALIASES, yes_no
 from .delta import HIDDEN, REDACTED, REMOVED_REASON
-from .transform import FAN, FARM_INPUT_FIELDS, FIN, MASK, MEMBERSHIP_FIELDS, cooperative_name, is_farmer, record_id
+from .transform import (FAN, FARM_INPUT_FIELDS, FIN, MASK, MEMBERSHIP_FIELDS, OTHER_COOPERATIVE_COLUMN, TYPED_LAND_KEBELE,
+                        _additional_info, _answer, cooperative_answer, is_farmer, record_id)
 
 PASS, FAIL, WARN = "PASS", "FAIL", "WARN"
 # Kept per column; every difference is in differences.csv
@@ -189,6 +190,11 @@ class Direct:
         src_lands, src_crops, src_phones = collections.defaultdict(list), collections.Counter(), collections.defaultdict(set)
         for l in data["lands"]:
             src_lands[l["partner_id"]].append(l)
+        # the land kebele a farmer typed beside "Other", and their lands as the registry has them
+        typed_land = {f["id"]: a for f in farmers
+                      if (a := _answer(_additional_info(f["additional_g2p_info"])[0].get(TYPED_LAND_KEBELE, (None, None))[1]))}
+        typed_lands = own("lands", (record_id("land", l["id"]) for l in data["lands"] if l["partner_id"] in typed_land)) \
+            if typed_land else {}
         for c in data["crops"]:
             src_crops[c["partner_id"]] += 1
         for p in data["phones"]:
@@ -229,6 +235,12 @@ class Direct:
             src_area = sum(float(l["total_land_area"] or 0) for l in src_lands[f["id"]])
             self._count("land area (sum of total_land_area)", abs(src_area - float(mine["area"])) < 1e-6,
                         f"{tag}: {src_area} / {mine['area']}")
+            for l in src_lands[f["id"]] if f["id"] in typed_land else []:
+                r = typed_lands.get(record_id("land", l["id"]))
+                if r is not None and "other_land_kebele" in r:  # a registry with the column (farmer-registry #543)
+                    expected = None if l["kebele_code"] else typed_land[f["id"]]
+                    self._count("land: the kebele typed beside 'Other' on each land without a kebele",
+                                r["other_land_kebele"] == expected, f"{tag} land {l['id']}")
             self._count("number of crops", src_crops[f["id"]] == crops.get(rid, 0),
                         f"{tag}: {src_crops[f['id']]} / {crops.get(rid, 0)}")
             self._count("number of livestock records", src_livestock[f["id"]] == livestock.get(rid, 0),
@@ -279,12 +291,18 @@ class Direct:
             if t is not None:
                 commodity = f["primary_commodity"]
                 commodity = COMMODITY_ALIASES.get(str(commodity).strip().lower(), commodity) if commodity else None
+                coop = {w: cooperative_answer(f, w, OTHER_COOPERATIVE_COLUMN[w] in t)
+                        for w in ("primary_cooperative", "cooperative_union")}
+                typed = [(f"{label} typed beside 'Other'", coop[w][1], t[OTHER_COOPERATIVE_COLUMN[w]])
+                         for label, w in (("primary cooperative", "primary_cooperative"), ("cooperative union", "cooperative_union"))
+                         if OTHER_COOPERATIVE_COLUMN[w] in t]
                 for label, a, b in (("primary cooperative member", yes_no(f["is_member_of_primary_cooperative"]),
                                      t["is_primary_cooperative_member"]),
-                                    ("primary cooperative", cooperative_name(f, "primary_cooperative")[0], t["primary_cooperative_name"]),
+                                    ("primary cooperative", coop["primary_cooperative"][0], t["primary_cooperative_name"]),
                                     ("cooperative union member", yes_no(f["is_member_of_cooperative_union"]),
                                      t["is_cooperative_union_member"]),
-                                    ("cooperative union", cooperative_name(f, "cooperative_union")[0], t["cooperative_union_name"]),
+                                    ("cooperative union", coop["cooperative_union"][0], t["cooperative_union_name"]),
+                                    *typed,
                                     ("farmer cluster member", yes_no(f["is_member_in_farmer_cluster"]),
                                      t["is_farmer_cluster_member"]),
                                     ("farmer cluster role", f["role_in_farmer_cluster"], t["farmer_cluster_role"]),

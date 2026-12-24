@@ -394,8 +394,8 @@ class Health:
                            f"WHERE r.partner_id = p.id AND t.name = '{t}' ORDER BY r.id LIMIT 1)")
         self.copy("h_person", f"""
             SELECT p.id, reg.name, src.name, coalesce(p.state, '(none)'), {farmer_ids.trimmed_sql('p.farmer_id')},
-                   nullif(regexp_replace({first('UID')}, '\\s+', '', 'g'), ''),
-                   nullif(regexp_replace({first('FAN')}, '\\s+', '', 'g'), ''),
+                   nullif(regexp_replace({first('UID')}, '[\\s-]+', '', 'g'), ''),
+                   nullif(regexp_replace({first('FAN')}, '[\\s-]+', '', 'g'), ''),
                    nullif({first('RID')}, ''), nullif({first('Farmer ODK ACK ID')}, ''),
                    nullif({first('Mavuno Farmer ID')}, ''),
                    (SELECT r.value FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type

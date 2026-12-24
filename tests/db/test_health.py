@@ -616,7 +616,9 @@ def test_photos_and_documents_are_counted_in_gen1_and_gen2(world):
 
 def test_typed_answers_with_no_place_in_gen2_are_counted_by_question(world):
     """What an enumerator typed beside Other, with no field in Gen2 for it, is left out and reported: counted by question."""
-    world.farmers(4)
+    world.farmers(4)  # each with lands without a kebele; farmer 2's get one, so its typed land kebele has no land to go on
+    world.source("INSERT INTO g2p_kebele VALUES (900, '140101101001', 'K') ON CONFLICT (id) DO NOTHING")
+    world.source("UPDATE g2p_land_information SET land_kebele = 900 WHERE partner_id = 2")
     world.source("UPDATE res_partner SET additional_g2p_info = CASE id "
                  "WHEN 1 THEN '{\"Land Kebele\": \"Typed K\"}'::jsonb WHEN 2 THEN '{\"Land Kebele\": \"Other K\", \"Zone\": \"Z\"}'::jsonb "
                  "WHEN 3 THEN to_jsonb('not json'::text) END")
@@ -624,8 +626,11 @@ def test_typed_answers_with_no_place_in_gen2_are_counted_by_question(world):
     assert code == 0, out[-3000:]
     world.health()
     metric = "Typed answers left out: Gen2 has no place for them"
-    assert world.measured(metric) == (3, None, "AMBER")
-    assert world.measured(metric, "farmer", "Land Kebele")[0] == 2
+    # a registry with Land.other_land_kebele (farmer-registry #543) takes farmer 1's typed land kebele onto its lands
+    has = world.one("SELECT count(*) FROM information_schema.columns WHERE table_name = 'g2p_register_lands' "
+                    "AND column_name = 'other_land_kebele'")
+    assert world.measured(metric) == ((2 if has else 3), None, "AMBER")
+    assert world.measured(metric, "farmer", "Land Kebele")[0] == (1 if has else 2)
     assert world.measured(metric, "farmer", "(the whole answer: not readable)")[0] == 1
     assert world.measured("Typed cooperative or union names left out on purpose", "membership")[0] == 0
 
