@@ -1,0 +1,251 @@
+# Copy migrated farmers to another Farmer registry
+
+Copies the farmers and households that the migration loaded on one Farmer registry into the
+Farmer registry of another server, next to the farmers it has already. Farmer IDs, household
+IDs, record ids, lands, crops, livestock, memberships and their history stay the same.
+
+Two steps, joined by a pipe, because no single place needs to reach both servers:
+
+1. `export.sql`: plain SQL for `psql`, run beside the source database in one read-only
+   transaction. It writes one stream to standard output and nothing to disk.
+2. `load.sh`: run beside the target. It reads the whole stream, checks it, and only then opens
+   the target database and its ID generator database.
+
+```
+psql -X -q -A -t <source connection> < export.sql | load.sh [--apply]
+```
+
+**Without `--apply` a run is a trial: everything is done and checked, then rolled back.**
+`--apply` is the only thing that saves.
+
+## What you need
+
+| Where | Needs |
+|---|---|
+| beside the source | `psql` 11 or newer and a PostgreSQL server 11 or newer; `openssl` 3.0 if the stream is encrypted. Nothing is installed |
+| beside the target | Bash 5, `psql`, coreutils (`timeout`, `sha256sum`, `wc`, `tr`, `cat`, `dirname`), `openssl` 3.0 if encrypted |
+| in the middle | what starts the two commands, for example `ssh` |
+
+Tested with Bash 5.3 and PostgreSQL 16.9 on Windows (Git Bash). **Not run on Linux.**
+
+`load.sh` needs two database sign-ins of its own: the Farmer database and the ID generator
+database, which has its own user. Put them in a libpq
+[service file](https://www.postgresql.org/docs/current/libpq-pgservice.html) that only you can
+read (`chmod 600`); never give a password on the command line.
+
+| Setting (environment) | |
+|---|---|
+| `PGSERVICEFILE` | the service file |
+| `TARGET_SERVICE` | service name of the target registry's database |
+| `IDGEN_SERVICE` | service name of the target's ID generator database |
+| `MDS_SERVICE` | optional: the target's Master Data database. Without it the output says Master Data ids were not checked |
+| `LOCK_TIMEOUT` | longest wait for a lock (default `5s`) |
+| `STATEMENT_TIMEOUT` | longest single statement (default `60s`) |
+| `WAIT_LIMIT` | longest wait for an answer from a database, seconds (default `300`) |
+| `RUN_LIMIT` | longest life of one database session, seconds (default `900`) |
+
+| Option | |
+|---|---|
+| `--apply` | save |
+| `--no-scores` | do not queue completion scores for the copied farmers |
+| `--allow-shared-phone` | copy although another farmer on the target has one of the phone numbers |
+| `--accept-reserved` | go on although numbers to be copied are already TAKEN in the ID generator with no record on the target |
+
+The export takes `-v lock_timeout=` and `-v statement_timeout=` (default `5s`, `10min`).
+
+## Run guide for a trial
+
+Words in capitals are placeholders.
+
+### 1. Prepare
+
+Beside the target: put `load.sh` and `sql/` in a new folder of their own, write the service
+file, and make a key pair for this one run. The private half never leaves this place.
+
+```
+mkdir -m 700 TOOL_DIR && cd TOOL_DIR      # then put load.sh, sql/ and pg_service.conf here
+chmod 600 pg_service.conf
+openssl req -x509 -newkey rsa:3072 -nodes -days 1 -subj /CN=farmer-copy -keyout key.pem -out cert.pem
+chmod 600 key.pem
+```
+
+Check the two sign-ins. The first command lists tables the target user may not write (it
+should print nothing), the second must print `t`:
+
+```
+PGSERVICEFILE=$PWD/pg_service.conf psql -X -A -t "service=TARGET" -c "select tablename from pg_tables where schemaname = 'public' and tablename like 'g2p\_%' and not has_table_privilege(quote_ident(tablename), 'INSERT') and (tablename like 'g2p\_register\_%' or tablename = 'g2p_completion_score_computation_queue') and tablename not in ('g2p_register_definitions', 'g2p_register_sections', 'g2p_register_ui_tabs')"
+PGSERVICEFILE=$PWD/pg_service.conf psql -X -A -t "service=IDGEN" -c "select has_table_privilege('id_pool_farmer', 'SELECT') and has_table_privilege('id_pool_farmer', 'INSERT') and has_table_privilege('id_pool_farmer', 'UPDATE') and has_table_privilege('id_pool_household', 'UPDATE')"
+```
+
+The source sign-in needs to read the registry tables and the `migration` schema.
+
+Copy the public half, `cert.pem`, beside the source (it is not a secret), and `export.sql` to
+the machine in the middle.
+
+### 2. The trial, one command in the middle
+
+On Windows start it in **Git Bash, not PowerShell** (PowerShell changes what goes through a
+pipe).
+
+```
+set -o pipefail
+ssh SOURCE_HOST 'set -o pipefail; psql -X -q -A -t "SOURCE_CONNECTION" | openssl cms -encrypt -binary -aes-256-cbc -outform PEM CERT_PATH/cert.pem' < export.sql |
+ssh TARGET_HOST 'set -o pipefail; cd TOOL_DIR && openssl cms -decrypt -inform PEM -inkey key.pem | PGSERVICEFILE=$PWD/pg_service.conf TARGET_SERVICE=TARGET IDGEN_SERVICE=IDGEN bash load.sh'
+echo "exit $?"
+```
+
+The machine in the middle sees only the encrypted text, and writes and logs none of it. Do not
+add `tee`, a redirection to a file or `set -x`. If a database runs in a pod, the remote command
+is the same, run through whatever runs a command in the pod with standard input passed in.
+
+### 3. A good result
+
+```
+Export stream: complete, N rows
+...
+Result: nothing was saved (trial run)
+exit 0
+```
+
+with `already there` and `changed` at 0 on a first run, and no `Stopped because:`.
+
+| Refusal | Means |
+|---|---|
+| `the export stream is empty` | the export or the decryption failed; read the lines above |
+| `... is cut off` | the connection or a command stopped before the end |
+| `... is changed`, `lines are missing or added` | what arrived is not what left the source |
+| `... from another version of the tool` | `export.sql` and `load.sh` are not from the same copy |
+| `the target has no table` / `no column`, `column type differs`, `the target requires` | the two registries are on different versions |
+| `insert trigger` | inserting on the target would set something else off |
+| `... ids ... that the target does not have` | the target's register, section or tab setup differs |
+| `... already used by another record on the target` | a Farmer ID, household ID, record id, Fayda or phone number belongs to someone else |
+| `numbers already TAKEN` | see "ID generator" below |
+| `ids missing in the target's Master Data` | a location or code the new rows use is not there |
+| `source farmers without a Farmer ID`, `waiting for a new Fayda check`, `not selected`, `a table the copy does not know` | the source holds something the copy would get wrong |
+| `database error, SQLSTATE` | a database refused; the message text is withheld because it can quote a row |
+| `no answer within` | a database did not answer in time (often a lock held by someone else) |
+
+Exit codes: 0 done, 1 an error, 2 stopped by a check, 64 wrong usage, 130 interrupted.
+A failure on either side of a pipe gives a non-zero code because of `pipefail`.
+
+### 4. Stopping it, and a dropped connection
+
+Press Ctrl+C at any moment of a trial. Nothing is saved: a change is saved only by a `COMMIT`,
+which only an `--apply` run sends, after every check. A session that ends any other way is
+rolled back by the database.
+
+- The connection to the source side drops: the export ends, the load gets a cut-off stream and
+  refuses it before touching a table.
+- The connection to the target side drops before the whole stream has arrived: the same.
+- It drops after that: the load beside the target may run on by itself. A trial still rolls
+  back. An `--apply` run may or may not save (never a part); run a trial to see. To stop it
+  there: `pkill -f load.sh`.
+
+### 5. Clean up
+
+Beside the target, then remove `cert.pem` beside the source:
+
+```
+cd .. && rm -rf TOOL_DIR          # the tool, the service file and both halves of the key
+psql -X -A -t "SOURCE_CONNECTION"  -c "select pid, state, xact_start from pg_stat_activity where application_name = 'farmer-copy'"
+psql -X -A -t "TARGET_CONNECTION"  -c "select pid, state, xact_start from pg_stat_activity where application_name = 'farmer-copy'"
+psql -X -A -t "IDGEN_CONNECTION"   -c "select pid, state, xact_start from pg_stat_activity where application_name = 'farmer-copy'"
+```
+
+The three queries should print nothing. `rm` does not wipe a disk block; the key is for one
+run only.
+
+## What is copied, and what is not
+
+The records are those the migration wrote and has not removed (`migration.migrated_record`;
+the choice is one line in `export.sql`). Intake drafts are left out.
+
+- Copied: the register tables of households, farmers, household members, phones, lands, crops,
+  livestock, farm inputs and membership details; their history tables; score tables.
+- Written empty: photo references, land certificate references (and "certificate provided"
+  becomes no), and the history's change request references. The history page then does not
+  list the versions that had one; the run prints how many.
+- Left out, and counted: change requests, document rows, queues, outgoing data.
+- Kept as they are: user names, location ids, codes and words, including the three free-text
+  land fields.
+
+## The checks
+
+The stream ends with an end mark: the row count, the line count and a SHA-256 of every line;
+a count and content hash per table are among those lines. The load refuses a stream that does
+not match before it opens a database. The hash finds damage; it does not prove who wrote the
+stream.
+
+It stops before writing when the target lacks a column that holds data, a column type differs,
+the target requires something the source does not have, a copied table has an insert trigger,
+a register, section or tab id is missing, or an ID or number belongs to another record. After
+writing, in the same transaction, it compares count and content of every table with the source,
+checks that every link exists and that the target's earlier rows are unchanged.
+
+A second run adds nothing twice. A record that is there and the same is counted "already
+there". One that differs is counted "changed" and left as it is. A record deleted on the target
+after a copy is added again.
+
+## ID generator
+
+The copied numbers are marked TAKEN, so the generator never gives them out. Its transaction
+stays open while the target is written and checked. With `--apply` the generator commits
+first and the target directly after it.
+
+Numbers stay TAKEN without a farmer only if the target's commit does not happen after the
+generator's did; the output then says `NOT CONFIRMED`. Do a trial run: it stops and counts
+them. If they are from that failed run, run with `--accept-reserved`. A TAKEN number can also
+belong to a registration the target is still working on; check that none is pending before you
+accept.
+
+To free such numbers by hand, in the ID generator's database, for numbers you have checked no
+farmer or household on the target has (`id_value` is the 10 digits after `FR-` or `HH-`):
+
+```sql
+UPDATE id_pool_farmer    SET status = 'AVAILABLE', issued_at = NULL WHERE id_value IN ('...');
+UPDATE id_pool_household SET status = 'AVAILABLE', issued_at = NULL WHERE id_value IN ('...');
+```
+
+## What a trial run on a live database does
+
+- It leaves no rows. The inserts and the generator's marks are rolled back.
+- No sequence moves: the tables it writes take no sequence numbers. The output says so if a
+  target column does.
+- While it runs, it holds ordinary row-insert locks on the written tables and row locks on the
+  generator numbers it marks. Staff can read and save as usual. A change to a table's
+  definition (a deployment or restart of the registry's API) waits until the run ends, and
+  others queue behind it: do not run during a deployment. The generator's own refill waits if
+  it happens to make one of the marked numbers.
+- It gives up rather than blocks: see the limits above.
+- It uses transaction ids, and leaves dead rows and write-ahead log that the server cleans up.
+
+## Rows and disks
+
+The tool writes no row to a file, on any of the three machines, and prints none. `load.sh`
+holds the stream in memory: allow several times its size. The stream is limited to about 1 GB
+(one value in the database holds it for the hash). A database server may spill a large sort to
+its own temporary files, and its log may quote a row in an error.
+
+## Completion scores
+
+The registry computes a farmer's completion score only when a request is queued. The copy
+queues one per section for each new farmer (`--no-scores` to skip).
+
+## Land lookups after a copy
+
+The NRLAIS land service looks up, every hour, registry lands that have no NRLAIS status. Without
+a NRLAIS key its lookups fail before they start: lands and their status are not changed, only
+its own queue gets rows, and it tries again every hour. If a key is set later, it looks up
+every such copied land that has a Land ID, and Farmer approves NRLAIS land changes by itself:
+size, land use, shape and status of those lands can change.
+
+## Tests
+
+```
+PGBIN=<folder of initdb, pg_ctl, psql> bash farmer-copy/tests/test.sh
+```
+
+It creates its own small PostgreSQL with made-up data and removes it. The test tables are a
+stand-in with the column types and keys of the registry's models, not its schema. On Git Bash,
+do not put `load.sh`'s own output into a pipe or `$( )` on the same machine: a second database
+session then stalls until the time limit.
