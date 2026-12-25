@@ -29,6 +29,18 @@ SELECT 'an old Farmer ID is also in ' || f.tbl || '.' || e.key || ': ' || count(
   JOIN fc_map m ON substr(m.old, 4) = found.digits[1] AND m.new IS DISTINCT FROM m.old AND m.new IS NOT NULL
  GROUP BY f.tbl, e.key;
 
+-- Nor is another Farmer ID of FR- copied: on a farmer or its history, one that is not 10 digits
+-- (numbered twice on the source), and in history any that is not the farmer's new ID. No value is
+-- chosen for such a row. History without an FR- value (empty, temporary) is copied as it is.
+INSERT INTO fc_stop
+SELECT 'a Farmer ID that is not the new one would be copied in ' || f.tbl || ': ' || count(*)
+  FROM fc_row f LEFT JOIN fc_map m ON m.id = f.id
+ WHERE f.tbl IN ('g2p_register_farmers', 'g2p_register_history_farmers') AND (m.id IS NULL OR m.new IS NOT NULL)
+   AND starts_with(f.row ->> 'functional_record_id', 'FR-')
+   AND (f.row ->> 'functional_record_id' !~ '^FR-[0-9]{10}$'
+        OR (f.tbl = 'g2p_register_history_farmers' AND f.row ->> 'functional_record_id' IS DISTINCT FROM m.new))
+ GROUP BY f.tbl;
+
 -- Against what the target has. Households and farmers first: their children are judged by them.
 SELECT format($q$UPDATE fc_row f SET state = CASE
        WHEN NOT (%s) THEN 'clash'
@@ -165,6 +177,8 @@ SELECT '@count|' || tbl || '|' || count(*) || '|' || count(*) FILTER (WHERE stat
 SELECT '@emptied|' || col || '|' || n FROM fc_emptied ORDER BY col;
 SELECT '@left|' || (row ->> 'what') || '|' || (row ->> 'n') FROM fc_in
  WHERE tag = '@left' AND concat(row ->> 'what', row ->> 'n') !~ '[[:cntrl:]]';
+SELECT '@nofr|' || count(*) FROM fc_row
+ WHERE tbl = 'g2p_register_history_farmers' AND NOT starts_with(coalesce(row ->> 'functional_record_id', ''), 'FR-');
 SELECT '@versions|' || coalesce(max(row ->> 'n'), '0') FROM fc_in
  WHERE tag = '@versions' AND coalesce(row ->> 'n', '') !~ '[[:cntrl:]]';
 

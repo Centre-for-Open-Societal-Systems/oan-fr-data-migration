@@ -304,6 +304,12 @@ inside=$here/../never-a-list
 ID_LIST=$inside stops_with "inside the folder of the tool"
 ok "not created" test ! -e "$inside"
 ID_LIST=$here/never-a-list stops_with "inside the folder of the tool"
+# an exported CDPATH must not make the check look at another folder of the same name
+mkdir -p "$work/other/tests"
+cd "$here/.." || exit 2
+CDPATH=$work/other ID_LIST=tests/never-a-list stops_with "inside the folder of the tool"
+ok "not created through CDPATH" test ! -e "$here/never-a-list"
+cd "$work" || exit 2
 
 begin "a list in a folder that is not there"
 ID_LIST=$work/nowhere/ids stops_with "the folder of ID_LIST is not there"
@@ -362,6 +368,22 @@ stops_with "an old Farmer ID is also in g2p_register_farmers.first_name: 1"
 begin "an old Farmer ID in json"
 run_sql source "UPDATE g2p_register_farmers SET phone_numbers = '[\"FR-200000000002\"]' WHERE internal_record_id = md5('farmer1')"
 stops_with "an old Farmer ID is also in g2p_register_farmers.phone_numbers: 1"
+
+one_version() { # <value of functional_record_id in one history version of a farmer>
+    run_sql source "UPDATE g2p_register_history_farmers SET functional_record_id = $1 WHERE history_record_id = md5('h11')"
+}
+for value in FR-200000009999 FR-5000000001; do
+    begin "a history version with another Farmer ID, $value"
+    one_version "'$value'"
+    stops_with "a Farmer ID that is not the new one would be copied in g2p_register_history_farmers: 1"
+done
+begin "history versions without a Farmer ID"
+one_version "'TEMP-1'"
+run_sql source "UPDATE g2p_register_history_farmers SET functional_record_id = NULL WHERE history_record_id = md5('h21')"
+copy --apply
+ok "goes through" has "Result: saved"
+ok "counted" has "no Farmer ID of FR- (empty or temporary), copied as they are: 2"
+ok "copied as it is" eq "$(q target "SELECT functional_record_id FROM g2p_register_history_farmers WHERE history_record_id = md5('h11')")" TEMP-1
 
 begin "results of duplicate checks"
 run_sql source "CREATE TABLE deduplication_register_results (dedup_result_id varchar PRIMARY KEY, change_request_id varchar, internal_record_id varchar, field_matches jsonb);

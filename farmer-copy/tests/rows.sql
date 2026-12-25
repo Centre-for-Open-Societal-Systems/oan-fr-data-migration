@@ -1,5 +1,5 @@
 -- Made-up records: :count farmers from number :first, with Farmer IDs from :base,
--- and (when :legacy is 1) an older number in legacy_farmer_id for all but every seventh; each each in a household, with a member, a
+-- and (when :legacy is 1) an older number in legacy_farmer_id for all but every seventh; each in a household, with a member, a
 -- phone, a land, a crop, livestock, inputs, a membership and two history versions.
 -- The names hold the characters that break a careless transport: Ethiopic letters, quotes,
 -- backslashes, tabs and new lines.

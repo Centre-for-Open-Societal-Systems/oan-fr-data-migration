@@ -142,6 +142,7 @@ numbers counted as taken are rolled back with everything else: none is used up.
 | `... already used by another record on the target` | a Farmer ID, household ID, record id, Fayda or phone number belongs to someone else |
 | `numbers already TAKEN`, `too few free Farmer numbers` | see "ID generator" below |
 | `an old Farmer ID is also in` a column | a copied value besides the ID, search text and name holds an old Farmer ID; correct it at the source |
+| `a Farmer ID that is not the new one would be copied` | a farmer or a history version holds another `FR-` number; correct it at the source |
 | `ID_LIST` | the list of Farmer IDs has no place it can safely go |
 | `ids missing in the target's Master Data` | a location or code the new rows use is not there |
 | `source farmers without a Farmer ID`, `waiting for a new Fayda check`, `not selected`, `a table the copy does not know` | the source holds something the copy would get wrong |
@@ -210,6 +211,9 @@ the choice is one line in `export.sql`). Intake drafts are left out.
   Farmer ID on the source is on no record of the target afterwards: the ID, the search text and
   the fallback name of the farmer and of its history take the new one. Nothing else of a row
   changes, and `legacy_farmer_id` is copied as it is, empty where it is empty.
+- A history version that holds another `FR-` number than the farmer's (the farmer was numbered
+  twice on the source) stops the run with a count; correct it at the source. A version with no
+  `FR-` value (empty, or a temporary number) is copied as it is and counted.
 - The new number is none that a record of the target holds, and none that is in any
   `legacy_farmer_id`.
 - A later run finds a farmer by its record id and `legacy_farmer_id`, keeps its ID and takes no

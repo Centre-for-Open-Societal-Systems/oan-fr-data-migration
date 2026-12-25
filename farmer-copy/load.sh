@@ -8,6 +8,8 @@
 set +x
 set +o history
 set -euo pipefail
+# cd must go where the path says: the check of the folder of ID_LIST depends on it
+unset CDPATH
 
 usage() {
     printf '%s\n' \
@@ -45,7 +47,7 @@ options=(-X -w -q -A -t -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -v SHOW_CONTEXT
 SECONDS=0
 stops=() clashes=() counts=() emptied=() left=() numbers=() needs=()
 used=() fresh=() list=()
-unused=0 listed=0
+unused=0 listed=0 nofr=0
 versions=0 queued=0 reserved=0 taken=0 sequences=0 need=0
 master_data="not checked (MDS_SERVICE is not set)"
 target_in='' target_out='' idgen_in='' idgen_out=''
@@ -93,6 +95,7 @@ summary() {
         say "Left out:"
         for line in "${left[@]}"; do say "  ${line%|*}: ${line##*|}"; done
     fi
+    ((nofr)) && say "History versions with no Farmer ID of FR- (empty or temporary), copied as they are: $nofr"
     ((${#counts[@]})) && say "New Farmer IDs taken from the ID generator: ${#fresh[@]}"
     ((unused)) && say "Farmer numbers already TAKEN that no record of the target holds: $unused"
     ((listed)) && say "List of old and new Farmer IDs, in the file named by ID_LIST: $listed lines"
@@ -164,6 +167,7 @@ answer() { # <which database> <fd>
             '@unused|'*) number "$value" || { unexpected "$1"; return 1; }; unused=$value ;;
             '@list|'*) shaped "$value" "FR-[0-9]{10,}${tab}FR-[0-9]{10}" || { unexpected "$1"; return 1; }; list+=("$value") ;;
             '@need|'*) number "$value" || { unexpected "$1"; return 1; }; need=$value ;;
+            '@nofr|'*) number "$value" || { unexpected "$1"; return 1; }; nofr=$value ;;
             '@versions|'*) number "$value" || { unexpected "$1"; return 1; }; versions=$value ;;
             '@queued|'*) number "$value" || { unexpected "$1"; return 1; }; queued=$value ;;
             '@sequences|'*) number "$value" || { unexpected "$1"; return 1; }; sequences=$value ;;
