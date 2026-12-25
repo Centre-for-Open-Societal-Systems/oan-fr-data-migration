@@ -1,36 +1,33 @@
 -- What each row is on the target (new, the same, changed, somebody else's), and the clashes.
 -- Nothing is written to the registry here.
 
--- The rows as they will be written: file and change request references empty
-CREATE TEMP TABLE fc_emptied ON COMMIT DROP AS
-SELECT e.col, count(*) FILTER (WHERE coalesce(i.row ->> e.col, '') <> '') AS n
-  FROM unnest(:'empty_columns'::text[]) e(col) LEFT JOIN fc_in i ON i.tag NOT LIKE '@%' AND i.row ? e.col
- GROUP BY e.col;
+-- The numbers taken, given in the order of the old IDs
+UPDATE fc_map m SET new = 'FR-' || n.value
+  FROM (SELECT x.id, row_number() OVER (ORDER BY x.old COLLATE "C", x.id) AS k FROM fc_map x
+         WHERE x.new IS NULL AND NOT EXISTS (SELECT 1 FROM g2p_register_farmers t WHERE t.internal_record_id = x.id)) q,
+       (SELECT value, row_number() OVER (ORDER BY ord) AS k FROM fc_new) n
+ WHERE m.id = q.id AND q.k = n.k;
 
-CREATE TEMP TABLE fc_row (tbl text, ord int, key text, id text, link text, row jsonb, norm jsonb, state text) ON COMMIT DROP;
-SELECT format($q$INSERT INTO fc_row
-    SELECT %L, %s, v.row ->> %L, v.row ->> 'internal_record_id', v.row ->> 'link_internal_record_id', v.row,
-           jsonb_strip_nulls((SELECT coalesce(jsonb_object_agg(e.key, e.value), '{}')
-                                FROM jsonb_each(to_jsonb(x)) e WHERE v.row ? e.key AND NOT e.key = ANY(%L::text[]))), 'new'
-      FROM (SELECT i.row
-                   || coalesce((SELECT jsonb_object_agg(c, NULL::text) FROM unnest(%L::text[]) c WHERE i.row ? c), '{}')
-                   || CASE WHEN coalesce(i.row ->> 'certificate_storage_id', '') <> '' AND i.row ? 'certificate_provided'
-                           THEN '{"certificate_provided": false}'::jsonb ELSE '{}' END AS row
-              FROM fc_in i WHERE i.tag = %L) v,
-           LATERAL jsonb_populate_record(NULL::%I, v.row) x$q$,
-              p.tbl, p.ord, p.pk, :'skip_columns', :'empty_columns', p.tbl, p.tbl)
-  FROM fc_plan p ORDER BY p.ord
-\gexec
-CREATE INDEX ON fc_row (tbl, key);
-CREATE INDEX ON fc_row (id);
+-- Every reference follows: the Farmer ID, the search text, and the name of a farmer with no names.
+-- Nothing else of a row is touched.
+UPDATE fc_row f SET row = f.row || v.v, norm = f.norm || v.v
+  FROM (SELECT g.tbl, g.key,
+               jsonb_strip_nulls(jsonb_build_object(
+                   'functional_record_id', CASE WHEN g.row ->> 'functional_record_id' = m.old THEN m.new END,
+                   'search_text', CASE WHEN strpos(g.row ->> 'search_text', m.old) > 0 THEN replace(g.row ->> 'search_text', m.old, m.new) END,
+                   'record_name', CASE WHEN g.row ->> 'record_name' = 'Farmer ' || left(m.old, 8) THEN 'Farmer ' || left(m.new, 8) END)) AS v
+          FROM fc_row g JOIN fc_map m ON m.id = g.id
+         WHERE g.tbl IN ('g2p_register_farmers', 'g2p_register_history_farmers') AND m.new IS NOT NULL) v
+ WHERE f.tbl = v.tbl AND f.key = v.key;
 
--- The rows arrived as they left the source
+-- An old Farmer ID anywhere else would be left behind: with or without FR-, in a text or in json
 INSERT INTO fc_stop
-SELECT 'rows changed on the way from the source: ' || s.tbl
-  FROM (SELECT row ->> 'tbl' AS tbl, (row ->> 'n')::bigint AS n, row ->> 'h' AS h FROM fc_in WHERE tag = '@hash') s
-  LEFT JOIN (SELECT tbl, count(*) AS n, md5(string_agg(md5(norm::text), '' ORDER BY key COLLATE "C")) AS h
-               FROM fc_row GROUP BY tbl) r USING (tbl)
- WHERE (s.n, s.h) IS DISTINCT FROM (r.n, r.h);
+SELECT 'an old Farmer ID is also in ' || f.tbl || '.' || e.key || ': ' || count(*)
+  FROM fc_row f
+ CROSS JOIN LATERAL jsonb_each_text(f.row) e
+ CROSS JOIN LATERAL regexp_matches(e.value, '[0-9]{10,}', 'g') found(digits)
+  JOIN fc_map m ON substr(m.old, 4) = found.digits[1] AND m.new IS DISTINCT FROM m.old AND m.new IS NOT NULL
+ GROUP BY f.tbl, e.key;
 
 -- Against what the target has. Households and farmers first: their children are judged by them.
 SELECT format($q$UPDATE fc_row f SET state = CASE
@@ -39,7 +36,9 @@ SELECT format($q$UPDATE fc_row f SET state = CASE
                                  FROM jsonb_each(to_jsonb(t)) e WHERE f.row ? e.key AND NOT e.key = ANY(%L::text[]))) = f.norm
             THEN 'same' ELSE 'changed' END
      FROM %I t WHERE f.tbl = %L AND t.%I = f.key$q$,
-       CASE WHEN p.tbl IN ('g2p_register_farmers', 'g2p_register_households')
+       CASE WHEN p.tbl = 'g2p_register_farmers'
+              THEN $c$EXISTS (SELECT 1 FROM fc_map m WHERE m.id = f.id AND m.kept)$c$
+            WHEN p.tbl = 'g2p_register_households'
               THEN $c$t.functional_record_id IS NOT DISTINCT FROM f.row ->> 'functional_record_id'$c$
             WHEN p.tbl = ANY(:'register_tables'::text[])
               THEN $c$t.link_internal_record_id IS NOT DISTINCT FROM f.link OR EXISTS (SELECT 1 FROM fc_row o
@@ -169,10 +168,13 @@ SELECT '@left|' || (row ->> 'what') || '|' || (row ->> 'n') FROM fc_in
 SELECT '@versions|' || coalesce(max(row ->> 'n'), '0') FROM fc_in
  WHERE tag = '@versions' AND coalesce(row ->> 'n', '') !~ '[[:cntrl:]]';
 
--- The numbers to reserve, and whether the target already has the record that carries each
+-- The numbers to reserve, and whether the target already has the record that carries each. Those
+-- just taken from the generator are TAKEN already.
 SELECT '@number|' || CASE tbl WHEN 'g2p_register_farmers' THEN 'farmer' ELSE 'household' END || E'\t'
        || substr(row ->> 'functional_record_id', 4) || E'\t' || (state <> 'new')
-  FROM fc_row WHERE tbl IN ('g2p_register_farmers', 'g2p_register_households') AND row ->> 'functional_record_id' ~ '^(FR|HH)-[0-9]{10}$';
+  FROM fc_row WHERE (tbl = 'g2p_register_households' OR (tbl = 'g2p_register_farmers'
+          AND row ->> 'functional_record_id' NOT IN (SELECT 'FR-' || value FROM fc_new)))
+   AND row ->> 'functional_record_id' ~ '^(FR|HH)-[0-9]{10}$';
 
 SELECT '@md|' || kind || E'\t' || attributes || E'\t' || value FROM fc_md
  WHERE concat(kind, attributes, value) !~ '[[:cntrl:]]';

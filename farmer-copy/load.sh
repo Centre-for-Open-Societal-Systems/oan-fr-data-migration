@@ -12,6 +12,7 @@ usage() {
     printf '%s\n' \
         "usage: <export stream> | load.sh [--apply] [--no-scores] [--allow-shared-phone] [--accept-reserved]" \
         "  settings (environment): TARGET_SERVICE, IDGEN_SERVICE: service names in PGSERVICEFILE" \
+        "  ID_LIST: a new file for the list of old and new Farmer IDs; a real run needs it" \
         "  optional: MDS_SERVICE, LOCK_TIMEOUT (5s), STATEMENT_TIMEOUT (60s), RUN_LIMIT (900), WAIT_LIMIT (300)"
 }
 
@@ -28,9 +29,11 @@ for argument in "$@"; do
 done
 : "${TARGET_SERVICE:?set TARGET_SERVICE}" "${IDGEN_SERVICE:?set IDGEN_SERVICE}"
 MDS_SERVICE=${MDS_SERVICE:-}
+id_list=${ID_LIST:-}
 
 export PSQL_HISTORY=/dev/null PGCLIENTENCODING=UTF8 PGAPPNAME=farmer-copy PGCONNECT_TIMEOUT=15
-sql=$(cd "$(dirname "${BASH_SOURCE[0]}")/sql" && pwd)
+tool=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+sql=$tool/sql
 # No psql outlives RUN_LIMIT and no wait for an answer outlasts WAIT_LIMIT (seconds): a run can
 # give up, never hang while it holds locks.
 run_limit=${RUN_LIMIT:-900} wait_limit=${WAIT_LIMIT:-300}
@@ -40,7 +43,9 @@ options=(-X -w -q -A -t -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -v SHOW_CONTEXT
 
 SECONDS=0
 stops=() clashes=() counts=() emptied=() left=() numbers=() needs=()
-versions=0 queued=0 reserved=0 taken=0 sequences=0
+used=() fresh=() list=()
+unused=0 listed=0
+versions=0 queued=0 reserved=0 taken=0 sequences=0 need=0
 master_data="not checked (MDS_SERVICE is not set)"
 target_in='' target_out='' idgen_in='' idgen_out=''
 outcome="nothing was saved"
@@ -87,6 +92,9 @@ summary() {
         say "Left out:"
         for line in "${left[@]}"; do say "  ${line%|*}: ${line##*|}"; done
     fi
+    ((${#counts[@]})) && say "New Farmer IDs taken from the ID generator: ${#fresh[@]}"
+    ((unused)) && say "Farmer numbers already TAKEN that no record of the target holds: $unused"
+    ((listed)) && say "List of old and new Farmer IDs, in the file named by ID_LIST: $listed lines"
     ((${#counts[@]})) && say "Completion score requests queued: $queued"
     ((${#counts[@]})) && say "Farmer and household numbers marked TAKEN in the ID generator: $reserved"
     ((sequences)) && say "Target columns that take a sequence number (a sequence moves even in a trial run): $sequences"
@@ -150,6 +158,11 @@ answer() { # <which database> <fd>
             '@md|'*)
                 shaped "$value" "$plain+$tab$plain*$tab$plain*" || { unexpected "$1"; return 1; }
                 needs+=("${value//\\/\\\\}") ;;  # COPY reads a backslash as an escape
+            '@used|'*) shaped "$value" '[0-9]{10}' || { unexpected "$1"; return 1; }; used+=("$value") ;;
+            '@new|'*) shaped "$value" '[0-9]{10}' || { unexpected "$1"; return 1; }; fresh+=("$value") ;;
+            '@unused|'*) number "$value" || { unexpected "$1"; return 1; }; unused=$value ;;
+            '@list|'*) shaped "$value" "FR-[0-9]{10,}${tab}FR-[0-9]{10}" || { unexpected "$1"; return 1; }; list+=("$value") ;;
+            '@need|'*) number "$value" || { unexpected "$1"; return 1; }; need=$value ;;
             '@versions|'*) number "$value" || { unexpected "$1"; return 1; }; versions=$value ;;
             '@queued|'*) number "$value" || { unexpected "$1"; return 1; }; queued=$value ;;
             '@sequences|'*) number "$value" || { unexpected "$1"; return 1; }; sequences=$value ;;
@@ -161,12 +174,31 @@ answer() { # <which database> <fd>
     database_error "$1" "$other"
     return 1
 }
-failed() { outcome="nothing was saved (an error stopped the run)"; finish 1; }
-stop_if_needed() { ((${#stops[@]} == 0)) || { outcome="nothing was saved"; finish 2; }; }
+# Both are only used before anything is committed: what the generator marked is rolled back.
+failed() { reserved=0; fresh=(); outcome="nothing was saved (an error stopped the run)"; finish 1; }
+stop_if_needed() { ((${#stops[@]} == 0)) || { reserved=0; fresh=(); outcome="nothing was saved"; finish 2; }; }
 to_target() { cat "$sql/$1" >&"$target_in" || true; }
 to_idgen() { cat "$sql/$1" >&"$idgen_in" || true; }
 
 say "Farmer copy, mode: $mode"
+
+
+# A real run takes the old IDs off the records, so the list of old and new must have a place.
+if ((apply)); then
+    if [[ -z $id_list ]]; then
+        stops+=("a real run needs ID_LIST, a new file for the list of old and new Farmer IDs")
+    else
+        folder=.
+        [[ $id_list == */* ]] && folder=${id_list%/*}/
+        if [[ ! -d $folder || ! -w $folder ]]; then
+            stops+=("the folder of ID_LIST is not there or cannot be written")
+        # -P follows links, so a link into the tool folder is seen too
+        elif [[ $(cd -- "$folder" && pwd -P)/ == "$tool/"* ]]; then
+            stops+=("ID_LIST is inside the folder of the tool, which the clean-up deletes")
+        fi
+    fi
+    stop_if_needed
+fi
 
 # 1. The whole stream, read into memory and checked before any database is touched.
 format=2
@@ -190,7 +222,7 @@ say "Export stream: complete, $rows rows"
 
 # 2. The target's transaction: load and check.
 coproc TARGET { PGSERVICE=$TARGET_SERVICE "${run_psql[@]}" "${options[@]}" -v "queue_scores=$scores" \
-    -v "check_master_data=$([[ -n $MDS_SERVICE ]] && printf 1 || printf 0)" 2>&1; }
+    -v "check_master_data=$([[ -n $MDS_SERVICE ]] && printf 1 || printf 0)" -v "write_list=$apply" 2>&1; }
 exec {target_out}<&"${TARGET[0]}" {target_in}>&"${TARGET[1]}"
 to_target lists.sql
 to_target target_load.sql
@@ -200,6 +232,30 @@ unset data last found
 to_target target_schema.sql
 answer target "$target_out" || failed
 stop_if_needed
+to_target target_rows.sql
+answer target "$target_out" || failed
+stop_if_needed
+
+if ((apply && need)) && [[ -e $id_list || -L $id_list ]]; then
+    stops+=("the file named by ID_LIST exists already; it is never overwritten")
+    stop_if_needed
+fi
+
+# 3. The ID generator: take the new Farmer numbers, and keep the transaction open.
+# the new session must not hold the pipes of the target session
+coproc IDGEN { exec {target_in}>&- {target_out}<&-; PGSERVICE=$IDGEN_SERVICE "${run_psql[@]}" "${options[@]}" 2>&1; } 2>/dev/null
+exec {idgen_out}<&"${IDGEN[0]}" {idgen_in}>&"${IDGEN[1]}"
+to_idgen idgen_load.sql
+((${#used[@]})) && { printf '%s\n' "${used[@]}" >&"$idgen_in" || true; }
+printf '%s\n' '\.' "\\set need $need" >&"$idgen_in" || true
+to_idgen idgen_new.sql
+answer "ID generator" "$idgen_out" || failed
+((${#fresh[@]} == need)) || stops+=("the ID generator has too few free Farmer numbers: needed $need, free ${#fresh[@]}")
+stop_if_needed
+
+# 4. Compare with the target.
+((need)) && { printf '%s\n' "${fresh[@]}" >&"$target_in" || true; }
+printf '%s\n' '\.' >&"$target_in" || true
 to_target target_compare.sql
 answer target "$target_out" || failed
 for line in "${clashes[@]}"; do
@@ -209,8 +265,7 @@ for line in "${clashes[@]}"; do
     stops+=("$name already used by another record on the target: $count")
 done
 stop_if_needed
-
-# 3. Master Data ids, when its connection is given.
+# 5. Master Data ids, when its connection is given.
 if [[ -n $MDS_SERVICE ]]; then
     if ! found=$( {
         cat "$sql/master_data.sql"
@@ -231,11 +286,7 @@ if [[ -n $MDS_SERVICE ]]; then
 fi
 needs=()
 
-# 4. The ID generator: reserve, and keep the transaction open.
-# the new session must not hold the pipes of the target session
-coproc IDGEN { exec {target_in}>&- {target_out}<&-; PGSERVICE=$IDGEN_SERVICE "${run_psql[@]}" "${options[@]}" 2>&1; } 2>/dev/null
-exec {idgen_out}<&"${IDGEN[0]}" {idgen_in}>&"${IDGEN[1]}"
-to_idgen idgen_load.sql
+# 6. Reserve the other numbers that are copied.
 ((${#numbers[@]})) && { printf '%s\n' "${numbers[@]}" >&"$idgen_in" || true; }
 printf '%s\n' '\.' >&"$idgen_in" || true
 to_idgen idgen_reserve.sql
@@ -243,14 +294,28 @@ answer "ID generator" "$idgen_out" || failed
 if ((taken > 0 && !accept_reserved)); then
     stops+=("numbers already TAKEN in the ID generator with no record on the target: $taken (see README, --accept-reserved)")
 fi
-((${#stops[@]} == 0)) || { reserved=0; finish 2; }
+stop_if_needed
+reserved=$((reserved + ${#fresh[@]}))
 
-# 5. Write and verify on the target.
+# 7. Write and verify on the target.
 to_target target_apply.sql
-answer target "$target_out" || { reserved=0; failed; }
-((${#stops[@]} == 0)) || { reserved=0; finish 2; }
+answer target "$target_out" || failed
+stop_if_needed
 
-# 6. Keep or discard. The generator commits first: if the target's commit then fails, numbers
+# 8. The list, before anything is committed: there is no saved copy without it. Owner only, and
+# noclobber: a file that is there is never written over.
+if ((apply && ${#list[@]})); then
+    if ! (umask 077; set -C; printf '# old Farmer ID, new Farmer ID. Valid only if the last line is: # SAVED\n' >"$id_list") 2>/dev/null; then
+        stops+=("the file named by ID_LIST could not be created")
+    elif ! printf '%s\n' "${list[@]}" 2>/dev/null >>"$id_list"; then
+        rm -f -- "$id_list"
+        stops+=("the list could not be written to the file named by ID_LIST")
+    fi
+    stop_if_needed
+    listed=${#list[@]}
+fi
+
+# 9. Keep or discard. The generator commits first: if the target's commit then fails, numbers
 # stay TAKEN with no farmer, which is harmless; the other order could give a number out twice.
 if ((apply)); then
     say "Saving."
@@ -264,6 +329,10 @@ if ((apply)); then
         finish 1
     fi
     outcome="saved"
+    # only now is the list marked valid: whatever stops a run before this leaves it unmarked
+    if ((listed)) && ! printf '# SAVED\n' 2>/dev/null >>"$id_list"; then
+        outcome="saved; the list could not be marked: add the line # SAVED to the file named by ID_LIST"
+    fi
 else
     printf '%s\n' 'ROLLBACK;' "SELECT '@@ready';" >&"$target_in" || true
     answer target "$target_out" || failed

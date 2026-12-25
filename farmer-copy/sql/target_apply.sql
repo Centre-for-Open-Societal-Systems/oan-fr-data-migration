@@ -57,6 +57,33 @@ SELECT format($q$INSERT INTO fc_stop
   FROM unnest(:'register_tables'::text[]) t(tbl) WHERE to_regclass('public.' || t.tbl) IS NOT NULL
 \gexec
 
+-- The Farmer IDs, proved on what is now in the target's tables
+INSERT INTO fc_stop
+SELECT 'check failed, farmers without a Farmer ID of FR- and 10 digits: ' || count(*)
+  FROM fc_map m LEFT JOIN g2p_register_farmers t ON t.internal_record_id = m.id
+ WHERE coalesce(t.functional_record_id, '') !~ '^FR-[0-9]{10}$' HAVING count(*) > 0;
+INSERT INTO fc_stop
+SELECT 'check failed, Farmer IDs that two farmers have: ' || count(*)
+  FROM (SELECT functional_record_id FROM g2p_register_farmers
+         WHERE functional_record_id IN (SELECT new FROM fc_map)
+         GROUP BY functional_record_id HAVING count(*) > 1) d HAVING count(*) > 0;
+SELECT format($q$INSERT INTO fc_stop
+    SELECT 'check failed, an old Farmer ID is left in ' || %L || ': ' || count(*)
+      FROM %I t
+     CROSS JOIN LATERAL regexp_matches(to_jsonb(t)::text, '[0-9]{10,}', 'g') found(digits)
+      JOIN fc_map m ON substr(m.old, 4) = found.digits[1] AND m.new <> m.old
+     WHERE t.%I::text IN (SELECT key FROM fc_row WHERE tbl = %L)
+    HAVING count(*) > 0$q$, tbl, tbl, pk, tbl)
+  FROM fc_plan
+\gexec
+SELECT format($q$INSERT INTO fc_stop
+    SELECT 'check failed, legacy_farmer_id differs from the source in ' || %L || ': ' || count(*)
+      FROM fc_row f LEFT JOIN %I t ON t.%I::text = f.key
+     WHERE f.tbl = %L AND to_jsonb(t) ->> 'legacy_farmer_id' IS DISTINCT FROM f.row ->> 'legacy_farmer_id'
+    HAVING count(*) > 0$q$, tbl, tbl, pk, tbl)
+  FROM fc_plan WHERE tbl IN ('g2p_register_farmers', 'g2p_register_history_farmers')
+\gexec
+
 -- The target's older rows are as they were
 SELECT format($q$INSERT INTO fc_older SELECT 'after', %L, md5(coalesce(string_agg(md5(to_jsonb(t)::text), '' ORDER BY t.%I::text COLLATE "C"), ''))
                   FROM %I t WHERE t.%I::text NOT IN (SELECT key FROM fc_row WHERE tbl = %L AND state = 'new')$q$,
@@ -70,4 +97,7 @@ SELECT 'check failed, older rows of the target changed: ' || tbl
 SELECT '@stop|' || CASE WHEN why ~ '[[:cntrl:]]' THEN 'a name or value holds a control character; the reason is withheld' ELSE why END
   FROM fc_stop ORDER BY why;
 SELECT '@queued|' || coalesce(sum(n), 0) FROM fc_queued;
+-- Old Farmer ID and new, for the file load.sh writes on a real run
+SELECT '@list|' || old || E'\t' || new FROM fc_map
+ WHERE :'write_list' = '1' AND NOT kept AND old <> new AND NOT EXISTS (SELECT 1 FROM fc_stop) ORDER BY old COLLATE "C";
 SELECT '@@ready';

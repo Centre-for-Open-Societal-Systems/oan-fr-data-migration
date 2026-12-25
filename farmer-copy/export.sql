@@ -32,7 +32,7 @@ SET application_name = 'farmer-copy';
 \set copy_tables '{g2p_register_households,g2p_register_farmers,g2p_register_household_members,g2p_register_farmer_phones,g2p_register_lands,g2p_register_crops,g2p_register_livestocks,g2p_register_farm_inputs,g2p_register_membership_details,g2p_register_history_households,g2p_register_history_farmers,g2p_register_history_household_members,g2p_register_history_farmer_phones,g2p_register_history_lands,g2p_register_history_crops,g2p_register_history_livestocks,g2p_register_history_farm_inputs,g2p_register_history_membership_details,g2p_register_scores,g2p_register_score_history,g2p_register_section_completion_score}'
 
 -- Holds rows about a record, and is left out on purpose. Intake form tables (g2p_intake_form_*) too.
-\set left_tables '{g2p_register_change_requests,g2p_register_section_documents,g2p_register_document_history,g2p_functional_id_generation_queue,g2p_completion_score_computation_queue,g2p_score_compute_queue,g2p_register_export_data_queue,outgoing_raw_data}'
+\set left_tables '{g2p_register_change_requests,g2p_register_section_documents,g2p_register_document_history,g2p_functional_id_generation_queue,g2p_completion_score_computation_queue,g2p_score_compute_queue,g2p_register_export_data_queue,outgoing_raw_data,deduplication_register_results}'
 
 -- References to files that are not copied, and to change requests that are not copied: written empty
 \set empty_columns '{record_image_document_id,certificate_storage_id,change_request_id}'
@@ -80,8 +80,8 @@ SELECT string_agg(format('SELECT %s AS n, o::text AS o, tag::text AS tag, j::jso
     SELECT 300, format($f$SELECT %L AS o, '@stop' AS tag, jsonb_build_object('why', %L, 'n', count(*)) AS j FROM %I t WHERE %s HAVING count(*) > 0$f$,
               c.why, c.why, c.tbl, c.cond)
       FROM (VALUES
-        ('source farmers without a Farmer ID of FR- and 10 digits (not numbered yet)', 'g2p_register_farmers',
-         format($c$internal_record_id IN (%s) AND coalesce(functional_record_id, '') !~ '^FR-[0-9]{10}$'$c$, :'selected')),
+        ('source farmers without a Farmer ID of FR- and at least 10 digits (not numbered yet)', 'g2p_register_farmers',
+         format($c$internal_record_id IN (%s) AND coalesce(functional_record_id, '') !~ '^FR-[0-9]{10,}$'$c$, :'selected')),
         ('source households without a household ID of HH- and 10 digits (not numbered yet)', 'g2p_register_households',
          format($c$internal_record_id IN (%s) AND coalesce(functional_record_id, '') !~ '^HH-[0-9]{10}$'$c$, :'selected')),
         ('source farmers waiting for a new Fayda check (fayda_response ID_CHANGED)', 'g2p_register_farmers',

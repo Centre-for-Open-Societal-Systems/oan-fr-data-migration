@@ -1,8 +1,9 @@
 # Copy migrated farmers to another Farmer registry
 
 Copies the farmers and households that the migration loaded on one Farmer registry into the
-Farmer registry of another server, next to the farmers it has already. Farmer IDs, household
-IDs, record ids, lands, crops, livestock, memberships and their history stay the same.
+Farmer registry of another server, next to the farmers it has already. Each farmer gets a new
+10-digit Farmer ID there (see "Farmer IDs"). Household IDs, record ids, lands, crops, livestock,
+memberships and their history stay the same.
 
 Two steps, joined by a pipe, because no single place needs to reach both servers:
 
@@ -43,13 +44,14 @@ read (`chmod 600`); never give a password on the command line.
 | `STATEMENT_TIMEOUT` | longest single statement (default `60s`) |
 | `WAIT_LIMIT` | longest wait for an answer from a database, seconds (default `300`) |
 | `RUN_LIMIT` | longest life of one database session, seconds (default `900`) |
+| `ID_LIST` | needed with `--apply`: a new file for the list of old and new Farmer IDs (see "Farmer IDs") |
 
 | Option | |
 |---|---|
 | `--apply` | save |
 | `--no-scores` | do not queue completion scores for the copied farmers |
 | `--allow-shared-phone` | copy although another farmer on the target has one of the phone numbers |
-| `--accept-reserved` | go on although numbers to be copied are already TAKEN in the ID generator with no record on the target |
+| `--accept-reserved` | go on although numbers to be copied (household IDs) are already TAKEN in the ID generator with no record on the target |
 
 The export takes `-v lock_timeout=` and `-v statement_timeout=` (default `5s`, `10min`).
 
@@ -129,7 +131,9 @@ with `already there` and `changed` at 0 on a first run, and no `Stopped because:
 | `insert trigger` | inserting on the target would set something else off |
 | `... ids ... that the target does not have` | the target's register, section or tab setup differs |
 | `... already used by another record on the target` | a Farmer ID, household ID, record id, Fayda or phone number belongs to someone else |
-| `numbers already TAKEN` | see "ID generator" below |
+| `numbers already TAKEN`, `too few free Farmer numbers` | see "ID generator" below |
+| `an old Farmer ID is also in` a column | a copied value besides the ID, search text and name holds an old Farmer ID; correct it at the source |
+| `ID_LIST` | the list of Farmer IDs has no place it can safely go |
 | `ids missing in the target's Master Data` | a location or code the new rows use is not there |
 | `source farmers without a Farmer ID`, `waiting for a new Fayda check`, `not selected`, `a table the copy does not know` | the source holds something the copy would get wrong |
 | `database error, SQLSTATE` | a database refused; the message text is withheld because it can quote a row |
@@ -154,7 +158,14 @@ rolled back by the database.
   back. An `--apply` run may or may not save (never a part); run a trial to see. To stop it
   there: `pkill -f load.sh`.
 
-### 5. Clean up
+### 5. Saving (`--apply`)
+
+Add `ID_LIST=LIST_PATH/farmer-ids-DATE.tsv` to the settings of `load.sh` and `--apply` to the
+command. `LIST_PATH` is a folder **on the target server, outside `TOOL_DIR`, on storage that
+stays** when the server or its pod restarts. A temporary folder of a pod does not. The clean-up
+must not delete the list.
+
+### 6. Clean up
 
 Beside the target, then remove `cert.pem` beside the source:
 
@@ -179,8 +190,31 @@ the choice is one line in `export.sql`). Intake drafts are left out.
   becomes no), and the history's change request references. The history page then does not
   list the versions that had one; the run prints how many.
 - Left out, and counted: change requests, document rows, queues, outgoing data.
+- Left out and counted too: results of duplicate checks (`deduplication_register_results`). The
+  registry shows them only on the change request they were made for, which is not copied.
 - Kept as they are: user names, location ids, codes and words, including the three free-text
   land fields.
+
+## Farmer IDs
+
+- Every copied farmer gets a new ID, `FR-` and 10 digits, from the target's ID generator. The
+  Farmer ID on the source is on no record of the target afterwards: the ID, the search text and
+  the fallback name of the farmer and of its history take the new one. Nothing else of a row
+  changes, and `legacy_farmer_id` is copied as it is, empty where it is empty.
+- The new number is none that a record of the target holds, and none that is in any
+  `legacy_farmer_id`.
+- A later run finds a farmer by its record id and `legacy_farmer_id`, keeps its ID and takes no
+  number.
+- With `--apply` the old and new IDs of the farmers numbered in that run are written to the file
+  named by `ID_LIST`, one pair a line with a tab between, readable by its owner only. It is never
+  printed and never written over, and a path inside the tool's folder is refused. It is written
+  before the save, so saved data always has it. **It is valid only if its last line is
+  `# SAVED`**; without that line the run did not confirm the save, so do a trial run to see what
+  is there (farmers counted "already there" were saved). A run that numbers no farmer writes no
+  list. A trial writes none.
+- Before it ends, in the same transaction, the run checks that every copied farmer has `FR-` and
+  10 digits, that no two have the same, that no old ID is left in any copied table, and that
+  `legacy_farmer_id` is as on the source.
 
 ## The checks
 
@@ -204,13 +238,17 @@ phone number that only such a request holds is not found.
 
 ## ID generator
 
-The copied numbers are marked TAKEN, so the generator never gives them out. Its transaction
-stays open while the target is written and checked. With `--apply` the generator commits
-first and the target directly after it.
+A new Farmer number is taken the way the generator gives one: a free one is locked and marked
+TAKEN. Household numbers that are copied are marked TAKEN too, so the generator never gives them
+out. Its transaction stays open while the target is written and checked, so a trial takes
+nothing. With `--apply` the generator commits first and the target directly after it. If there
+are too few free Farmer numbers the run stops; the generator fills its pool by itself.
 
-Numbers stay TAKEN without a farmer only if the target's commit does not happen after the
-generator's did; the output then says `NOT CONFIRMED`. Do a trial run: it stops and counts
-them. If they are from that failed run, run with `--accept-reserved`. A TAKEN number can also
+Numbers stay TAKEN without a record only if the target's commit does not happen after the
+generator's did; the output then says `NOT CONFIRMED`. A later run takes new Farmer numbers,
+and prints how many TAKEN Farmer numbers no record of the target holds. For the household
+numbers it stops and counts them. If they are from that failed run, run with
+`--accept-reserved`. A TAKEN number can also
 belong to a registration the target is still working on; check that none is pending before you
 accept.
 
@@ -237,7 +275,8 @@ UPDATE id_pool_household SET status = 'AVAILABLE', issued_at = NULL WHERE id_val
 
 ## Rows and disks
 
-The tool writes no row to a file, on any of the three machines, and prints none. `load.sh`
+The one file the tool writes is the list of old and new Farmer IDs (`ID_LIST`, with `--apply`
+only). It writes no row to a file, on any of the three machines, and prints none. `load.sh`
 holds the stream in memory: allow several times its size. The stream is limited to about 1 GB
 (one value in the database holds it for the hash). A database server may spill a large sort to
 its own temporary files, and its log may quote a row in an error.

@@ -29,7 +29,7 @@ BEGIN
     EXECUTE format('ALTER TABLE %I ADD first_name varchar, ADD foundational_id varchar, ADD fin varchar, ADD rid varchar,
         ADD gender varchar, ADD birth_date date, ADD phone_numbers jsonb, ADD geo_lowest_level_value_id varchar,
         ADD geo_code_hierarchy_json jsonb, ADD latitude double precision, ADD enumerator_latitude numeric(10,7),
-        ADD enumerator_user_id varchar, ADD fayda_response varchar', name);
+        ADD enumerator_user_id varchar, ADD fayda_response varchar, ADD legacy_farmer_id varchar', name);
   END LOOP;
   FOREACH name IN ARRAY ARRAY['g2p_register_lands', 'g2p_register_history_lands'] LOOP
     EXECUTE format('ALTER TABLE %I ADD certificate_storage_id text, ADD certificate_provided boolean, ADD land_ownership_type varchar,

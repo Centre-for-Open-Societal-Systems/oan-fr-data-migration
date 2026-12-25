@@ -1,4 +1,5 @@
--- Marks the copied Farmer and household numbers TAKEN, so the generator never gives them out.
+-- Marks the household numbers, and the Farmer numbers the target already uses, TAKEN, so the
+-- generator never gives them out.
 -- Lock first: the generator skips locked rows, so it cannot issue one in between.
 SELECT format('SELECT count(*) FROM (SELECT 1 FROM %I p JOIN fc_number n ON n.id_value = p.id_value AND n.id_type = %L FOR UPDATE OF p) l',
               'id_pool_' || t, t)

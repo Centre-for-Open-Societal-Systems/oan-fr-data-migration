@@ -29,6 +29,8 @@ for name in source target idgen mds; do
 done >"$work/pg_service.conf"
 export PGSERVICEFILE; PGSERVICEFILE=$(native "$work/pg_service.conf")
 export TARGET_SERVICE=target IDGEN_SERVICE=idgen
+# the list of old and new Farmer IDs: a folder of its own, outside the tool's
+export ID_LIST=$work/lists/ids
 SOURCE_SERVICE=source
 unset MDS_SERVICE
 
@@ -40,7 +42,7 @@ load() { local db=$1; shift; admin -d "$db" "$@" >/dev/null || { echo "setup fai
 # Templates, so that every case starts from the same databases.
 for name in source_t target_t idgen_t mds_t; do run_sql postgres "CREATE DATABASE $name"; done
 load source_t -f "$(native "$here/registry.sql")"
-load source_t -v first=1 -v count=20 -f "$(native "$here/rows.sql")"
+load source_t -v first=1 -v count=20 -v base=200000000000 -v legacy=1 -f "$(native "$here/rows.sql")"
 run_sql source_t "CREATE SCHEMA migration; CREATE TABLE migration.migrated_record (kind text, odoo_id bigint, gen2_id text, removed_run_id text);
   INSERT INTO migration.migrated_record (gen2_id) SELECT internal_record_id FROM (
     SELECT internal_record_id FROM g2p_register_households UNION ALL SELECT internal_record_id FROM g2p_register_farmers
@@ -51,10 +53,10 @@ run_sql source_t "CREATE SCHEMA migration; CREATE TABLE migration.migrated_recor
   -- a draft: in the migration's list and in no register table
   INSERT INTO migration.migrated_record (gen2_id) VALUES ('draft-only');"
 load target_t -f "$(native "$here/registry.sql")"
-load target_t -v first=901 -v count=3 -f "$(native "$here/rows.sql")"
+load target_t -v first=901 -v count=3 -v base=2000000000 -v legacy=0 -f "$(native "$here/rows.sql")"
 run_sql idgen_t "CREATE TABLE id_pool_farmer (id_value varchar(32) PRIMARY KEY, status varchar(16) NOT NULL DEFAULT 'AVAILABLE', created_at timestamptz NOT NULL DEFAULT now(), issued_at timestamptz);
   CREATE TABLE id_pool_household (LIKE id_pool_farmer INCLUDING ALL);
-  INSERT INTO id_pool_farmer (id_value) VALUES ('2000000001'), ('5555555555');"
+  INSERT INTO id_pool_farmer (id_value) SELECT (7000000000 + i)::text FROM generate_series(1, 60) i;"
 run_sql mds_t "CREATE TABLE g2p_geo_level_values (level_value_id text PRIMARY KEY);
   CREATE TABLE g2p_attribute_values (value_id text, attribute_id text, value_code text);
   INSERT INTO g2p_geo_level_values VALUES ('region-1'), ('kebele-1');
@@ -67,6 +69,7 @@ fresh() { # one psql for all: starting one is slow on some machines
         steps+=(-c "CREATE DATABASE $name TEMPLATE ${name}_t")
     done
     admin -d postgres "${steps[@]}" >/dev/null 2>&1 || { echo "setup failed"; exit 2; }
+    rm -rf "$work/lists" && mkdir "$work/lists"
 }
 # Every row of every table of a database, as one hash.
 state() {
@@ -110,6 +113,21 @@ stops_with() { # <text> [load.sh arguments]: the run stops, saves nothing and sh
     ok "no row value shown" lacks "Secretname"
 }
 farmers="SELECT count(*) FROM g2p_register_farmers"
+older_ids="md5('farmer901'), md5('farmer902'), md5('farmer903')"
+pool_taken="SELECT count(*) FROM id_pool_farmer WHERE status = 'TAKEN'"
+# rows of the target that hold one of the source's 12-digit numbers, in any column
+old_left() {
+    q target "SELECT count(*) FROM (SELECT to_jsonb(t)::text AS x FROM g2p_register_farmers t
+        UNION ALL SELECT to_jsonb(t)::text FROM g2p_register_history_farmers t
+        UNION ALL SELECT to_jsonb(t)::text FROM g2p_register_lands t) a WHERE x ~ '2000000000[0-9][0-9]'"
+}
+# legacy_farmer_id by record, as one text
+legacy() {
+    q "$1" "SELECT md5(string_agg(internal_record_id || coalesce(legacy_farmer_id, '-'), ',' ORDER BY internal_record_id))
+              FROM g2p_register_farmers WHERE internal_record_id NOT IN ($older_ids)"
+}
+saved_list() { [[ $(tail -n 1 "$1" | tr -d '\r') == "# SAVED" ]]; }
+pairs() { grep -c $'^FR-[0-9]\{12\}\tFR-7[0-9]\{9\}\r\{0,1\}$' "$1"; }
 
 # TEST_PART=1, 2 or 3 runs one part, so that the parts can run side by side (give each its own
 # TEST_PORT); without it the whole script runs.
@@ -127,12 +145,15 @@ ok "nothing saved" has "Result: nothing was saved (trial run)"
 ok "Master Data" has "Master Data ids: not checked"
 ok "scores queued" has "Completion score requests queued: 40"
 ok "numbers" has "marked TAKEN in the ID generator: 40"
+ok "new IDs" has "New Farmer IDs taken from the ID generator: 20"
+ok "a trial writes no list" test ! -e "$ID_LIST"
 ok "nothing changed anywhere" eq "$before" "$(state source)$(state target)$(state idgen)"
 ok "no row value shown" lacks "Secretname"
 ok "no phone shown" lacks "0900000001"
 
 begin "real run"
 older=$(q target "SELECT md5(string_agg(f::text, '' ORDER BY internal_record_id)) FROM g2p_register_farmers f")
+source_legacy=$(legacy source)
 source_before=$(state source)
 copy --apply
 ok "exit status" eq "$status" 0
@@ -140,14 +161,29 @@ ok "saved" has "Result: saved"
 ok "farmers" eq "$(q target "$farmers")" 23
 ok "history" eq "$(q target "SELECT count(*) FROM g2p_register_history_farmers WHERE change_request_id IS NULL")" 43
 ok "text arrives as it left" eq "$(q source "SELECT md5(string_agg(first_name, '' ORDER BY internal_record_id)) FROM g2p_register_farmers")" \
-    "$(q target "SELECT md5(string_agg(first_name, '' ORDER BY internal_record_id)) FROM g2p_register_farmers WHERE functional_record_id < 'FR-2000000900'")"
+    "$(q target "SELECT md5(string_agg(first_name, '' ORDER BY internal_record_id)) FROM g2p_register_farmers WHERE internal_record_id NOT IN ($older_ids)")"
 ok "land words kept" eq "$(q target "SELECT DISTINCT current_land_use || '/' || soil_fertility || '/' || means_of_acquisition FROM g2p_register_lands")" "Agricultural/Medium/Inheritance"
-ok "file references empty" eq "$(q target "SELECT count(*) FROM g2p_register_farmers WHERE record_image_document_id IS NOT NULL AND functional_record_id < 'FR-2000000900'")" 0
+ok "file references empty" eq "$(q target "SELECT count(*) FROM g2p_register_farmers WHERE record_image_document_id IS NOT NULL AND internal_record_id NOT IN ($older_ids)")" 0
 ok "certificate not claimed" eq "$(q target "SELECT count(*) FROM g2p_register_lands WHERE certificate_provided AND certificate_storage_id IS NULL")" 0
-ok "older farmers unchanged" eq "$older" "$(q target "SELECT md5(string_agg(f::text, '' ORDER BY internal_record_id)) FROM g2p_register_farmers f WHERE functional_record_id >= 'FR-2000000900'")"
+ok "older farmers unchanged" eq "$older" "$(q target "SELECT md5(string_agg(f::text, '' ORDER BY internal_record_id)) FROM g2p_register_farmers f WHERE internal_record_id IN ($older_ids)")"
 ok "pool" eq "$(q idgen "SELECT count(*) FROM id_pool_farmer WHERE status = 'TAKEN'")" 20
 ok "pool household" eq "$(q idgen "SELECT count(*) FROM id_pool_household WHERE status = 'TAKEN'")" 20
-ok "other number free" eq "$(q idgen "SELECT status FROM id_pool_farmer WHERE id_value = '5555555555'")" AVAILABLE
+ok "other numbers free" eq "$(q idgen "SELECT count(*) FROM id_pool_farmer WHERE status = 'AVAILABLE'")" 40
+ok "every farmer has a new ID from the generator" eq "$(q target "SELECT count(DISTINCT functional_record_id) FROM g2p_register_farmers
+    WHERE internal_record_id NOT IN ($older_ids) AND functional_record_id ~ '^FR-70000000[0-9]{2}$'")" 20
+ok "no old ID is left" eq "$(old_left)" 0
+ok "search text holds the new ID" eq "$(q target "SELECT count(*) FROM g2p_register_farmers WHERE search_text LIKE functional_record_id || ' Secretname %'")" 23
+ok "history holds the new ID" eq "$(q target "SELECT count(*) FROM g2p_register_history_farmers h JOIN g2p_register_farmers f USING (internal_record_id)
+    WHERE h.functional_record_id = f.functional_record_id AND h.legacy_farmer_id IS NOT DISTINCT FROM f.legacy_farmer_id")" 46
+ok "the name of a farmer without names follows" eq "$(q target "SELECT record_name = 'Farmer ' || left(functional_record_id, 8) FROM g2p_register_farmers WHERE internal_record_id = md5('farmer3')")" t
+ok "legacy_farmer_id as on the source" eq "$(legacy target)" "$source_legacy"
+ok "empty ones stay empty" eq "$(q target "SELECT count(*) FROM g2p_register_farmers WHERE internal_record_id NOT IN ($older_ids) AND legacy_farmer_id IS NULL")" 2
+ok "the list has a pair per farmer" eq "$(pairs "$ID_LIST")" 20
+ok "the list is marked saved" saved_list "$ID_LIST"
+ok "the pairs are the target's" eq "$(grep '^FR-' "$ID_LIST" | tr -d '\r' | cut -f2 | sort | tr '\n' ' ')" \
+    "$(q target "SELECT functional_record_id FROM g2p_register_farmers WHERE internal_record_id NOT IN ($older_ids) ORDER BY 1" | tr '\n' ' ')"
+ok "no ID is printed" lacks "FR-"
+if ! command -v cygpath >/dev/null; then ok "the list is its owner's only" eq "$(stat -c %a "$ID_LIST")" 600; fi
 ok "score queue" eq "$(q target "SELECT count(*) FROM g2p_completion_score_computation_queue WHERE compute_status = 'PENDING'")" 40
 ok "source untouched" eq "$source_before" "$(state source)"
 ok "emptied counted" has "certificate_storage_id: 20"
@@ -161,9 +197,10 @@ copy --apply
 ok "rerun exit status" eq "$status" 0
 ok "rerun adds nothing" has "g2p_register_farmers: 20 / 0 / 20 / 0"
 ok "rerun queues nothing" has "Completion score requests queued: 0"
+ok "rerun takes no new ID" has "New Farmer IDs taken from the ID generator: 0"
 ok "rerun changes nothing" eq "$after_first" "$(state target)$(state idgen)"
 
-run_sql target "UPDATE g2p_register_farmers SET first_name = 'Secretname changed', record_image_document_id = 'added-later' WHERE functional_record_id = 'FR-2000000002';
+run_sql target "UPDATE g2p_register_farmers SET first_name = 'Secretname changed', record_image_document_id = 'added-later' WHERE internal_record_id = md5('farmer2');
   UPDATE g2p_register_lands SET certificate_storage_id = 'added-later' WHERE link_internal_record_id = md5('farmer3')"
 changed=$(state target)
 copy --apply
@@ -176,15 +213,15 @@ copy --apply --no-scores
 ok "none queued" eq "$(q target "SELECT count(*) FROM g2p_completion_score_computation_queue")" 0
 
 # --- clashes ------------------------------------------------------------------------------
-begin "Farmer ID taken"
-run_sql target "UPDATE g2p_register_farmers SET functional_record_id = 'FR-2000000001' WHERE functional_record_id = 'FR-2000000901'"
-stops_with "Farmer ID already used by another record on the target: 1"
-begin "household ID taken"
+begin "numbers the target holds are not given"
+run_sql target "UPDATE g2p_register_farmers SET functional_record_id = 'FR-7000000001' WHERE internal_record_id = md5('farmer901');
+  INSERT INTO g2p_functional_id_generation_queue VALUES ('q', 'reg-farmer', 'someone', '7000000002', 'FR-')"
+run_sql source "UPDATE g2p_register_farmers SET legacy_farmer_id = 'FR-7000000003' WHERE internal_record_id = md5('farmer1')"
+copy --apply
+ok "saved" has "Result: saved"
+ok "none of them was given" eq "$(q target "SELECT count(*) FROM g2p_register_farmers WHERE internal_record_id NOT IN ($older_ids) AND functional_record_id IN ('FR-7000000001', 'FR-7000000002', 'FR-7000000003')")" 0
 run_sql target "UPDATE g2p_register_households SET functional_record_id = 'HH-3000000001' WHERE functional_record_id = 'HH-3000000901'"
 stops_with "household ID already used by another record on the target: 1"
-begin "number waiting to be written"
-run_sql target "INSERT INTO g2p_functional_id_generation_queue VALUES ('q', 'reg-farmer', 'someone', '2000000004', 'FR-')"
-stops_with "Farmer ID already used by another record on the target: 1"
 begin "internal ID taken"
 run_sql target "UPDATE g2p_register_farmers SET internal_record_id = md5('farmer1') WHERE functional_record_id = 'FR-2000000901'"
 stops_with "internal ID already used by another record on the target: 1"
@@ -206,7 +243,7 @@ ok "allowed shared phone" has "Result: saved"
 
 # --- the ID generator ------------------------------------------------------------------------
 begin "number already TAKEN"
-run_sql idgen "UPDATE id_pool_farmer SET status = 'TAKEN' WHERE id_value = '2000000001'"
+run_sql idgen "INSERT INTO id_pool_household (id_value, status) VALUES ('3000000001', 'TAKEN')"
 stops_with "numbers already TAKEN in the ID generator with no record on the target: 1"
 copy --apply --accept-reserved
 ok "accepted" has "Result: saved"
@@ -221,15 +258,82 @@ ok "not confirmed" has "NOT CONFIRMED on the target"
 ok "SQLSTATE only" has "target: database error, SQLSTATE 23503"
 ok "no value" lacks "checker"
 ok "target unchanged" eq "$target_before" "$(state target)"
-ok "numbers stay" eq "$(q idgen "SELECT count(*) FROM id_pool_farmer WHERE status = 'TAKEN'")" 20
+ok "numbers stay" eq "$(q idgen "$pool_taken")" 20
+ok "the list is there and not marked saved" eq "$(pairs "$ID_LIST")" 20
+ok "so it is known as not valid" eq "$(grep -c "^# SAVED" "$ID_LIST")" 0
+first_list=$ID_LIST ID_LIST=$work/lists/second
 run_sql target "DROP TABLE allowed CASCADE"
-stops_with "numbers already TAKEN in the ID generator with no record on the target: 40"
+stops_with "numbers already TAKEN in the ID generator with no record on the target: 20"
+ok "the unused Farmer numbers are counted" has "that no record of the target holds: 20"
 copy --apply --accept-reserved
 ok "second run saves" has "Result: saved"
+ok "with new numbers" eq "$(q idgen "$pool_taken")" 40
+ok "and its own list" saved_list "$ID_LIST"
+ID_LIST=$first_list
 
 fi
 
 if part 2; then
+# --- the new Farmer IDs ------------------------------------------------------------------------
+begin "a real run without a place for the list"
+before=$(state target)$(state idgen)
+ID_LIST= copy --apply
+ok "exit status" eq "$status" 2
+ok "says why" has "a real run needs ID_LIST"
+ok "stops before it starts" lacks "Export stream"
+ok "nothing saved" eq "$before" "$(state target)$(state idgen)"
+ID_LIST= copy
+ok "a trial needs none" eq "$status" 0
+
+begin "a list that is there already"
+printf 'kept\n' >"$ID_LIST"
+stops_with "the file named by ID_LIST exists already"
+ok "not written over" eq "$(cat "$ID_LIST")" kept
+
+begin "a list in the folder of the tool"
+inside=$here/../never-a-list
+ID_LIST=$inside stops_with "inside the folder of the tool"
+ok "not created" test ! -e "$inside"
+ID_LIST=$here/never-a-list stops_with "inside the folder of the tool"
+
+begin "a list in a folder that is not there"
+ID_LIST=$work/nowhere/ids stops_with "the folder of ID_LIST is not there"
+
+begin "too few free numbers"
+run_sql idgen "DELETE FROM id_pool_farmer WHERE id_value > '7000000005'"
+stops_with "too few free Farmer numbers: needed 20, free 5"
+ok "no list" test ! -e "$ID_LIST"
+
+begin "a later run with one more farmer"
+copy --apply
+ok "first run" has "Result: saved"
+ids=$(q target "SELECT string_agg(internal_record_id || functional_record_id, ',' ORDER BY internal_record_id) FROM g2p_register_farmers")
+copy --apply
+ok "nothing new needs no new list" has "Result: saved"
+load source -v first=21 -v count=1 -v base=200000000000 -v legacy=1 -f "$(native "$here/rows.sql")"
+run_sql source "INSERT INTO migration.migrated_record (gen2_id) SELECT md5(k || '21') FROM unnest(ARRAY['farmer', 'household', 'member', 'phone', 'land', 'crop', 'livestock', 'inputs', 'membership']) k"
+stops_with "the file named by ID_LIST exists already"
+ID_LIST=$work/lists/second copy --apply
+ok "saved" has "Result: saved"
+ok "one new ID" has "New Farmer IDs taken from the ID generator: 1"
+ok "the list holds that one" eq "$(pairs "$work/lists/second")" 1
+ok "the others keep theirs" eq "$ids" "$(q target "SELECT string_agg(internal_record_id || functional_record_id, ',' ORDER BY internal_record_id) FROM g2p_register_farmers WHERE internal_record_id <> md5('farmer21')")"
+
+begin "an old Farmer ID in another column"
+run_sql source "UPDATE g2p_register_farmers SET first_name = 'Secretname 200000000001' WHERE internal_record_id = md5('farmer1')"
+stops_with "an old Farmer ID is also in g2p_register_farmers.first_name: 1"
+begin "an old Farmer ID in json"
+run_sql source "UPDATE g2p_register_farmers SET phone_numbers = '[\"FR-200000000002\"]' WHERE internal_record_id = md5('farmer1')"
+stops_with "an old Farmer ID is also in g2p_register_farmers.phone_numbers: 1"
+
+begin "results of duplicate checks"
+run_sql source "CREATE TABLE deduplication_register_results (dedup_result_id varchar PRIMARY KEY, change_request_id varchar, internal_record_id varchar, field_matches jsonb);
+  INSERT INTO deduplication_register_results SELECT i::text, 'cr', md5('farmer1'), '{\"first_name\": \"matchedname\"}' FROM generate_series(1, 2) i"
+copy --apply
+ok "goes through" has "Result: saved"
+ok "counted" has "deduplication_register_results: 2"
+ok "nothing of them is in the stream" eq "$(export_stream | grep -c matchedname)" 0
+
 # --- what stops the copy -----------------------------------------------------------------
 begin "a table the copy does not know"
 run_sql source "CREATE TABLE g2p_register_new_thing (internal_record_id varchar); INSERT INTO g2p_register_new_thing VALUES (md5('farmer1'))"
@@ -266,7 +370,7 @@ copy --apply
 ok "goes through" has "g2p_register_lands: 19 / 19 / 0 / 0"
 begin "a farmer not numbered yet"
 run_sql source "UPDATE g2p_register_farmers SET functional_record_id = 'TEMP-1' WHERE internal_record_id = md5('farmer1')"
-stops_with "source farmers without a Farmer ID of FR- and 10 digits (not numbered yet): 1"
+stops_with "source farmers without a Farmer ID of FR- and at least 10 digits (not numbered yet): 1"
 begin "a Fayda check waiting"
 run_sql source "UPDATE g2p_register_farmers SET fayda_response = 'ID_CHANGED' WHERE internal_record_id = md5('farmer1')"
 stops_with "source farmers waiting for a new Fayda check"
@@ -391,13 +495,14 @@ for case in "idgen @taken|" "target @sequences|"; do
 done
 
 begin "the generator's commit is not confirmed"
-PATH="$work/shim:$PATH" SHIM_SERVICE=idgen SHIM_LOSE_READY=2 WAIT_LIMIT=40 copy --apply
+PATH="$work/shim:$PATH" SHIM_SERVICE=idgen SHIM_LOSE_READY=3 WAIT_LIMIT=40 copy --apply
 ok "exit status" eq "$status" 1
 ok "not confirmed" has "NOT CONFIRMED"
 ok "does not say nothing was saved" lacks "nothing was saved"
 ok "the numbers are still counted" has "marked TAKEN in the ID generator: 40"
 ok "and they are TAKEN" eq "$(q idgen "SELECT count(*) FROM id_pool_farmer WHERE status = 'TAKEN'")" 20
 ok "no farmer written" eq "$(q target "$farmers")" 3
+ok "the list is not marked saved" eq "$(grep -c "^# SAVED" "$ID_LIST")" 0
 
 fi
 
