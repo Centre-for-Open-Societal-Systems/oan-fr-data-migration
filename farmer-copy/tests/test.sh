@@ -129,7 +129,7 @@ legacy() {
 saved_list() { [[ $(tail -n 1 "$1" | tr -d '\r') == "# SAVED" ]]; }
 pairs() { grep -c $'^FR-[0-9]\{12\}\tFR-7[0-9]\{9\}\r\{0,1\}$' "$1"; }
 
-# TEST_PART=1, 2 or 3 runs one part, so that the parts can run side by side (give each its own
+# TEST_PART=1 to 6 runs one part, so that the parts can run side by side (give each its own
 # TEST_PORT); without it the whole script runs.
 part() { [[ -z ${TEST_PART:-} || $TEST_PART == "$1" ]]; }
 
@@ -168,6 +168,9 @@ ok "certificate not claimed" eq "$(q target "SELECT count(*) FROM g2p_register_l
 ok "older farmers unchanged" eq "$older" "$(q target "SELECT md5(string_agg(f::text, '' ORDER BY internal_record_id)) FROM g2p_register_farmers f WHERE internal_record_id IN ($older_ids)")"
 ok "pool" eq "$(q idgen "SELECT count(*) FROM id_pool_farmer WHERE status = 'TAKEN'")" 20
 ok "pool household" eq "$(q idgen "SELECT count(*) FROM id_pool_household WHERE status = 'TAKEN'")" 20
+ok "taken as the generator takes one, with issued_at" eq "$(q idgen "$pool_taken AND issued_at IS NOT NULL")" 20
+households="SELECT md5(string_agg(internal_record_id || functional_record_id, ',' ORDER BY internal_record_id)) FROM g2p_register_households"
+ok "household IDs stay" eq "$(q source "$households")" "$(q target "$households WHERE functional_record_id <> ALL (ARRAY['HH-3000000901', 'HH-3000000902', 'HH-3000000903'])")"
 ok "other numbers free" eq "$(q idgen "SELECT count(*) FROM id_pool_farmer WHERE status = 'AVAILABLE'")" 40
 ok "every farmer has a new ID from the generator" eq "$(q target "SELECT count(DISTINCT functional_record_id) FROM g2p_register_farmers
     WHERE internal_record_id NOT IN ($older_ids) AND functional_record_id ~ '^FR-70000000[0-9]{2}$'")" 20
@@ -196,6 +199,8 @@ after_first=$(state target)$(state idgen)
 copy --apply
 ok "rerun exit status" eq "$status" 0
 ok "rerun adds nothing" has "g2p_register_farmers: 20 / 0 / 20 / 0"
+ok "nor history" has "g2p_register_history_farmers: 40 / 0 / 40 / 0"
+ok "no clash from the new IDs" lacks "already used"
 ok "rerun queues nothing" has "Completion score requests queued: 0"
 ok "rerun takes no new ID" has "New Farmer IDs taken from the ID generator: 0"
 ok "rerun changes nothing" eq "$after_first" "$(state target)$(state idgen)"
@@ -212,6 +217,9 @@ begin "no scores"
 copy --apply --no-scores
 ok "none queued" eq "$(q target "SELECT count(*) FROM g2p_completion_score_computation_queue")" 0
 
+fi
+
+if part 2; then
 # --- clashes ------------------------------------------------------------------------------
 begin "numbers the target holds are not given"
 run_sql target "UPDATE g2p_register_farmers SET functional_record_id = 'FR-7000000001' WHERE internal_record_id = md5('farmer901');
@@ -220,6 +228,7 @@ run_sql source "UPDATE g2p_register_farmers SET legacy_farmer_id = 'FR-700000000
 copy --apply
 ok "saved" has "Result: saved"
 ok "none of them was given" eq "$(q target "SELECT count(*) FROM g2p_register_farmers WHERE internal_record_id NOT IN ($older_ids) AND functional_record_id IN ('FR-7000000001', 'FR-7000000002', 'FR-7000000003')")" 0
+begin "household ID taken"
 run_sql target "UPDATE g2p_register_households SET functional_record_id = 'HH-3000000001' WHERE functional_record_id = 'HH-3000000901'"
 stops_with "household ID already used by another record on the target: 1"
 begin "internal ID taken"
@@ -273,7 +282,7 @@ ID_LIST=$first_list
 
 fi
 
-if part 2; then
+if part 3; then
 # --- the new Farmer IDs ------------------------------------------------------------------------
 begin "a real run without a place for the list"
 before=$(state target)$(state idgen)
@@ -304,12 +313,40 @@ run_sql idgen "DELETE FROM id_pool_farmer WHERE id_value > '7000000005'"
 stops_with "too few free Farmer numbers: needed 20, free 5"
 ok "no list" test ! -e "$ID_LIST"
 
+begin "a number another session holds is passed over"
+( admin -d idgen -c "BEGIN; SELECT 1 FROM id_pool_farmer WHERE id_value <= '7000000010' FOR UPDATE; SELECT pg_sleep(45)" >/dev/null 2>&1 ) &
+for _ in $(seq 1 50); do
+    [[ $(q idgen "SELECT count(*) FROM pg_stat_activity WHERE wait_event = 'PgSleep' AND datname = 'idgen'") == 1 ]] && break
+    sleep 0.2
+done
+copy --apply
+ok "saved" has "Result: saved"
+ok "none of the held numbers was given" eq "$(q target "SELECT count(*) FROM g2p_register_farmers WHERE functional_record_id BETWEEN 'FR-7000000001' AND 'FR-7000000010'")" 0
+ok "every farmer got another one" eq "$(q target "SELECT count(*) FROM g2p_register_farmers WHERE functional_record_id ~ '^FR-70000000[0-9]{2}$'")" 20
+q idgen "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(45)%' AND pid <> pg_backend_pid()" >/dev/null
+wait
+
+# The proofs before the end: a rule on the test target changes what was just written.
+spoil() { run_sql target "CREATE RULE spoil AS ON INSERT TO g2p_register_farmers DO ALSO UPDATE g2p_register_farmers SET $1 WHERE internal_record_id = NEW.internal_record_id"; }
+begin "a written farmer without a 10-digit ID"
+spoil "functional_record_id = 'X-' || internal_record_id"
+stops_with "check failed, farmers without a Farmer ID of FR- and 10 digits: 20"
+ok "no list" test ! -e "$ID_LIST"
+begin "an old Farmer ID left after writing"
+spoil "first_name = 'Secretname 200000000001'"
+stops_with "check failed, an old Farmer ID is left in g2p_register_farmers: 20"
+begin "legacy_farmer_id not as on the source"
+spoil "legacy_farmer_id = 'other'"
+stops_with "check failed, legacy_farmer_id differs from the source in g2p_register_farmers: 20"
+
 begin "a later run with one more farmer"
 copy --apply
 ok "first run" has "Result: saved"
 ids=$(q target "SELECT string_agg(internal_record_id || functional_record_id, ',' ORDER BY internal_record_id) FROM g2p_register_farmers")
 copy --apply
 ok "nothing new needs no new list" has "Result: saved"
+ID_LIST=$work/lists/none copy --apply
+ok "and writes none" test ! -e "$work/lists/none"
 load source -v first=21 -v count=1 -v base=200000000000 -v legacy=1 -f "$(native "$here/rows.sql")"
 run_sql source "INSERT INTO migration.migrated_record (gen2_id) SELECT md5(k || '21') FROM unnest(ARRAY['farmer', 'household', 'member', 'phone', 'land', 'crop', 'livestock', 'inputs', 'membership']) k"
 stops_with "the file named by ID_LIST exists already"
@@ -333,7 +370,11 @@ copy --apply
 ok "goes through" has "Result: saved"
 ok "counted" has "deduplication_register_results: 2"
 ok "nothing of them is in the stream" eq "$(export_stream | grep -c matchedname)" 0
+ok "nor in the output" lacks "matchedname"
 
+fi
+
+if part 4; then
 # --- what stops the copy -----------------------------------------------------------------
 begin "a table the copy does not know"
 run_sql source "CREATE TABLE g2p_register_new_thing (internal_record_id varchar); INSERT INTO g2p_register_new_thing VALUES (md5('farmer1'))"
@@ -388,6 +429,9 @@ run_sql mds "DELETE FROM g2p_attribute_values WHERE value_code = 'male'"
 stops_with "ids missing in the target's Master Data, g2p_register_farmers.gender: 1"
 unset MDS_SERVICE
 
+fi
+
+if part 5; then
 # --- errors, locks, files ------------------------------------------------------------------
 begin "a database error quotes no value"
 run_sql target "ALTER TABLE g2p_register_farmers ADD CONSTRAINT short CHECK (length(first_name) < 5) NOT VALID"
@@ -494,6 +538,14 @@ for case in "idgen @taken|" "target @sequences|"; do
     ok "nothing saved" eq "$before" "$(state target)$(state idgen)"
 done
 
+begin "one number given to every farmer"
+run_sql target "ALTER TABLE g2p_register_farmers DROP CONSTRAINT g2p_register_farmers_functional_record_id_key"
+before=$(state target)$(state idgen)
+PATH="$work/shim:$PATH" SHIM_SERVICE=idgen SHIM_FROM='@new|' SHIM_TO='@new|7000000001' copy --apply
+ok "exit status" eq "$status" 2
+ok "says why" has "check failed, Farmer IDs that two farmers have: 1"
+ok "nothing saved" eq "$before" "$(state target)$(state idgen)"
+
 begin "the generator's commit is not confirmed"
 PATH="$work/shim:$PATH" SHIM_SERVICE=idgen SHIM_LOSE_READY=3 WAIT_LIMIT=40 copy --apply
 ok "exit status" eq "$status" 1
@@ -506,7 +558,7 @@ ok "the list is not marked saved" eq "$(grep -c "^# SAVED" "$ID_LIST")" 0
 
 fi
 
-if part 3; then
+if part 6; then
 # --- the stream: what the load refuses -------------------------------------------------------
 begin "the stream"
 stream=$(export_stream | tr -d '\r')

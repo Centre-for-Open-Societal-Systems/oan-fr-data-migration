@@ -3,7 +3,8 @@
 # A trial run unless --apply is given. See README.md.
 #
 # Farmer rows are kept in this shell's memory and reach psql through pipes only: no file, no
-# command argument, no environment variable. That is why there is no here-document here.
+# command argument, no environment variable. That is why there is no here-document here. The
+# one file written is the list of old and new Farmer IDs (ID_LIST, with --apply).
 set +x
 set +o history
 set -euo pipefail

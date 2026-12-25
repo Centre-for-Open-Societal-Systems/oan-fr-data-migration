@@ -24,7 +24,7 @@ psql -X -q -A -t <source connection> < export.sql | load.sh [--apply]
 | Where | Needs |
 |---|---|
 | beside the source | `psql` 11 or newer and a PostgreSQL server 11 or newer; `openssl` 3.0 if the stream is encrypted. Nothing is installed |
-| beside the target | Bash 5, `psql`, coreutils (`timeout`, `sha256sum`, `wc`, `tr`, `cat`, `dirname`), `openssl` 3.0 if encrypted |
+| beside the target | Bash 5, `psql`, coreutils (`timeout`, `sha256sum`, `wc`, `tr`, `cat`, `dirname`, `rm`), `openssl` 3.0 if encrypted |
 | in the middle | what starts the two commands, for example `ssh` |
 
 Tested with Bash 5.3 and PostgreSQL 16.9 on Windows (Git Bash). **Not run on Linux.**
@@ -96,9 +96,13 @@ pipe).
 ```
 set -o pipefail
 ssh SOURCE_HOST 'set -o pipefail; psql -X -q -A -t "SOURCE_CONNECTION" | openssl cms -encrypt -binary -aes-256-cbc -outform PEM CERT_PATH/cert.pem' < export.sql |
-ssh TARGET_HOST 'set -o pipefail; cd TOOL_DIR && openssl cms -decrypt -inform PEM -inkey key.pem | PGSERVICEFILE=$PWD/pg_service.conf TARGET_SERVICE=TARGET IDGEN_SERVICE=IDGEN bash load.sh'
+ssh TARGET_HOST 'set -o pipefail; cd TOOL_DIR && openssl cms -decrypt -inform PEM -inkey key.pem | PGSERVICEFILE=$PWD/pg_service.conf TARGET_SERVICE=TARGET IDGEN_SERVICE=IDGEN MDS_SERVICE=MDS bash load.sh'
 echo "exit $?"
 ```
+
+**Use `MDS_SERVICE` in the full trial**: add the target's Master Data database to the service file
+as `MDS`. Only then are the location ids and codes of the copied rows checked. The sign-in only
+needs to read.
 
 The machine in the middle sees only the encrypted text, and writes and logs none of it. Do not
 add `tee`, a redirection to a file or `set -x`. If a database runs in a pod, the remote command
@@ -112,11 +116,16 @@ has `cert.pem` can make one the load accepts. Run the load only on a stream you 
 ```
 Export stream: complete, N rows
 ...
+New Farmer IDs taken from the ID generator: F
+...
+Master Data ids: checked, none missing
+...
 Result: nothing was saved (trial run)
 exit 0
 ```
 
-with `already there` and `changed` at 0 on a first run, and no `Stopped because:`.
+with `already there` and `changed` at 0 on a first run, and no `Stopped because:`. In a trial the
+numbers counted as taken are rolled back with everything else: none is used up.
 
 | Refusal | Means |
 |---|---|
@@ -161,7 +170,7 @@ rolled back by the database.
 ### 5. Saving (`--apply`)
 
 Add `ID_LIST=LIST_PATH/farmer-ids-DATE.tsv` to the settings of `load.sh` and `--apply` to the
-command. `LIST_PATH` is a folder **on the target server, outside `TOOL_DIR`, on storage that
+command. Keep `MDS_SERVICE`. `LIST_PATH` is a folder **on the target server, outside `TOOL_DIR`, on storage that
 stays** when the server or its pod restarts. A temporary folder of a pod does not. The clean-up
 must not delete the list.
 
@@ -300,7 +309,9 @@ size, land use, shape and status of those lands can change.
 PGBIN=<folder of initdb, pg_ctl, psql> bash farmer-copy/tests/test.sh
 ```
 
-Last result, on Windows (Git Bash 5.3, PostgreSQL 16.9, OpenSSL from Git): **236 checks passed, 0 failed**.
+`TEST_PART=1` to `6` runs one part, so that parts can run side by side, each with its own
+`TEST_PORT`.
+
 It creates its own small PostgreSQL with made-up data and removes it. The test tables are a
 stand-in with the column types and keys of the registry's models, not its schema. On Git Bash,
 do not put `load.sh`'s own output into a pipe or `$( )` on the same machine: a second database
