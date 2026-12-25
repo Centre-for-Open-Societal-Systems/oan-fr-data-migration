@@ -111,10 +111,21 @@ finish() { # <exit code>
 trap '' PIPE
 trap 'finish 130' INT TERM HUP
 
+# Every number from a database is digits or the run stops: Bash arithmetic would run a command
+# written inside one. Lines that go on to another psql are held to their exact shape.
+n='(0|[1-9][0-9]*)'
+tab=$'\t'
+plain='[^[:cntrl:]]'
+number() { [[ $1 =~ ^$n$ ]]; }
+shaped() { # <the line's value> <pattern of the whole value>
+    [[ $1 =~ ^$2$ ]]
+}
+unexpected() { say "$1: an answer was not as expected (withheld), giving up" >&2; return 1; }
+
 # Reads one session's answer up to its marker, sorting the lines it knows. Anything else
 # (which could quote a row) is never shown.
 answer() { # <which database> <fd>
-    local line other='' status
+    local line value other='' status
     while :; do
         # -t also keeps Bash from a blocking read, which stalls a new session on Git Bash.
         status=0
@@ -125,20 +136,25 @@ answer() { # <which database> <fd>
         fi
         ((status == 0)) || break
         line=${line%$'\r'}
+        value=${line#*|}
         case $line in
             @@ready) return 0 ;;
             '@stop|'*) stops+=("${line#*|}") ;;
-            '@clash|'*) clashes+=("${line#*|}") ;;
-            '@count|'*) counts+=("${line#*|}") ;;
-            '@emptied|'*) emptied+=("${line#*|}") ;;
-            '@left|'*) left+=("${line#*|}") ;;
-            '@number|'*) numbers+=("${line#*|}") ;;
-            '@md|'*) needs+=("${line#*|}") ;;
-            '@versions|'*) versions=${line#*|} ;;
-            '@queued|'*) queued=${line#*|} ;;
-            '@sequences|'*) sequences=${line#*|} ;;
-            '@taken|'*) ((taken += ${line#*|})) || true ;;
-            '@reserved|'*) ((reserved += ${line#*|})) || true ;;
+            '@clash|'*) shaped "$value" "[A-Za-z ]+\|$n" || { unexpected "$1"; return 1; }; clashes+=("$value") ;;
+            '@count|'*) shaped "$value" "[a-z0-9_]+(\|$n){4}" || { unexpected "$1"; return 1; }; counts+=("$value") ;;
+            '@emptied|'*) shaped "$value" "[a-z0-9_]+\|$n" || { unexpected "$1"; return 1; }; emptied+=("$value") ;;
+            '@left|'*) shaped "$value" "$plain*\|$n" || { unexpected "$1"; return 1; }; left+=("$value") ;;
+            '@number|'*)
+                shaped "$value" "(farmer|household)$tab[0-9]{10}$tab(true|false)" || { unexpected "$1"; return 1; }
+                numbers+=("$value") ;;
+            '@md|'*)
+                shaped "$value" "$plain+$tab$plain*$tab$plain*" || { unexpected "$1"; return 1; }
+                needs+=("${value//\\/\\\\}") ;;  # COPY reads a backslash as an escape
+            '@versions|'*) number "$value" || { unexpected "$1"; return 1; }; versions=$value ;;
+            '@queued|'*) number "$value" || { unexpected "$1"; return 1; }; queued=$value ;;
+            '@sequences|'*) number "$value" || { unexpected "$1"; return 1; }; sequences=$value ;;
+            '@taken|'*) number "$value" || { unexpected "$1"; return 1; }; taken=$((taken + value)) ;;
+            '@reserved|'*) number "$value" || { unexpected "$1"; return 1; }; reserved=$((reserved + value)) ;;
             *) other+="$line"$'\n' ;;
         esac
     done
@@ -158,10 +174,13 @@ refuse() { stops+=("the export stream is $*"); finish 2; }
 [[ ! -t 0 ]] || { say "no export stream: pipe the output of export.sql into this script" >&2; exit 64; }
 data=$(tr -d '\r')
 [[ -n $data ]] || refuse "empty"
+# The lines go to psql as COPY data; one that starts with a backslash would be a psql command.
+[[ $data != \\* && $data != *$'\n\\'* ]] || refuse "refused: a line starts with a backslash"
 last=${data##*$'\n'}
 [[ $last == @end$'\t'* ]] || refuse "cut off: it has no end mark"
 IFS=$'\t' read -r _ version rows lines sum < <(printf '%s\n' "$last")
 [[ $version == "$format" ]] || refuse "from another version of the tool"
+number "$rows" && number "$lines" || refuse "changed: the counts in the end mark are not numbers"
 [[ $data == *$'\n'* ]] || refuse "cut off or changed: it holds only the end mark"
 data=${data%$'\n'*}
 [[ $(printf '%s\n' "$data" | wc -l) -eq $lines ]] 2>/dev/null || refuse "cut off or changed: lines are missing or added"
@@ -202,6 +221,7 @@ if [[ -n $MDS_SERVICE ]]; then
         database_error "Master Data" "$found"
         failed
     fi
+    [[ ${found//$'\r'/} == *@@ready ]] || { database_error "Master Data" "$found"; failed; }
     master_data="checked, none missing"
     while IFS= read -r line; do
         line=${line%$'\r'}
@@ -236,7 +256,8 @@ if ((apply)); then
     say "Saving."
     outcome="NOT CONFIRMED; the numbers may stay TAKEN. Do a trial run to see what is there"
     printf '%s\n' 'COMMIT;' "SELECT '@@ready';" >&"$idgen_in" || true
-    answer "ID generator" "$idgen_out" || { reserved=0; failed; }
+    # a lost confirmation does not mean a lost commit: the NOT CONFIRMED wording and the count stay
+    answer "ID generator" "$idgen_out" || finish 1
     printf '%s\n' 'COMMIT;' "SELECT '@@ready';" >&"$target_in" || true
     if ! answer target "$target_out"; then
         outcome="NOT CONFIRMED on the target; the numbers stay TAKEN. Do a trial run to see what is there"

@@ -111,6 +111,11 @@ stops_with() { # <text> [load.sh arguments]: the run stops, saves nothing and sh
 }
 farmers="SELECT count(*) FROM g2p_register_farmers"
 
+# TEST_PART=1, 2 or 3 runs one part, so that the parts can run side by side (give each its own
+# TEST_PORT); without it the whole script runs.
+part() { [[ -z ${TEST_PART:-} || $TEST_PART == "$1" ]]; }
+
+if part 1; then
 # --- the ordinary run -------------------------------------------------------------------
 begin "trial run"
 before=$(state source)$(state target)$(state idgen)
@@ -222,6 +227,9 @@ stops_with "numbers already TAKEN in the ID generator with no record on the targ
 copy --apply --accept-reserved
 ok "second run saves" has "Result: saved"
 
+fi
+
+if part 2; then
 # --- what stops the copy -----------------------------------------------------------------
 begin "a table the copy does not know"
 run_sql source "CREATE TABLE g2p_register_new_thing (internal_record_id varchar); INSERT INTO g2p_register_new_thing VALUES (md5('farmer1'))"
@@ -307,6 +315,93 @@ TARGET_SERVICE=nowhere copy
 ok "exit status without a target" eq "$status" 1
 ok "no connection detail" lacks "port $port"
 
+# --- nothing in the stream or in an answer may run -----------------------------------------------
+# A harmless marker: a file in the test's own folder, or a table on the test target.
+marker=$work/ran
+marker_native=$(if command -v cygpath >/dev/null; then cygpath -w "$marker"; else printf '%s' "$marker"; fi)
+forge() { # <stream> <lines to add>: with a new end mark that matches
+    local body="${1%$'\n'*}"$'\n'"$2"
+    printf '%s\n@end\t2\t20\t%s\t%s' "$body" "$(printf '%s\n' "$body" | wc -l)" "$(printf '%s\n' "$body" | sha256sum | cut -d' ' -f1)"
+}
+nothing_ran() {
+    ok "no command ran" test ! -e "$marker"
+    ok "no table was created" eq "$(q target "SELECT to_regclass('public.fc_marker') IS NULL")" t
+    ok "exit status 1 or 2" test "$status" -eq 1 -o "$status" -eq 2
+}
+fresh_stream() { rm -f "$marker"; stream=$(export_stream | tr -d '\r'); }
+
+for how in "" --apply; do
+    begin "a line psql would read as a command ${how:-in a trial run}"
+    fresh_stream
+    load_stream "$(forge "$stream" $'\\.\nCREATE TABLE fc_marker (x int);\nCOMMIT;\n\\! echo ran> "'"$marker_native"'"')" $how
+    nothing_ran
+    ok "says why" has "a line starts with a backslash"
+
+    begin "a command in the line count of the end mark ${how:-in a trial run}"
+    fresh_stream
+    load_stream "${stream%$'\n'*}"$'\n@end\t2\t20\tapply[$(touch '"$marker"$')]\t0' $how
+    nothing_ran
+    ok "says why" has "not numbers"
+
+    begin "a line break in a stored code ${how:-in a trial run}"
+    rm -f "$marker"
+    run_sql source "UPDATE g2p_register_farmers SET gender = 'male' || chr(10) || \$x\$@md|\\.\$x\$ || chr(10) || \$x\$@md|\\! echo ran> \"$marker_native\"\$x\$ WHERE internal_record_id = md5('farmer1')"
+    before=$(state target)$(state idgen)
+    MDS_SERVICE=mds copy $how
+    nothing_ran
+    ok "says why" has "control character"
+    ok "nothing saved" eq "$before" "$(state target)$(state idgen)"
+done
+
+begin "a line break in a text of the stream"
+fresh_stream
+load_stream "$(forge "$stream" $'@left\t{"what": "a\\\\nb", "n": 1}')" --apply
+ok "stopped" eq "$status" 2
+ok "says why" has "control character"
+
+# A psql that changes one session's answers, to stand for a database that answers something else.
+mkdir -p "$work/shim"
+cat_shim() {
+    printf '%s\n' '#!/usr/bin/env bash' \
+        '[[ ${PGSERVICE:-} == "${SHIM_SERVICE:-}" ]] || exec "$REAL_PSQL" "$@"' \
+        '"$REAL_PSQL" "$@" | {' \
+        '    ready=0' \
+        '    while IFS= read -t 90 -r line; do' \
+        '        line=${line%$'"'"'\r'"'"'}' \
+        '        [[ $line == @@ready ]] && ready=$((ready + 1))' \
+        '        [[ $line == @@ready && $ready == "${SHIM_LOSE_READY:-}" ]] && continue' \
+        '        [[ -n ${SHIM_FROM:-} && $line == "$SHIM_FROM"* ]] && line=$SHIM_TO' \
+        '        printf '"'"'%s\n'"'"' "$line"' \
+        '    done' \
+        '}'
+}
+cat_shim >"$work/shim/psql"
+chmod +x "$work/shim/psql"
+export REAL_PSQL; REAL_PSQL=$(command -v psql)
+
+for case in "idgen @taken|" "target @sequences|"; do
+    read -r service from <<<"$case"
+    begin "a command where an answer holds a number, $from"
+    rm -f "$marker"
+    before=$(state target)$(state idgen)
+    PATH="$work/shim:$PATH" SHIM_SERVICE=$service SHIM_FROM=$from SHIM_TO="${from}apply[\$(touch $marker)]" copy --apply
+    nothing_ran
+    ok "says why" has "an answer was not as expected"
+    ok "nothing saved" eq "$before" "$(state target)$(state idgen)"
+done
+
+begin "the generator's commit is not confirmed"
+PATH="$work/shim:$PATH" SHIM_SERVICE=idgen SHIM_LOSE_READY=2 WAIT_LIMIT=40 copy --apply
+ok "exit status" eq "$status" 1
+ok "not confirmed" has "NOT CONFIRMED"
+ok "does not say nothing was saved" lacks "nothing was saved"
+ok "the numbers are still counted" has "marked TAKEN in the ID generator: 40"
+ok "and they are TAKEN" eq "$(q idgen "SELECT count(*) FROM id_pool_farmer WHERE status = 'TAKEN'")" 20
+ok "no farmer written" eq "$(q target "$farmers")" 3
+
+fi
+
+if part 3; then
 # --- the stream: what the load refuses -------------------------------------------------------
 begin "the stream"
 stream=$(export_stream | tr -d '\r')
@@ -460,5 +555,6 @@ else
     printf 'SKIP the temporary-folder watch: it needs Windows PowerShell\n'
 fi
 
+fi
 printf '\n%s checks passed, %s failed\n' "$passed" "$failures"
 ((failures == 0))

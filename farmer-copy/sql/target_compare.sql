@@ -113,28 +113,16 @@ SELECT k.kind, k.ord, count(DISTINCT h.what)
   FROM (VALUES ('Farmer ID', 1), ('household ID', 2), ('internal ID', 3), ('Fayda number', 4), ('phone number', 5)) k(kind, ord)
   LEFT JOIN fc_hit h USING (kind) GROUP BY k.kind, k.ord;
 
-SELECT '@stop|' || why FROM fc_stop ORDER BY why;
-SELECT '@clash|' || kind || '|' || n FROM fc_clash ORDER BY ord;
-SELECT '@count|' || tbl || '|' || count(*) || '|' || count(*) FILTER (WHERE state = 'new') || '|'
-       || count(*) FILTER (WHERE state = 'same') || '|' || count(*) FILTER (WHERE state = 'changed')
-  FROM fc_row GROUP BY tbl, ord ORDER BY ord;
-SELECT '@emptied|' || col || '|' || n FROM fc_emptied ORDER BY col;
-SELECT '@left|' || (row ->> 'what') || '|' || (row ->> 'n') FROM fc_in WHERE tag = '@left';
-SELECT '@versions|' || coalesce(max(row ->> 'n'), '0') FROM fc_in WHERE tag = '@versions';
-
--- The numbers to reserve, and whether the target already has the record that carries each
-SELECT '@number|' || CASE tbl WHEN 'g2p_register_farmers' THEN 'farmer' ELSE 'household' END || E'\t'
-       || substr(row ->> 'functional_record_id', 4) || E'\t' || (state <> 'new')
-  FROM fc_row WHERE tbl IN ('g2p_register_farmers', 'g2p_register_households') AND row ->> 'functional_record_id' ~ '^(FR|HH)-[0-9]{10}$';
-
 -- The Master Data ids the new rows use: locations, and the codes of the columns the target's forms
 -- offer a list for (the three columns the migration keeps as free text left out)
+CREATE TEMP TABLE fc_md (kind text, attributes text, value text) ON COMMIT DROP;
 \if :check_master_data
-SELECT DISTINCT '@md|location' || E'\t' || E'\t' || v.id
+INSERT INTO fc_md SELECT DISTINCT 'location', '', v.id
   FROM fc_row f,
        LATERAL (SELECT f.row ->> 'geo_lowest_level_value_id' AS id
                 UNION ALL SELECT h #>> '{}' FROM jsonb_path_query(f.row, 'lax $.geo_code_hierarchy_json.**.level_value_id') h) v
  WHERE coalesce(v.id, '') <> '';
+INSERT INTO fc_md
 WITH bound AS (
     SELECT DISTINCT
            CASE WHEN w ->> 'widget-data-path' LIKE '%.%' THEN split_part(w ->> 'widget-data-path', '.', 1) ELSE s.section_register_id END AS register_id,
@@ -153,11 +141,39 @@ coded AS (
         ON t.mnemonic = d.register_mnemonic
      WHERE NOT (t.tbl = 'g2p_register_lands' AND b.col IN ('current_land_use', 'means_of_acquisition', 'soil_fertility'))
      GROUP BY t.tbl, b.col)
-SELECT DISTINCT '@md|' || c.tbl || '.' || c.col || E'\t' || c.attributes || E'\t' || v.code
+SELECT DISTINCT c.tbl || '.' || c.col, c.attributes, v.code
   FROM coded c
   JOIN fc_row f ON f.tbl = c.tbl AND f.state = 'new'
  CROSS JOIN LATERAL jsonb_array_elements_text(CASE jsonb_typeof(f.row -> c.col) WHEN 'array' THEN f.row -> c.col
                                                    WHEN 'string' THEN jsonb_build_array(f.row -> c.col) ELSE '[]' END) v(code)
  WHERE v.code <> '';
 \endif
+-- A line break or other control character in a stored value would start a new line of the answer,
+-- which load.sh or the next psql would read as its own. Such a value stops the run.
+INSERT INTO fc_stop
+SELECT DISTINCT 'a control character in a ' || CASE WHEN kind = 'location' THEN 'location id' ELSE 'code or in its column' END
+  FROM fc_md WHERE concat(kind, attributes, value) ~ '[[:cntrl:]]';
+INSERT INTO fc_stop
+SELECT DISTINCT 'a control character in the count of what is left out or of the history versions'
+  FROM fc_in WHERE tag IN ('@left', '@versions') AND concat(row ->> 'what', row ->> 'n') ~ '[[:cntrl:]]';
+
+SELECT '@stop|' || CASE WHEN why ~ '[[:cntrl:]]' THEN 'a name or value holds a control character; the reason is withheld' ELSE why END
+  FROM fc_stop ORDER BY why;
+SELECT '@clash|' || kind || '|' || n FROM fc_clash ORDER BY ord;
+SELECT '@count|' || tbl || '|' || count(*) || '|' || count(*) FILTER (WHERE state = 'new') || '|'
+       || count(*) FILTER (WHERE state = 'same') || '|' || count(*) FILTER (WHERE state = 'changed')
+  FROM fc_row GROUP BY tbl, ord ORDER BY ord;
+SELECT '@emptied|' || col || '|' || n FROM fc_emptied ORDER BY col;
+SELECT '@left|' || (row ->> 'what') || '|' || (row ->> 'n') FROM fc_in
+ WHERE tag = '@left' AND concat(row ->> 'what', row ->> 'n') !~ '[[:cntrl:]]';
+SELECT '@versions|' || coalesce(max(row ->> 'n'), '0') FROM fc_in
+ WHERE tag = '@versions' AND coalesce(row ->> 'n', '') !~ '[[:cntrl:]]';
+
+-- The numbers to reserve, and whether the target already has the record that carries each
+SELECT '@number|' || CASE tbl WHEN 'g2p_register_farmers' THEN 'farmer' ELSE 'household' END || E'\t'
+       || substr(row ->> 'functional_record_id', 4) || E'\t' || (state <> 'new')
+  FROM fc_row WHERE tbl IN ('g2p_register_farmers', 'g2p_register_households') AND row ->> 'functional_record_id' ~ '^(FR|HH)-[0-9]{10}$';
+
+SELECT '@md|' || kind || E'\t' || attributes || E'\t' || value FROM fc_md
+ WHERE concat(kind, attributes, value) !~ '[[:cntrl:]]';
 SELECT '@@ready';

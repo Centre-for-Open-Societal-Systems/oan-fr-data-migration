@@ -1,4 +1,5 @@
-SELECT '@stop|ids missing in the target''s Master Data, ' || kind || ': ' || count(*)
+SELECT '@stop|ids missing in the target''s Master Data, '
+       || CASE WHEN kind ~ '[[:cntrl:]]' THEN 'of a name that holds a control character' ELSE kind END || ': ' || count(*)
   FROM fc_need n
  WHERE CASE WHEN kind = 'location'
             THEN NOT EXISTS (SELECT 1 FROM g2p_geo_level_values g WHERE g.level_value_id = n.value)

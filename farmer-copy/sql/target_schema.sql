@@ -65,7 +65,8 @@ SELECT format($q$INSERT INTO fc_stop
  WHERE to_regclass('public.' || m.of_table) IS NOT NULL
 \gexec
 
-SELECT '@stop|' || why FROM fc_stop ORDER BY why;
+SELECT '@stop|' || CASE WHEN why ~ '[[:cntrl:]]' THEN 'a name or value holds a control character; the reason is withheld' ELSE why END
+  FROM fc_stop ORDER BY why;
 SELECT '@sequences|' || count(*) FROM fc_tcol t
  WHERE from_sequence AND NOT EXISTS (SELECT 1 FROM fc_col c WHERE c.tbl = t.tbl AND c.col = t.col);
 SELECT '@@ready';

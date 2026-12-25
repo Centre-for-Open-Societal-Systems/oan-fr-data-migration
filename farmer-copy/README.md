@@ -84,6 +84,10 @@ the machine in the middle.
 
 ### 2. The trial, one command in the middle
 
+`SOURCE_CONNECTION` stands on a command line, so it must be a service name without a password
+(the password comes from the service file or `~/.pgpass` beside the source), never a connection
+string that holds one.
+
 On Windows start it in **Git Bash, not PowerShell** (PowerShell changes what goes through a
 pipe).
 
@@ -97,6 +101,9 @@ echo "exit $?"
 The machine in the middle sees only the encrypted text, and writes and logs none of it. Do not
 add `tee`, a redirection to a file or `set -x`. If a database runs in a pod, the remote command
 is the same, run through whatever runs a command in the pod with standard input passed in.
+
+The encryption hides the rows on the way. It does not prove who sent the stream: anyone who
+has `cert.pem` can make one the load accepts. Run the load only on a stream you started.
 
 ### 3. A good result
 
@@ -112,6 +119,9 @@ with `already there` and `changed` at 0 on a first run, and no `Stopped because:
 | Refusal | Means |
 |---|---|
 | `the export stream is empty` | the export or the decryption failed; read the lines above |
+| `... is refused: a line starts with a backslash` | this is not a stream export.sql wrote |
+| `holds a control character` | a stored value has a line break or the like; correct it at the source |
+| `an answer was not as expected` | a database answered something the tool does not accept |
 | `... is cut off` | the connection or a command stopped before the end |
 | `... is changed`, `lines are missing or added` | what arrived is not what left the source |
 | `... from another version of the tool` | `export.sql` and `load.sh` are not from the same copy |
@@ -129,6 +139,9 @@ Exit codes: 0 done, 1 an error, 2 stopped by a check, 64 wrong usage, 130 interr
 A failure on either side of a pipe gives a non-zero code because of `pipefail`.
 
 ### 4. Stopping it, and a dropped connection
+
+**Ctrl+C on the machine in the middle does not stop an `--apply` load that is already running
+on the target.** Stop it beside the target (`pkill -f load.sh`).
 
 Press Ctrl+C at any moment of a trial. Nothing is saved: a change is saved only by a `COMMIT`,
 which only an `--apply` run sends, after every check. A session that ends any other way is
@@ -185,6 +198,9 @@ checks that every link exists and that the target's earlier rows are unchanged.
 A second run adds nothing twice. A record that is there and the same is counted "already
 there". One that differs is counted "changed" and left as it is. A record deleted on the target
 after a copy is added again.
+
+Change requests still pending on the target are not searched for clashes: an ID, Fayda number or
+phone number that only such a request holds is not found.
 
 ## ID generator
 

@@ -67,6 +67,7 @@ INSERT INTO fc_stop
 SELECT 'check failed, older rows of the target changed: ' || tbl
   FROM fc_older GROUP BY tbl HAVING count(DISTINCT h) <> 1 OR count(*) <> 2;
 
-SELECT '@stop|' || why FROM fc_stop ORDER BY why;
+SELECT '@stop|' || CASE WHEN why ~ '[[:cntrl:]]' THEN 'a name or value holds a control character; the reason is withheld' ELSE why END
+  FROM fc_stop ORDER BY why;
 SELECT '@queued|' || coalesce(sum(n), 0) FROM fc_queued;
 SELECT '@@ready';
