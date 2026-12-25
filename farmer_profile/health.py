@@ -76,6 +76,8 @@ NOT_A_FARMER_KEPT_ON_FARMER = ("CASE WHEN " + NOT_FARMER + " THEN 'Not a farmer 
 # A record whose person the migration does not read (not a registrant): archived people are read (loaded ARCHIVED)
 NOT_IN_SCOPE = "Its person is not a registrant in Gen1"
 NO_HEAD = "The household has no one head in Gen1: not migrated"
+NO_HEAD_COPY = ("The household has no one head in Gen1 and is a copy of another, migrated household (the same people): "
+                "not migrated again, its people are in Gen2 through that one")
 _OUT_OF_SCOPE = {"farmer": (NOT_IN_SCOPE, ""),
                  "household": ("No active farmer is in it", ""),
                  "member": ("No active farmer is in the household", "The membership has ended in Gen1"),
@@ -357,12 +359,15 @@ class Health:
         self.copy("h_gen1", f"SELECT 'farmer', p.id, p.id, NULL, {NOT_FARMER}, CASE WHEN {NOT_FARMER} THEN "
                             f"'{NOT_A_FARMER_WHY}' END FROM res_partner p WHERE {people}", (extra,), with_id)
         no_head = source.headless(self.conn)
-        self.copy("h_gen1", f"SELECT 'household', p.id, NULL, p.id, false, CASE WHEN p.id = ANY(%s) THEN '{NO_HEAD}' END "
+        copied = sorted(source.copies(self.conn, no_head))  # of those, the copies of a migrated household
+        self.copy("h_gen1", f"SELECT 'household', p.id, NULL, p.id, false, CASE WHEN p.id = ANY(%s) THEN '{NO_HEAD_COPY}' "
+                            f"WHEN p.id = ANY(%s) THEN '{NO_HEAD}' END "
                             "FROM res_partner p WHERE p.is_group AND (p.is_registrant OR p.id = ANY(%s))",
-                  (no_head, [h for u in planned for h in u.households]), with_id)
+                  (copied, no_head, [h for u in planned for h in u.households]), with_id)
         self.copy("h_gen1", "SELECT 'member', m.id, m.individual, m.\"group\", coalesce(m.is_ended, false), "
-                            f"CASE WHEN m.\"group\" = ANY(%s) AND NOT coalesce(m.is_ended, false) THEN '{NO_HEAD}' END "
-                            "FROM g2p_group_membership m WHERE m.\"group\" IS NOT NULL", (no_head,), with_id)
+                            "CASE WHEN NOT coalesce(m.is_ended, false) THEN CASE WHEN m.\"group\" = ANY(%s) "
+                            f"THEN '{NO_HEAD_COPY}' WHEN m.\"group\" = ANY(%s) THEN '{NO_HEAD}' END END "
+                            "FROM g2p_group_membership m WHERE m.\"group\" IS NOT NULL", (copied, no_head), with_id)
         self.no_head = len(no_head)
         for kind, table, ruled_out, why in (
                 ("phone", "g2p_phone_number", f"x.disabled IS NOT NULL OR {NOT_FARMER}",
@@ -389,8 +394,8 @@ class Health:
                            f"WHERE r.partner_id = p.id AND t.name = '{t}' ORDER BY r.id LIMIT 1)")
         self.copy("h_person", f"""
             SELECT p.id, reg.name, src.name, coalesce(p.state, '(none)'), {farmer_ids.trimmed_sql('p.farmer_id')},
-                   nullif(regexp_replace({first('UID')}, '\\s+', '', 'g'), ''),
-                   nullif(regexp_replace({first('FAN')}, '\\s+', '', 'g'), ''),
+                   nullif(regexp_replace({first('UID')}, '[\\s-]+', '', 'g'), ''),
+                   nullif(regexp_replace({first('FAN')}, '[\\s-]+', '', 'g'), ''),
                    nullif({first('RID')}, ''), nullif({first('Farmer ODK ACK ID')}, ''),
                    nullif({first('Mavuno Farmer ID')}, ''),
                    (SELECT r.value FROM g2p_reg_id r JOIN g2p_id_type t ON t.id = r.id_type
@@ -777,17 +782,19 @@ class Health:
             self.log.warning("history.py has not run: the record history is not checked")
             return
         try:
+            # what Gen1 has: all of it, or after a partial archive (history.py apply --migrated-only) the loaded
+            # records' changes only, so a first load of part of farmer profile is measured against its own part
+            in_gen1 = H.gen1_counts(self.raw, audit, self.conn)
+            note = {"split_by": "Archive", "split_value": "the loaded records' only"} if H.is_partial(self.raw) else {}
             if audit is not None:
                 for (metric, gen1), (_, _, mine) in zip(archived, HISTORY_ARCHIVED):
-                    self.all_of(QUALITY, metric, self.one(f"SELECT count(*) FROM migration.{mine}"),
-                                H.one(audit, f"SELECT count(*) FROM {gen1}"), blocking=True)
+                    self.all_of(QUALITY, metric, self.one(f"SELECT count(*) FROM migration.{mine}"), in_gen1[mine],
+                                blocking=True, **note)
         finally:
             if audit is not None:
                 audit.close()
-        in_gen1 = H.one(self.conn, "SELECT count(*) FROM res_partner_change_request") \
-            if H.table_exists(self.conn, "public", "res_partner_change_request") else 0
-        self.all_of(QUALITY, HISTORY_REQUESTS, self.one("SELECT count(*) FROM migration.gen1_change_request"), in_gen1,
-                    blocking=True)
+        self.all_of(QUALITY, HISTORY_REQUESTS, self.one("SELECT count(*) FROM migration.gen1_change_request"),
+                    in_gen1.get("gen1_change_request", 0), blocking=True, **note)
         try:
             problems, counts = H.check(self.raw, H.registers(self.raw))
         except H.SetupError as exc:

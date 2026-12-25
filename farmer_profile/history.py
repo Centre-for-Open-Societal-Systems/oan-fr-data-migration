@@ -91,6 +91,19 @@ LOG_SQL = ("SELECT id, name, model_name, model_model, res_id, user_id, method, l
 # Lines are only added in Gen1: a rerun reads the ones after the last it has
 LINE_SQL = ("SELECT id, log_id, field_id, field_name, field_description, old_value, new_value, old_value_text, "
             "new_value_text, create_date FROM g2p_change_log_line WHERE id > %s ORDER BY id")
+# apply --migrated-only (a first load of part of farmer profile, 18 Dec 2026): only the changes of the records the
+# migration has, read by record (Gen1 indexes g2p_change_log.res_id and g2p_change_log_line.log_id). PARTIAL marks such
+# an archive: the full one after it reads every line again (ON CONFLICT skips those it has), then clears the mark.
+LOG_BY_RECORD_SQL = ("SELECT id, name, model_name, model_model, res_id, user_id, method, log_type, http_session_id, "
+                     "http_request_id, create_date FROM g2p_change_log WHERE model_model = %s AND res_id = ANY(%s) "
+                     "ORDER BY id")
+LINES_BY_LOG_SQL = ("SELECT id, log_id, field_id, field_name, field_description, old_value, new_value, "
+                    "old_value_text, new_value_text, create_date FROM g2p_change_log_line WHERE log_id = ANY(%s) "
+                    "ORDER BY id")
+PARTIAL = "migration.gen1_archive_partial"
+REQUEST_BY_PARTNER_SQL = ("SELECT id, partner_id, name, state, request_source, requested_by, validator, new_values::text "
+                          "AS new_values, update_message, replace_related_records, validated_on, create_date "
+                          "FROM res_partner_change_request WHERE partner_id = ANY(%s) ORDER BY id")
 REQUEST_SQL = ("SELECT id, partner_id, name, state, request_source, requested_by, validator, new_values::text AS "
                "new_values, update_message, replace_related_records, validated_on, create_date "
                "FROM res_partner_change_request ORDER BY id")
@@ -333,16 +346,63 @@ def _image(line, seen):
     return out, images
 
 
-def archive_log(dst, audit, src, run_id, size, log) -> collections.Counter:
+def is_partial(dst) -> bool:
+    """Whether the archive holds only the changes of the records loaded so far (apply --migrated-only)."""
+    return bool(one(dst, f"SELECT to_regclass('{PARTIAL}') IS NOT NULL")) and bool(
+        one(dst, f"SELECT EXISTS (SELECT 1 FROM {PARTIAL})"))
+
+
+def _ids_by_model(records) -> dict:
+    """Gen1 model -> the Odoo ids of its records the migration has."""
+    return {model: sorted({odoo for kind, odoo in records if kind in kinds}) for model, kinds in GEN1_MODELS.items()}
+
+
+def _logs_of(audit, records, size, chunk=5000):
+    """Gen1's changes of the records the migration has, model by model."""
+    for model, ids in _ids_by_model(records).items():
+        for i in range(0, len(ids), chunk):
+            yield from stream(audit, LOG_BY_RECORD_SQL, size, (model, ids[i:i + chunk]))
+
+
+def gen1_counts(dst, audit=None, src=None) -> dict:
+    """What the archive should hold, counted in Gen1: all of it, or after a partial archive (apply --migrated-only)
+    the changes, field lines and update requests of the loaded records only."""
+    partial, out = is_partial(dst), {}
+    ids = _ids_by_model(gen1_records(dst)) if partial else {}
+    chunks = lambda xs: (xs[i:i + 5000] for i in range(0, len(xs), 5000))
+    if audit is not None:
+        if partial:
+            out["gen1_change_log"] = sum(one(audit, "SELECT count(*) FROM g2p_change_log WHERE model_model = %s AND "
+                                                    "res_id = ANY(%s)", (m, c)) for m, xs in ids.items() for c in chunks(xs))
+            out["gen1_change_log_line"] = sum(one(audit, "SELECT count(*) FROM g2p_change_log_line WHERE log_id IN (SELECT "
+                                                         "id FROM g2p_change_log WHERE model_model = %s AND res_id = ANY(%s))",
+                                                  (m, c)) for m, xs in ids.items() for c in chunks(xs))
+        else:
+            out["gen1_change_log"] = one(audit, "SELECT count(*) FROM g2p_change_log")
+            out["gen1_change_log_line"] = one(audit, "SELECT count(*) FROM g2p_change_log_line")
+    if src is not None and table_exists(src, "public", "res_partner_change_request"):
+        out["gen1_change_request"] = sum(one(src, "SELECT count(*) FROM res_partner_change_request WHERE partner_id = "
+                                                  "ANY(%s)", (c,)) for c in chunks(ids["res.partner"])) if partial else \
+            one(src, "SELECT count(*) FROM res_partner_change_request")
+    return out
+
+
+def archive_log(dst, audit, src, run_id, size, log, migrated_only=False) -> collections.Counter:
+    """Farmer profile's change log into migration.gen1_change_log(_line): all of it, or (migrated_only) only the
+    changes of the records the migration has so far."""
     require_audit(audit)
     records = gen1_records(dst)
     logins = {i: u["login"] for i, u in users(src).items()} if src else {}
     counts = collections.Counter()
-    for batch in stream(audit, LOG_SQL, size):
+    partial_before = is_partial(dst)
+    archived = []
+    for batch in (_logs_of(audit, records, size) if migrated_only else stream(audit, LOG_SQL, size)):
         values = []
         for r in batch:
             kind, gen2, status = resolve(records, r["model_model"], r["res_id"])
             counts[status] += 1
+            if migrated_only:
+                archived.append(r["id"])
             values.append((r["id"], r["model_model"], r["model_name"], r["res_id"], r["name"], r["method"], r["log_type"],
                            r["user_id"], logins.get(r["user_id"]), r["http_session_id"], r["http_request_id"],
                            r["create_date"], kind, gen2, status, run_id))
@@ -358,8 +418,20 @@ def archive_log(dst, audit, src, run_id, size, log) -> collections.Counter:
         dst.commit()
     seen = _hashes(dst)
     lines = kept = 0
-    after = one(dst, "SELECT coalesce(max(gen1_line_id), 0) FROM migration.gen1_change_log_line")
-    for batch in stream(audit, LINE_SQL, size, (after,)):
+    if migrated_only:
+        with dst.cursor() as cur:
+            cur.execute(f"CREATE TABLE IF NOT EXISTS {PARTIAL} (run_id text PRIMARY KEY, "
+                        "marked_at timestamptz NOT NULL DEFAULT now())")
+            cur.execute(f"INSERT INTO {PARTIAL} (run_id) VALUES (%s) ON CONFLICT DO NOTHING", (run_id,))
+        dst.commit()
+        archived = sorted(set(archived))
+        line_batches = (b for i in range(0, len(archived), size)
+                        for b in stream(audit, LINES_BY_LOG_SQL, size, (archived[i:i + size],)))
+    else:
+        # a full archive after a partial one reads every line: the partial one's lines are not the first ones
+        after = 0 if partial_before else one(dst, "SELECT coalesce(max(gen1_line_id), 0) FROM migration.gen1_change_log_line")
+        line_batches = stream(audit, LINE_SQL, size, (after,))
+    for batch in line_batches:
         values, images = [], []
         for r in batch:
             line, found = _image(r, seen)
@@ -379,7 +451,12 @@ def archive_log(dst, audit, src, run_id, size, log) -> collections.Counter:
         dst.commit()
         lines += len(batch)
         kept += len(images)
-    log.info("Gen1 changes archived: %d (%s), %d field lines, %d new distinct photos", sum(counts.values()),
+    if partial_before and not migrated_only:
+        with dst.cursor() as cur:
+            cur.execute(f"DELETE FROM {PARTIAL}")
+        dst.commit()
+    log.info("Gen1 changes archived%s: %d (%s), %d field lines, %d new distinct photos",
+             " (only the records the migration has)" if migrated_only else "", sum(counts.values()),
              ", ".join(f"{s} {n}" for s, n in sorted(counts.items())), lines, kept)
     return counts
 
@@ -390,14 +467,20 @@ def _hashes(dst) -> set:
         return {r[0] for r in cur.fetchall()}
 
 
-def archive_requests(dst, src, run_id, size, log) -> collections.Counter:
+def archive_requests(dst, src, run_id, size, log, migrated_only=False) -> collections.Counter:
+    """Farmer profile's update requests into migration.gen1_change_request: all, or (migrated_only) those of the
+    people the migration has."""
     if not table_exists(src, "public", "res_partner_change_request"):
         log.info("Gen1 update requests: res_partner_change_request is not in farmer profile, nothing to archive")
         return collections.Counter()
     records = gen1_records(dst)
     logins = {i: u["login"] for i, u in users(src).items()}
     counts = collections.Counter()
-    for batch in stream(src, REQUEST_SQL, size):
+    partners = _ids_by_model(records)["res.partner"]
+    batches = ((b for i in range(0, len(partners), 5000)
+                for b in stream(src, REQUEST_BY_PARTNER_SQL, size, (partners[i:i + 5000],)))
+               if migrated_only else stream(src, REQUEST_SQL, size))
+    for batch in batches:
         values = []
         for r in batch:
             kind, gen2, status = resolve(records, "res.partner", r["partner_id"])
@@ -1066,19 +1149,15 @@ def check(dst, regs, audit=None, src=None) -> tuple[list, dict]:
         problems.append(("archive", "gen1_change_log_line", r["gen1_line_id"], "not_accounted_for"))
     counts["lines"] = dict((r["used"] or "(none yet)", r["n"]) for r in rows(
         dst, "SELECT used, count(*) AS n FROM migration.gen1_change_log_line GROUP BY 1 ORDER BY 1"))
-    if audit is not None:
-        for gen1, mine, label in (("g2p_change_log", "gen1_change_log", "changes"),
-                                  ("g2p_change_log_line", "gen1_change_log_line", "field lines")):
-            a, b = one(audit, f"SELECT count(*) FROM {gen1}"), one(dst, f"SELECT count(*) FROM migration.{mine}")
-            counts[mine] = b
-            if a != b:
-                problems.append(("archive", mine, "", f"Gen1 has {a} {label}, the archive {b}"))
-    if src is not None and table_exists(src, "public", "res_partner_change_request"):
-        a = one(src, "SELECT count(*) FROM res_partner_change_request")
-        b = one(dst, "SELECT count(*) FROM migration.gen1_change_request")
-        counts["gen1_change_request"] = b
+    # what Gen1 has: all of it, or after a partial archive (apply --migrated-only) the loaded records' only
+    scope = " of the loaded records" if is_partial(dst) else ""
+    for mine, a in gen1_counts(dst, audit, src).items():
+        label = {"gen1_change_log": "changes", "gen1_change_log_line": "field lines",
+                 "gen1_change_request": "update requests"}[mine]
+        b = one(dst, f"SELECT count(*) FROM migration.{mine}")
+        counts[mine] = b
         if a != b:
-            problems.append(("archive", "gen1_change_request", "", f"Gen1 has {a} update requests, the archive {b}"))
+            problems.append(("archive", mine, "", f"Gen1 has {a} {label}{scope}, the archive {b}"))
     for r in rows(dst, """SELECT gen1_log_id, gen2_id FROM migration.gen1_change_log c WHERE status = 'linked'
                            AND NOT EXISTS (SELECT 1 FROM migration.migrated_record m WHERE m.gen2_id = c.gen2_id)"""):
         problems.append(("archive", "gen1_change_log", r["gen1_log_id"], f"linked to unknown record {r['gen2_id']}"))

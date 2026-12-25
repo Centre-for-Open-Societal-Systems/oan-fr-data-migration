@@ -18,6 +18,7 @@ Settings (environment or .env next to this script, as in the database migration)
   TARGET_DSN   the Gen2 registry database (postgresql:// or postgresql+psycopg2://)
   RCLONE_CONF  the rclone config with the [old] (MinIO) and [garage] remotes (default ./rclone.conf)
   BUCKET       default documents;  LOG_DIR default ./logs;  WORKERS default 16
+  MIGRATED_ONLY  1: only the loaded records' documents (stores asked file by file, not listed)
 
 Gen1 and MinIO are only read. In Gen2 it writes g2p_registry_documents,
 g2p_register_section_documents, g2p_register_lands.certificate_storage_id and
@@ -346,12 +347,18 @@ def assign_slots(out, have, used):
             taken.add(free)
 
 
+def migrated_only() -> bool:
+    """MIGRATED_ONLY=1: only the documents of the records the database migration has loaded (a first load of part of
+    farmer profile, 18 Dec 2026). The stores are asked about those files one by one instead of being listed whole, only
+    those are looked at, and no orphans are looked for. Every command takes it: run plan, apply and validate alike."""
+    return os.environ.get("MIGRATED_ONLY", "").lower() in ("1", "true", "yes")
+
+
 def build_map(src, dst, minio, garage):
     """Every Gen1 document reference as a document map row, plus the MinIO objects no Gen1 file names."""
     files = gen1_files(src)
     migrated, fr = gen2_ids(dst)
     have, used = gen2_slots(dst)
-    in_minio, in_garage = minio.listing(), garage.listing()
     bucket = minio.bucket
 
     refs = []  # (entity, record id, farmer id, file id, kind)
@@ -364,13 +371,24 @@ def build_map(src, dst, minio, garage):
             kind = next((CATEGORY_BY_TAG[t] for t in tags if t in CATEGORY_BY_TAG), DEFAULT_CATEGORY)
             refs.append(("farmer", f["registrant_id"], f["registrant_id"], f["id"], kind, None))
 
+    considered = None  # every Gen1 file; or, MIGRATED_ONLY, the files of the loaded records
+    if migrated_only():
+        refs = [r for r in refs if migrated.get((r[0], r[1]))]
+        considered = {r[3] for r in refs if r[3] in files}
+        keys = sorted({files[i]["key"] for i in considered})
+
+        def sizes(store):  # asked file by file: the bucket is not listed
+            return {k: h["size"] for k, h in parallel(lambda k: (k, store.head(k)), keys) if h}
+        in_minio, in_garage = sizes(minio), sizes(garage)
+    else:
+        in_minio, in_garage = minio.listing(), garage.listing()
+
     # A file Gen1 saved without a type: its type from its content, where MinIO or Garage has it
-    found = {}
-    for f in files.values():
-        if f["active"] and not f["to_delete"] and untyped(f["mimetype"]):
-            store = minio if f["key"] in in_minio else garage if f["key"] in in_garage else None
-            if store is not None:  # missing: its type is looked at once it is found
-                found[f["id"]] = sniff(store.first_bytes(f["key"]))
+    untyped_files = [f for f in files.values() if (considered is None or f["id"] in considered)
+                     and f["active"] and not f["to_delete"] and untyped(f["mimetype"])
+                     and (f["key"] in in_minio or f["key"] in in_garage)]  # missing: looked at once it is found
+    found = dict(parallel(lambda f: (f["id"], sniff((minio if f["key"] in in_minio else garage).first_bytes(f["key"]))),
+                          untyped_files))
 
     out = []
     for entity, record_id, farmer_id, file_id, kind, provided in refs:
@@ -412,9 +430,10 @@ def build_map(src, dst, minio, garage):
     assign_slots(out, have, used)
 
     known = {f["key"] for f in files.values()}
-    orphans = [{"minio_bucket": bucket, "minio_key": k, "size": s, "status": "orphan",
-                "note": "object in MinIO with no Gen1 storage_file row: not linked"}
-               for k, s in sorted(in_minio.items()) if k not in known]
+    orphans = [] if considered is not None else [  # MIGRATED_ONLY lists no bucket: no orphans looked for
+        {"minio_bucket": bucket, "minio_key": k, "size": s, "status": "orphan",
+         "note": "object in MinIO with no Gen1 storage_file row: not linked"}
+        for k, s in sorted(in_minio.items()) if k not in known]
     return out, orphans, files
 
 

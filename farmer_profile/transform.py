@@ -44,6 +44,14 @@ NO_HEAD = ("its household has no one head in farmer profile: the household is no
            "one; Gen2 asks for one when the farmer is next registered or approved)")
 NO_HEAD_NOT_A_FARMER = ("not a farmer, and its household has no one head in farmer profile: the household is not "
                         "migrated")
+# ... and its people are a copy of a household the migration places (source.copies: same names, gender, birth date
+# and role, one for one; Gen1 production 24764 = 24757 imported twice, 17 Dec 2026): they are in Gen2 through that one
+NO_HEAD_COPY = ("not a farmer, and its household has no one head in farmer profile; its people are the same as those of "
+                "another household, which is migrated (the value: names, gender, birth date and role): a copy, not "
+                "migrated again, they are in Gen2 through that household")
+NO_HEAD_COPY_FARMER = ("in a household with no one head in farmer profile that is a copy of another, migrated household "
+                       "(same names, gender, birth date and role): may be the same person as the farmer in the value, "
+                       "who is migrated there")
 # Archived in farmer profile: Gen2's own status for it (decided 8 Dec 2026)
 ARCHIVED = ("ARCHIVED", "Archived in farmer profile")
 # A farmer in this state (not disabled) is a draft: Gen2's register has no draft status, so a draft farmer is
@@ -78,6 +86,8 @@ PLACEMENT = {
     "alone_not_migrated": "people who are not farmers, in no household: not migrated",
     "no_head": "farmers whose household has no one head in farmer profile: the household is not migrated",
     "no_head_not_migrated": "people who are not farmers, in such a household: not migrated",
+    "no_head_copy": "people who are not farmers, in such a household that is a copy of another (the same people): "
+                    "not migrated again, they are in Gen2 through that household",
 }
 # Gen2's farmer intake forms and the Farmer register they feed (farmer-extension, register-metadata
 # g2p_intake_form_definitions.sql): "Farmer registration (Data Migration)", the normal form with the data migration
@@ -266,10 +276,11 @@ def _xy_points(text):
 
 
 def fayda(value):
-    """A Fayda ID without its spaces (farmer profile writes a FIN as 0000 0000 0000), or None."""
+    """A Fayda ID without its spaces and dashes (farmer profile writes a FIN as 0000 0000 0000, and some as
+    0000-0000-0000: decided 23 Dec 2026), or None."""
     if value is None:
         return None
-    return re.sub(r"\s+", "", str(value)) or None
+    return re.sub(r"[\s-]+", "", str(value)) or None
 
 
 def fayda_shape(value) -> str:
@@ -355,6 +366,11 @@ def _member_answered(person) -> bool:
 OTHER_COOPERATIVE = {"primary_cooperative": "other pc", "cooperative_union": "other cu"}
 # Their questions in additional_g2p_info, as _question() keys them
 TYPED_COOPERATIVE = {"primary_cooperative": "primarycooperative", "cooperative_union": "cooperativeunion"}
+# ... and the registry's columns for the typed name (farmer-registry #543; fieldmap.NEWER), and its 'Other' picks
+OTHER_COOPERATIVE_COLUMN = {"primary_cooperative": "other_primary_cooperative", "cooperative_union": "other_coop_union"}
+OTHER_PICK = {"primary_cooperative": "Other PC", "cooperative_union": "Other CU"}
+# The kebele typed beside "Other" for a land: Gen1 keeps one per farmer
+TYPED_LAND_KEBELE = "landkebele"
 
 
 def cooperative_name(person, which):
@@ -368,6 +384,22 @@ def cooperative_name(person, which):
     if pick and pick.lower() == OTHER_COOPERATIVE[which]:
         return typed, None
     return pick, typed
+
+
+def cooperative_answer(person, which, has_other_column):
+    """(the name Gen2 gets, the typed name for its other_* column, the typed answer left out) for a cooperative or a
+    union. A registry with the other_* columns (farmer-registry #543) keeps the list's 'Other' as the pick and the
+    typed name beside it; one without them takes the typed name as the name (cooperative_name). Gen1's ODK import
+    leaves the pick empty when the farmer chose 'other' and keeps only the typed name: with the columns, that is
+    'Other PC' / 'Other CU' and the typed name."""
+    name, left_out = cooperative_name(person, which)
+    pick = _answer(person[which])
+    if has_other_column:
+        if pick and pick.lower() == OTHER_COOPERATIVE[which]:
+            return pick, name, None
+        if not pick and left_out:
+            return OTHER_PICK[which], left_out, None
+    return name, None, left_out
 
 
 def _ec(value):
@@ -407,6 +439,7 @@ class Transformer:
     def __call__(self, data: dict) -> Result:
         out = Result()
         self.out = out
+        self.typed_land_kebele = {}  # farmer -> (question, the land kebele typed beside "Other"): farmer() fills it
         ids = self.reg_ids(data["ids"], {f["id"]: "farmer" if is_farmer(f) else "household_member"
                                          for f in data["farmers"]})
         incomes, phones = {}, {}
@@ -452,6 +485,7 @@ class Transformer:
                 self.issue("check", _entity(fid, farmers), fid, "household", ", ".join(map(str, gids)),
                            "in several households in farmer profile: linked to the lowest household id")
         no_head = {row["farmer_id"]: row["household_id"] for row in data.get("headless", ())}
+        copy_of = {row["farmer_id"]: (row["copy_of"], row.get("twin")) for row in data.get("headless", ()) if row.get("copy_of")}
         for fid, person in people.items():
             alone = fid not in household_of
             if fid not in farmers and not alone:
@@ -467,6 +501,14 @@ class Transformer:
                     out.placement["no_head"] += 1
                     household_of[fid] = None
                     self.issue("check", "farmer", fid, "household", no_head[fid], NO_HEAD)
+                    if fid in copy_of:
+                        other, twin = copy_of[fid]
+                        self.issue("check", "farmer", fid, "duplicate", f"farmer {twin} in household {other}", NO_HEAD_COPY_FARMER)
+                elif fid in copy_of:
+                    other, twin = copy_of[fid]
+                    out.placement["no_head_copy"] += 1
+                    self.issue("skipped", "household_member", fid, "household",
+                               f"{no_head[fid]} is a copy of {other} (this person: {twin})", NO_HEAD_COPY)
                 else:
                     out.placement["no_head_not_migrated"] += 1
                     self.issue("skipped", "household_member", fid, "household", no_head[fid], NO_HEAD_NOT_A_FARMER)
@@ -715,6 +757,15 @@ class Transformer:
         return row
 
     @staticmethod
+    def is_date_column(register, column) -> bool:
+        """Whether the registry keeps this column as a date (Land.year_of_acquisition: a date since farmer-registry
+        1.0.7-develop.144, a year as a number before)."""
+        import sqlalchemy as sa
+        from .load import _plan
+        col = _plan(register)[0].__table__.columns.get(column)
+        return col is not None and isinstance(col.type, sa.Date)
+
+    @staticmethod
     def has_column(register, column) -> bool:
         """Whether the registry's register has this column (some are newer than the oldest registry
         the migration still runs on: fieldmap.NEWER)."""
@@ -752,6 +803,15 @@ class Transformer:
             self.issue("dropped", "farmer", fid, "additional_g2p_info", None, "not a JSON object: left out")
         typed = lambda question: _answer(extra.pop(question, (None, None))[1])  # noqa: E731
         language = self.code("farmer", fid, "primary_Language", f["language"], self.codes.language)
+        # Gen1's ODK import left the language empty when the form's answer did not match its list ("other": the list's
+        # Other Languages has code Other) and kept the answer as a typed one. An answer that is on the list is the
+        # language; a language typed in words stays in other_language.
+        said = _answer(extra.get("primarylanguage", (None, None))[1])
+        if language is None and not f["language"] and said and self.codes.language(said):
+            language = self.codes.language(said)
+            extra.pop("primarylanguage")
+            self.issue("check", "farmer", fid, "primary_Language", said,
+                       "empty in farmer profile; its ODK answer, kept beside it, is on the language list: taken")
         names = self.names(f)
         income = [C.lookup(C.INCOME, name) for name in income_names]
         others = [n for n, code in zip(income_names, income) if code is None and n not in (None, "")]
@@ -781,7 +841,9 @@ class Transformer:
             "disabled": C.yes_no(f["is_disabled"]),
             "farming_type": self.code("farmer", fid, "farming_type", f["farming_type"], C.FARMING_TYPE),
             "has_personal_phone": C.yes_no(f["has_personal_phone"]),
-            "has_national_id": C.yes_no(f["has_national_id"]) if f["has_national_id"] else bool(foundational or fin),
+            # a FAN or a FIN is a national ID, whatever Gen1's answer (20 Dec 2026): Gen1 says no for most farmers who
+            # have one, and Gen2 shows the Fayda ID only on a yes (on a no it asks for the RID instead)
+            "has_national_id": bool(foundational or fin) or C.yes_no(f["has_national_id"]) or False,
             "is_household_head": C.yes_no(f["hh_is_household_head"]),
             "is_psnp_user": f["is_psnp_user"],
             "is_farmer": C.yes_no(f["is_farmer"]),  # always yes: only a yes gets a Farmer record
@@ -809,6 +871,8 @@ class Transformer:
         newer = {**self.id_fields(fid, foundational, fin, reg_ids.get("RID")), "is_orphan": C.yes_no(f.get("is_orphan")),
                  # Gen1's "approximate birthdate", the other way round (farmer-registry 1.0.6); no birth date: no answer
                  "knows_exact_birth_date": False if f.get("birthdate_not_exact") is True else (True if f["birthdate"] else None),
+                 # Gen1's ODK member ID, on the farmer too (farmer-registry 1.0.7); the member record has it as well
+                 "odk_member_id": reg_ids.get("Member ODK ACK ID"),
                  "import_sources": f.get("source_dbs") or None, "legacy_farmer_id": clean_farmer_id(f["farmer_id"])}
         row.update({column: value for column, value in newer.items() if self.has_column("Farmer", column)})
         # the typed region and zone fill the names Gen1 left empty; the woreda, kebele and language
@@ -829,6 +893,11 @@ class Transformer:
                            f"free-text answer: this registry has no {column} column yet")
         for question in TYPED_COOPERATIVE.values():  # membership_details takes them (or reports them)
             extra.pop(question, None)
+        # the land kebele typed beside "Other": lands() puts it on the farmer's lands that have no kebele
+        if self.has_column("Land", "other_land_kebele"):
+            key, value = extra.pop(TYPED_LAND_KEBELE, (None, None))
+            if _answer(value):
+                self.typed_land_kebele[fid] = (key, _answer(value))  # the question as Gen1 spells it, and the answer
         for question, (key, value) in extra.items():
             if _answer(value):
                 self.issue("dropped", "farmer", fid, f"additional_g2p_info.{key}", None, "free-text answer: no Gen2 column")
@@ -866,7 +935,8 @@ class Transformer:
 
     def id_fields(self, fid, foundational, fin, rid) -> dict:
         """What farmer profile holds with each ID that is migrated, as it is: its status, description and expiry date;
-        and Fayda's own answer, for the FAN (else the FIN)."""
+        and Fayda's own answer, for the FAN (else the FIN), and the FIN's and the RID's each in its own columns too, as
+        the registry's own check writes them (farmer-registry #516, #525)."""
         rows = {"foundational_id": self.id_rows.get((fid, "FAN"), {}) if foundational else {},
                 "fin": self.id_rows.get((fid, "UID"), {}) if fin else {},
                 "rid": self.id_rows.get((fid, "RID"), {}) if rid else {}}
@@ -875,8 +945,11 @@ class Transformer:
             out.update({f"{name}_status": row.get("status") or None, f"{name}_description": row.get("description") or None,
                         f"{name}_expiry_date": row.get("expiry_date")})
         answer = rows["foundational_id"] or rows["fin"]
-        return {**out, "fayda_validated": {"true": True, "false": False}.get(answer.get("fayda_processed")),
-                "fayda_response": answer.get("fayda_response_status") or None}
+        validated = {"true": True, "false": False}
+        return {**out, "fayda_validated": validated.get(answer.get("fayda_processed")),
+                "fayda_response": answer.get("fayda_response_status") or None,
+                **{f"{name}_validated": validated.get(rows[name].get("fayda_processed")) for name in ("fin", "rid")},
+                **{f"{name}_response": rows[name].get("fayda_response_status") or None for name in ("fin", "rid")}}
 
     def household(self, gid, group, memberships, people, ids, details):
         members = [(m, people.get(m["farmer_id"])) for m in memberships]
@@ -1006,6 +1079,10 @@ class Transformer:
 
     def lands(self, fid, farmer_row, rows, follows) -> list:
         out = []
+        question, typed_kebele = self.typed_land_kebele.get(fid, (None, None))
+        if typed_kebele and all(l["kebele_code"] for l in rows):
+            self.issue("dropped", "farmer", fid, f"additional_g2p_info.{question}", None,
+                       "typed land kebele, but every land of the farmer has a kebele (or there is no land): left out")
         for l in rows:
             row = _base("land", l["id"], l["create_date"], l["write_date"], link=farmer_row["internal_record_id"],
                         creator=l["creator"], approval=follows[0], status=follows[1])
@@ -1019,7 +1096,9 @@ class Transformer:
                 "land_ownership_type": self.code("land", l["id"], "ownership_type", l["ownership_type"], C.LAND_OWNERSHIP),
                 # As Gen2 sets it on every save: whether the land has a certificate file
                 "certificate_provided": bool(l["has_certificate"]),
-                "year_of_acquisition": year.year if isinstance(year, date) else None,
+                # Gen1's date as it is where the registry keeps a date; else its year
+                "year_of_acquisition": (year if self.is_date_column("Land", "year_of_acquisition") else year.year)
+                if isinstance(year, date) else None,
                 **{column: l[column] or None for column in C.OPEN_TEXT["Land"]},  # as farmer profile has it
                 "remark": l["remark"],
                 # As the registry keeps it (derivations._name_kebele): the kebele's name, as Gen1 shows it; its P-code
@@ -1046,6 +1125,9 @@ class Transformer:
             if l["kebele_code"] and not kebele:
                 self.issue("dropped", "land", l["id"], "land_kebele", l["kebele_code"],
                            "no P-code in Master Data for this kebele: left empty, the land located at its farmer's location")
+            # the kebele typed beside "Other": Gen1 keeps one per farmer, so every land of theirs without a kebele has it
+            if typed_kebele and not l["kebele_code"]:
+                row["other_land_kebele"] = typed_kebele
             # where the land is: its own kebele, else where its farmer is (as Gen2's land report reads it)
             pcode = kebele or farmer_row["geo_lowest_level_value_id"]
             row.update({"geo_lowest_level_value_id": pcode, "country_code": "ET",
@@ -1174,13 +1256,22 @@ class Transformer:
         """The farmer's answers on cooperative, union and cluster: one row, made only when the farmer answered
         something. Its id is the farmer's, as farmer profile keeps them on the farmer."""
         fid = f["id"]
-        names = {}
+        names, others = {}, {}
         for which, field_ in (("primary_cooperative", "primary_cooperatives"), ("cooperative_union", "cooperative_unions")):
-            names[which], left_out = cooperative_name(f, which)
-            if left_out:  # the report names the field, not what was typed
+            column = OTHER_COOPERATIVE_COLUMN[which]
+            has_other = self.has_column("MembershipDetails", column)
+            names[which], typed_name, left_out = cooperative_answer(f, which, has_other)
+            picked_other = bool(f[which]) and str(f[which]).strip().lower() == OTHER_COOPERATIVE[which]
+            if has_other:
+                others[column] = typed_name
+            if picked_other and has_other:
+                if not typed_name:
+                    self.issue("check", "membership", fid, field_, f[which],
+                               f"'Other' chosen and no name typed: kept as the pick, {column} empty")
+            elif left_out:  # the report names the field, not what was typed
                 self.issue("dropped", "membership", fid, f"additional_g2p_info.{TYPED_COOPERATIVE[which]}", None,
                            "typed name beside a list answer that is not 'Other' (or beside none): left out")
-            elif f[which] and str(f[which]).strip().lower() == OTHER_COOPERATIVE[which] and not names[which]:
+            elif picked_other and not names[which]:
                 self.issue("dropped", "membership", fid, field_, f[which], "'Other' chosen and no name typed: left empty")
         commodity = None
         if f["primary_commodity"] not in (None, ""):
@@ -1196,6 +1287,7 @@ class Transformer:
             "is_farmer_cluster_member": C.yes_no(f["is_member_in_farmer_cluster"]),
             "farmer_cluster_role": _answer(f["role_in_farmer_cluster"]),
             "primary_commodity": commodity,
+            **others,
         }
         if not _member_answered(f):
             return

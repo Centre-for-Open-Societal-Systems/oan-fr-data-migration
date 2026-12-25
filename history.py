@@ -53,6 +53,9 @@ def main(argv=None):
     a = sub.add_parser("apply")
     a.add_argument("--only", choices=["archive", "requests", "versions"])
     a.add_argument("--households", nargs="+", metavar="HOUSEHOLD")
+    a.add_argument("--migrated-only", action="store_true",
+                   help="archive only the changes and update requests of the records the migration has (a first, "
+                        "partial load); a full apply later adds the rest")
     a.add_argument("--batch-size", type=int, default=200, help="households per read of farmer profile")
     v = sub.add_parser("validate")
     e = sub.add_parser("evidence")
@@ -129,9 +132,9 @@ def apply(H, args, engine, dst, regs, run_dir, log):
     src = _connect("SOURCE_DSN")
     if "archive" in parts:
         audit = _connect("AUDIT_DSN")
-        H.archive_log(dst, audit, src, run_id, 5000, log)
+        H.archive_log(dst, audit, src, run_id, 5000, log, migrated_only=args.migrated_only)
     if "requests" in parts:
-        H.archive_requests(dst, src, run_id, 5000, log)
+        H.archive_requests(dst, src, run_id, 5000, log, migrated_only=args.migrated_only)
     if "versions" not in parts:
         return 0
     if not H.one(dst, "SELECT count(*) FROM migration.gen1_change_log"):

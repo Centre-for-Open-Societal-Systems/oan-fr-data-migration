@@ -111,7 +111,7 @@ def parse_args(argv):
     parser.add_argument("--workers", type=int, default=min(4, os.cpu_count() or 1),
                         help="processes preparing batches in parallel (default: up to 4)")
     parser.add_argument("--no-finalize", action="store_true", help="do not queue functional ids and scores")
-    parser.add_argument("--no-completion-scores", action="store_true", help="queue functional ids only")
+    parser.add_argument("--no-completion-scores", action="store_true", help="queue functional ids only: no scores for the records added, nor for those updated")
     parser.add_argument("--pack-only", action="store_true",
                         help="check codes and locations against the country pack, not the Master Data Service "
                              "(local tests only; without it MDS_API_URL must be set)")
@@ -315,8 +315,9 @@ def _restart(outcomes, start):
 class Loader:
     """Writes the units of a batch, and finds the ones that cannot be written."""
 
-    def __init__(self, engine, log, run_id, tracked, dry_run):
+    def __init__(self, engine, log, run_id, tracked, dry_run, scores=True):
         self.engine, self.log, self.run_id, self.tracked, self.dry_run = engine, log, run_id, tracked, dry_run
+        self.scores = scores  # queue the completion scores of updated farmers again (not with --no-completion-scores)
 
     def sort_out(self, outcomes):
         """Units new to the migration's tables may be in the registry already (from
@@ -430,7 +431,9 @@ class Loader:
             for o in outcomes:
                 touched = edited & {r[2] for r in previous[o["unit"].key]}
                 # a draft farmer's place: the farmer intake form, unless it was approved there or in farmer profile
-                problems = delta.draft_problems(cur, models, o["prepared"], previous[o["unit"].key])
+                # (approved in farmer profile, and its submission untouched in Gen2: it moves to the register)
+                moving = []
+                problems = delta.draft_problems(cur, models, o["prepared"], previous[o["unit"].key], moving)
                 if problems:
                     o.update(do="conflict", what=f"changed in farmer profile ({o['what']}), and: " + "; ".join(problems)
                                                  + ": not touched")
@@ -440,8 +443,12 @@ class Loader:
                                                  f"{len(touched)} of its records since: not touched")
                     batch.conflict(o["unit"], o["fingerprint"], o["what"])
                 else:
+                    if moving:
+                        o["what"] += f"; {len(moving)} draft farmer(s) {delta.MOVED}"
+                    o["moving"] = moving
                     going.append(o)
-            changes = delta.write(cur, load.merge(o["prepared"] for o in going)) if going else []
+            changes = delta.write_moving(cur, load.merge(o["prepared"] for o in going),
+                                         [m for o in going for m in o["moving"]]) if going else []
             known = {r[2]: (r[0], r[1]) for rs in previous.values() for r in rs}
             known.update({r[2]: (r[0], r[1]) for o in going for r in o["records"]})
             owner = {i: o["unit"].key for o in going for i in produced[o["unit"].key]}
@@ -457,7 +464,8 @@ class Loader:
                 o["changes"] = by_unit[key]
                 batch.updated(o["unit"], o["fingerprint"], o["issues"], o["records"],
                               {r[2] for r in previous[key]} - produced[key], by_unit[key])
-            finalize.requeue_scores(cur, models, {c[3] for o in going for c in o["changes"] if c[1] == "farmer"})
+            if self.scores:
+                finalize.requeue_scores(cur, models, {c[3] for o in going for c in o["changes"] if c[1] == "farmer"})
             if self.tracked:
                 tracking.apply(cur, self.run_id, batch)
                 tracking.accept_edits(cur, {k for o in going if o.get("forced") for k in o["owners"]})
@@ -683,7 +691,8 @@ class Run:
                     if have_tables else tracking.NoState()
                 yield b, [(u, state.plan(u)) for u in group]
 
-        loader = Loader(self.engine, log, self.run_id, self.tracked, args.dry_run)
+        loader = Loader(self.engine, log, self.run_id, self.tracked, args.dry_run,
+                        scores=not (args.no_completion_scores or args.no_finalize))
         with open(self.run_dir / "issues.csv", "w", newline="", encoding="utf-8") as handle:
             out = csv.DictWriter(handle, fieldnames=tracking.ISSUE_COLUMNS)
             out.writeheader()

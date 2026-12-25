@@ -62,7 +62,7 @@ res.partner | gf_name_amh | M | Farmer.grandfather_name_amharic, HouseholdMember
 res.partner | first_name_other | M | Farmer.first_name_local, HouseholdMember.first_name_local | the name in the farmer's language; one Gen2's form would refuse for that language is reported
 res.partner | family_name_other | M | Farmer.middle_name_local, HouseholdMember.middle_name_local |
 res.partner | gf_name_other | M | Farmer.last_name_local, HouseholdMember.last_name_local |
-res.partner | primary_Language | M | Farmer.mother_tongue, Farmer.language_spoken | through the LANGUAGE code list; local_language is left empty
+res.partner | primary_Language | M | Farmer.mother_tongue, Farmer.language_spoken | through the LANGUAGE code list; local_language is left empty; empty, with an ODK answer on the list kept as a typed one (Gen1's ODK import missed "other"): that answer
 res.partner | gender | M | Farmer.gender, HouseholdMember.gender | GENDER code list
 res.partner | birthdate | M | Farmer.birth_date, HouseholdMember.birth_date |
 res.partner | birthdate_ec | R | Farmer.birth_date_ec, HouseholdMember.birth_date_ec | computed again from birthdate
@@ -73,7 +73,7 @@ res.partner | education | M | Farmer.education_level, HouseholdMember.education_
 res.partner | is_disabled | M | Farmer.disabled, HouseholdMember.is_disabled | yes/no
 res.partner | farming_type | M | Farmer.farming_type | FARMING_TYPE code list
 res.partner | has_personal_phone | M | Farmer.has_personal_phone | yes/no
-res.partner | has_national_id | M | Farmer.has_national_id | yes/no; empty: whether a FIN or FAN is there
+res.partner | has_national_id | M | Farmer.has_national_id | yes when a FAN or FIN is there, whatever the answer (20 Dec 2026: Gen2 shows the Fayda ID only on a yes); else the answer, and no when it is empty
 res.partner | hh_is_household_head | M | Farmer.is_household_head | yes/no; also picks the head when the membership does not say; a farmer in no household gets one of their own only when yes (decided 9 Dec 2026)
 res.partner | is_psnp_user | M | Farmer.is_psnp_user |
 res.partner | is_farmer | M | Farmer.is_farmer | yes/no; only yes is a farmer (decided 8 Dec 2026). No, or no answer: no Farmer record, a household member only (their lands and crops reported, skipped)
@@ -98,7 +98,7 @@ res.partner | zone | M | Farmer.zone_name, Farmer.geo_code_hierarchy_json, House
 res.partner | woreda | M | Farmer.woreda_name, Farmer.geo_code_hierarchy_json, Household.geo_code_hierarchy_json, HouseholdMember.geo_code_hierarchy_json |
 res.partner | kebele | M | Farmer.kebele_name, Farmer.geo_lowest_level_value_id, Household.geo_lowest_level_value_id, HouseholdMember.geo_lowest_level_value_id | an unmapped kebele falls back to its woreda (reported)
 res.partner | hh_income_type | M | Farmer.income_sources, Farmer.source_of_income, Farmer.source_of_income_other | SOURCE_OF_INCOME code list; unmapped names go to source_of_income_other. source_of_income is the main one: of several, the first by crop > livestock > government/NGO support > others
-res.partner | additional_g2p_info | M | Farmer.source_of_income_other, Farmer.other_woreda, Farmer.other_kebele, Farmer.other_language, Farmer.region_name, Farmer.zone_name | the free-text 'Other' answers, by question (case, spaces and punctuation ignored): income to source_of_income_other, woreda, kebele and primary language to other_*, region and zone to the names Gen1 left empty; the typed cooperative and union names go to MembershipDetails.primary_cooperative_name and cooperative_union_name when the list answer is 'Other' (see primary_cooperatives); beside any other list answer they are reported, dropped; the land kebele reported, dropped (no Gen2 column yet); a value that is not a JSON object reported, dropped
+res.partner | additional_g2p_info | M | Farmer.source_of_income_other, Farmer.other_woreda, Farmer.other_kebele, Farmer.other_language, Farmer.region_name, Farmer.zone_name, Land.other_land_kebele, MembershipDetails.other_primary_cooperative, MembershipDetails.other_coop_union | the free-text 'Other' answers, by question (case, spaces and punctuation ignored): income to source_of_income_other, woreda, kebele and primary language to other_*, region and zone to the names Gen1 left empty; the typed cooperative and union names go to MembershipDetails.other_primary_cooperative and other_coop_union when the list answer is 'Other' (a registry without those columns: to primary_cooperative_name and cooperative_union_name; see primary_cooperatives); beside any other list answer they are reported, dropped; the land kebele to Land.other_land_kebele on each of the farmer's lands that has no kebele (none without one, or a registry without the column: reported, dropped); a value that is not a JSON object reported, dropped
 res.partner | enumerator_id | M | Farmer.enumerator_name, Farmer.enumerator_user_id, Farmer.data_collection_date | see g2p.enumerator
 res.partner | eid | N | | enumerator_user_id comes from the enumerator record
 res.partner | size_of_family | M | Household.size_of_group | the head's answer, as it is; empty stays empty (nothing counted)
@@ -140,9 +140,9 @@ res.partner | irrigation_types | M | FarmInputs.irrigation_type | IRRIGATION_MET
 res.partner | has_finance_access | M | FarmInputs.access_to_finance | yes/no
 res.partner | finance_accesses | M | FarmInputs.finance_access_types, FarmInputs.finance_access_type | FINANCE_ACCESS_TYPE; the single column is the first
 res.partner | is_member_of_primary_cooperative | M | MembershipDetails.is_primary_cooperative_member | yes/no; one MembershipDetails record per farmer who answered any of the seven membership questions, linked to the farmer
-res.partner | primary_cooperatives | M | MembershipDetails.primary_cooperative_name | Gen1's code, which is the cooperative's name and Master Data's PRIMARY_COOPERATIVE code; Gen2 keeps it as text. When the pick is 'Other PC', the name the farmer typed (additional_g2p_info, 'Primary Cooperative'); none typed: left empty and reported
+res.partner | primary_cooperatives | M | MembershipDetails.primary_cooperative_name, MembershipDetails.other_primary_cooperative | Gen1's code, which is the cooperative's name and Master Data's PRIMARY_COOPERATIVE code; Gen2 keeps it as text. When the pick is 'Other PC', it is kept as the pick and the name the farmer typed (additional_g2p_info, 'Primary Cooperative') goes to other_primary_cooperative (a registry without that column: the typed name is the name); none typed: reported. No pick and a typed name (Gen1's ODK import keeps 'other' so): 'Other PC' and the typed name in other_primary_cooperative; a registry without that column: the typed name is reported, dropped
 res.partner | is_member_of_cooperative_union | M | MembershipDetails.is_cooperative_union_member | yes/no
-res.partner | cooperative_unions | M | MembershipDetails.cooperative_union_name | Gen1's code, which is the union's name and Master Data's COOPERATIVE_UNION code; Gen2 keeps it as text. When the pick is 'Other CU', the name the farmer typed (additional_g2p_info, 'Cooperative Union'); none typed: left empty and reported
+res.partner | cooperative_unions | M | MembershipDetails.cooperative_union_name, MembershipDetails.other_coop_union | Gen1's code, which is the union's name and Master Data's COOPERATIVE_UNION code; Gen2 keeps it as text. When the pick is 'Other CU', it is kept as the pick and the name the farmer typed (additional_g2p_info, 'Cooperative Union') goes to other_coop_union (a registry without that column: the typed name is the name); none typed: reported. No pick and a typed name (Gen1's ODK import keeps 'other' so): 'Other CU' and the typed name in other_coop_union; a registry without that column: the typed name is reported, dropped
 res.partner | is_member_in_farmer_cluster | M | MembershipDetails.is_farmer_cluster_member | yes/no
 res.partner | role_in_farmer_cluster | M | MembershipDetails.farmer_cluster_role | FARMER_CLUSTER_ROLE: Gen1's choices (lead, deputy, secretary, accountant, member) are the codes
 res.partner | primary_commodity | M | MembershipDetails.primary_commodity | CROP_COMMODITY: Gen1's code, except malt, which is malt_barley
@@ -219,13 +219,13 @@ g2p.group.membership | create_date | M | HouseholdMember.created_at | the farmer
 g2p.group.membership | write_date | M | HouseholdMember.last_approved_at | the farmer's dates
 
 g2p.reg.id | partner_id | M | Farmer.foundational_id, HouseholdMember.foundational_id, HouseholdMember.fin |
-g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.fin, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.fin, HouseholdMember.odk_member_id | FAN: foundational_id, 16 digits; UID (FIN): fin, 12 digits; both without spaces (else reported, left out); RID: rid; ODK ack ids; Mavuno Farmer ID: pula_id. PSUT: psut, up to 100 characters. Other types without a column are reported. A second, different ID of one type: the first kept, reported
-g2p.reg.id | value | M | Farmer.foundational_id, Farmer.fin, Farmer.rid, Farmer.odk_farmer_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.fin, HouseholdMember.odk_member_id |
+g2p.reg.id | id_type | M | Farmer.foundational_id, Farmer.fin, Farmer.national_id_masked, Farmer.rid, Farmer.odk_farmer_id, Farmer.odk_member_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.fin, HouseholdMember.odk_member_id | FAN: foundational_id, 16 digits; UID (FIN): fin, 12 digits; both without spaces and dashes (else reported, left out); RID: rid; ODK ack ids; Mavuno Farmer ID: pula_id. PSUT: psut, up to 100 characters. Other types without a column are reported. A second, different ID of one type: the first kept, reported
+g2p.reg.id | value | M | Farmer.foundational_id, Farmer.fin, Farmer.rid, Farmer.odk_farmer_id, Farmer.odk_member_id, Farmer.pula_id, Farmer.psut, HouseholdMember.foundational_id, HouseholdMember.fin, HouseholdMember.odk_member_id |
 g2p.reg.id | status | M | Farmer.foundational_id_status, Farmer.fin_status, Farmer.rid_status | of the FAN, the FIN and the RID, as it is, where the registry has the columns
 g2p.reg.id | expiry_date | M | Farmer.foundational_id_expiry_date, Farmer.fin_expiry_date, Farmer.rid_expiry_date | as the status
 g2p.reg.id | description | M | Farmer.foundational_id_description, Farmer.fin_description, Farmer.rid_description | as the status
-g2p.reg.id | fayda_processed | M | Farmer.fayda_validated | of the FAN, else the FIN, where the registry has the column
-g2p.reg.id | fayda_response_status | M | Farmer.fayda_response | of the FAN, else the FIN, where the registry has the column
+g2p.reg.id | fayda_processed | M | Farmer.fayda_validated, Farmer.fin_validated, Farmer.rid_validated | of the FAN, else the FIN; the FIN's and the RID's in fin_validated and rid_validated too (farmer-registry #525, #516); where the registry has the columns
+g2p.reg.id | fayda_response_status | M | Farmer.fayda_response, Farmer.fin_response, Farmer.rid_response | as fayda_processed
 
 g2p.phone.number | partner_id | M | FarmerPhone.link_internal_record_id |
 g2p.phone.number | phone_no | M | FarmerPhone.phone_number | normalized; duplicates of a farmer dropped
@@ -244,7 +244,7 @@ g2p.land.information | land_id | M | Land.land_id |
 g2p.land.information | ownership_type | M | Land.land_ownership_type | LAND_OWNERSHIP_TYPE
 g2p.land.information | total_land_area | M | Land.land_size, Land.area_in_hectare | unit HECTARE
 g2p.land.information | certficate_provided | R | Land.certificate_provided | whether the land has a certificate file (land_certificate), as Gen2 sets it
-g2p.land.information | year_of_acquisition | M | Land.year_of_acquisition | the year
+g2p.land.information | year_of_acquisition | M | Land.year_of_acquisition | the date as it is where the registry keeps a date (1.0.7-develop.144 on); the year before
 g2p.land.information | polygon_data | M | Land.shape_coordinates_json, Land.shape_type | GeoJSON Polygon, [lon, lat], closed; from [[lat, lon], ...] or from 'lon,lat; lon,lat' text (decided 10 Dec 2026)
 g2p.land.information | current_land_use | M | Land.current_land_use | open text, kept as it is (codes.OPEN_TEXT)
 g2p.land.information | soil_fertility | M | Land.soil_fertility | open text, kept as it is (codes.OPEN_TEXT)
@@ -364,7 +364,16 @@ NEWER = {("Farmer", "other_woreda"), ("Farmer", "other_kebele"), ("Farmer", "oth
          ("Farmer", "relationship_to_head"), ("Farmer", "knows_exact_birth_date"),
          # NRLAIS on a land (1.0.6: nrlais_status, nrlais_checked_at); nrlais_response: no registry has it yet
          ("Land", "nrlais_status"), ("Land", "nrlais_checked_at"), ("Land", "nrlais_response"),
-         ("Farmer", "import_sources"), ("Farmer", "is_orphan"), ("FarmerPhone", "date_collected")}
+         ("Farmer", "import_sources"), ("Farmer", "is_orphan"), ("FarmerPhone", "date_collected"),
+         # farmer-registry 1.0.7 (17 Dec 2026): the ODK member ID on the farmer as well
+         ("Farmer", "odk_member_id"),
+         # farmer-registry #516 (1.0.8, 18 Dec 2026): Fayda's answer for the RID
+         ("Farmer", "rid_validated"), ("Farmer", "rid_response"),
+         # farmer-registry #525 (1.0.10, 20 Dec 2026): and for the FIN
+         ("Farmer", "fin_validated"), ("Farmer", "fin_response"),
+         # farmer-registry #543 (Dec 2026): what is typed beside "Other" for a land's kebele, a cooperative and a union
+         ("Land", "other_land_kebele"), ("MembershipDetails", "other_primary_cooperative"),
+         ("MembershipDetails", "other_coop_union")}
 
 TARGET = {
     ("Farmer", "functional_record_id"): (AFTER, "the registry's ID worker allocates it (FR- and 10 digits) from the queue the "

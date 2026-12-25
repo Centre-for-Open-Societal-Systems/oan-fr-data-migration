@@ -1,6 +1,9 @@
 """A draft farmer goes to Gen2's farmer intake form, not its register, and without a Farmer ID."""
 import re
 
+import pytest
+
+from farmer_profile.delta import MOVED
 from farmer_profile.transform import application_reference, submission_id
 
 
@@ -30,12 +33,13 @@ def test_a_registry_without_the_data_migration_form_gets_the_normal_one(world):
                    "number_of_verifications, used_only_in_ingestion_pipeline) VALUES (%s, %s, %s, %s, %s, %s)", *saved[0])
 
 
-def start(world):
-    """Farmer 1 a draft, alone, with a Farmer ID; 2 and 3 approved in household 9001 with farmer 4, a draft."""
+def start(world, drafts=(1, 4)):
+    """Farmer 1 a draft, alone, with a Farmer ID; 2 and 3 approved in household 9001 with farmer 4, a draft.
+    drafts: the farmers that are drafts (the others of 1-4 are approved)."""
     world.farmers(4)
     world.household(9001, 2, 3, 4)
-    world.source("UPDATE res_partner SET state = 'approved' WHERE id IN (2, 3)")
-    world.source("UPDATE res_partner SET state = 'draft' WHERE id IN (1, 4)")
+    world.source("UPDATE res_partner SET state = 'approved' WHERE id IN (1, 2, 3, 4)")
+    world.source("UPDATE res_partner SET state = 'draft' WHERE id = ANY(%s)", list(drafts))
     world.source("UPDATE res_partner SET farmer_id = 'FR-0000000001' WHERE id = 1")
     code, out = world.migrate()
     assert code == 0, out[-3000:]
@@ -82,14 +86,81 @@ def test_an_untouched_draft_is_rewritten_when_gen1_changes_it(world):
     assert intake(world, "lands") == 4
 
 
-def test_a_draft_approved_in_gen1_is_a_conflict_not_a_second_record(world):
+def test_a_rewritten_draft_keeps_its_photo_and_land_certificates(world):
+    """They are linked after the load, by the file steps: a rewrite (Gen1 changed, or --overwrite) must not drop them."""
     start(world)
+    farmer = world.one("SELECT gen2_id FROM migration.migrated_record WHERE kind = 'farmer' AND odoo_id = 1")
+    land = world.one("SELECT min(internal_record_id::text) FROM g2p_intake_form_lands WHERE link_internal_record_id = %s", farmer)
+    world.rows("UPDATE g2p_intake_form_farmers SET record_image_document_id = 'photo-1' WHERE internal_record_id = %s", farmer)
+    world.rows("UPDATE g2p_intake_form_lands SET certificate_storage_id = 'certificate-1' WHERE internal_record_id = %s", land)
+
+    def links():
+        return (world.one("SELECT first_name FROM g2p_intake_form_farmers WHERE internal_record_id = %s", farmer),
+                world.rows("SELECT internal_record_id::text, record_image_document_id FROM g2p_intake_form_farmers "
+                           "WHERE record_image_document_id IS NOT NULL"),
+                world.rows("SELECT internal_record_id::text, certificate_storage_id FROM g2p_intake_form_lands "
+                           "WHERE certificate_storage_id IS NOT NULL"))
+    world.source("UPDATE res_partner SET given_name = 'Changed' WHERE id = 1")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert links() == ("Changed", [(farmer, "photo-1")], [(land, "certificate-1")])
+    household = world.one("SELECT household_key FROM migration.migrated_record WHERE kind = 'farmer' AND odoo_id = 1")
+    code, out = world.migrate("--overwrite", household)
+    assert code == 0, out[-3000:]
+    assert links() == ("Changed", [(farmer, "photo-1")], [(land, "certificate-1")])
+
+
+@pytest.mark.parametrize("farmer", [1, 4])
+def test_a_draft_approved_in_gen1_moves_to_the_register(world, farmer):
+    """Nobody worked on its submission in Gen2: the submission goes, and the register has the farmer's records as a
+    first load writes an approved farmer's, with the same ids, and a number queued (decided 21 Dec 2026). Farmer 1
+    is alone (its household was in its submission); farmer 4 is in a household of approved farmers."""
+    start(world)
+    world.source("UPDATE res_partner SET state = 'approved' WHERE id = %s", farmer)
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    name = f"Abebe{farmer}"
+    assert intake(world, "submissions") == 1 and intake(world, "farmers", f"first_name = '{name}'") == 0
+    assert register(world, "farmers", f"first_name = '{name}'") == 1
+    assert world.one(f"SELECT functional_record_id LIKE 'TEMP-%' FROM g2p_register_farmers WHERE first_name = '{name}'")
+    assert world.rows("SELECT action, kind, odoo_id, new_value FROM migration.change WHERE field = 'submission'") == \
+        [("UPDATED", "farmer", farmer, MOVED)]
+    assert world.issues("conflict") == [] and world.unlinked() == ([], [])
+    moved = world.contents()
+    code, out = world.migrate()
+    assert code == 0 and world.contents() == moved, out[-3000:]
+    world.reset()
+    start(world, drafts=tuple(sorted({1, 4} - {farmer})))
+    assert world.contents() == moved
+
+
+def test_a_draft_approved_in_gen1_is_a_conflict_when_its_submission_was_worked_on(world):
+    """Not a second record either: the submission is Gen2's to decide."""
+    start(world)
+    world.rows("UPDATE g2p_intake_form_submissions SET last_updated_at = now() + interval '1 day' "
+               "WHERE submission_id = %s", submission_id(1))
     world.source("UPDATE res_partner SET state = 'approved' WHERE id = 1")
     code, out = world.migrate()
     assert code == 3, "\n".join(l for l in out.split("\n") if "ERROR" in l or "Error" in l or "File " in l or l.startswith(" "))[-6000:]
     assert world.progress()["solo-1"] == "CONFLICT"
-    assert register(world, "farmers", "first_name = 'Abebe1'") == 0
+    assert register(world, "farmers", "first_name = 'Abebe1'") == 0 and intake(world, "farmers", "first_name = 'Abebe1'") == 1
     assert "approved" in " ".join(r[1] for r in world.issues("conflict")).lower()
+
+
+def test_a_draft_that_moves_to_the_register_keeps_its_photo_and_land_certificates(world):
+    """Linked to its submission's rows after the load, by the file steps: they go with it to the register."""
+    start(world)
+    farmer = world.one("SELECT gen2_id FROM migration.migrated_record WHERE kind = 'farmer' AND odoo_id = 1")
+    land = world.one("SELECT min(internal_record_id::text) FROM g2p_intake_form_lands WHERE link_internal_record_id = %s", farmer)
+    world.rows("UPDATE g2p_intake_form_farmers SET record_image_document_id = 'photo-1' WHERE internal_record_id = %s", farmer)
+    world.rows("UPDATE g2p_intake_form_lands SET certificate_storage_id = 'certificate-1' WHERE internal_record_id = %s", land)
+    world.source("UPDATE res_partner SET state = 'approved' WHERE id = 1")
+    code, out = world.migrate()
+    assert code == 0, out[-3000:]
+    assert world.rows("SELECT internal_record_id::text, record_image_document_id FROM g2p_register_farmers "
+                      "WHERE record_image_document_id IS NOT NULL") == [(farmer, "photo-1")]
+    assert world.rows("SELECT internal_record_id::text, certificate_storage_id FROM g2p_register_lands "
+                      "WHERE certificate_storage_id IS NOT NULL") == [(land, "certificate-1")]
 
 
 def test_a_submission_worked_on_in_gen2_is_a_conflict(world):
