@@ -14,6 +14,3 @@ taken AS (
     RETURNING p.id_value)
 SELECT '@new|' || id_value FROM taken;
 SELECT '@@ready';
--- load.sh sends the numbers to reserve after this.
-CREATE TEMP TABLE fc_number (id_type text, id_value text, have boolean) ON COMMIT DROP;
-COPY fc_number FROM STDIN;

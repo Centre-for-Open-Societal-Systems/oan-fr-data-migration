@@ -65,6 +65,3 @@ SELECT '@used|' || substr(v.id, 4)
         UNION ALL SELECT to_jsonb(t) ->> 'legacy_farmer_id' FROM g2p_register_farmers t) v
  WHERE v.id ~ '^FR-[0-9]{10}$';
 SELECT '@@ready';
--- load.sh sends the numbers taken from the ID generator after this.
-CREATE TEMP TABLE fc_new (ord serial, value text) ON COMMIT DROP;
-COPY fc_new (value) FROM STDIN;

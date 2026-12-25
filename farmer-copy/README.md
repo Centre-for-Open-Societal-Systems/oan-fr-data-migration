@@ -43,7 +43,7 @@ read (`chmod 600`); never give a password on the command line.
 | `LOCK_TIMEOUT` | longest wait for a lock (default `5s`) |
 | `STATEMENT_TIMEOUT` | longest single statement (default `60s`) |
 | `WAIT_LIMIT` | longest wait for an answer from a database, seconds (default `300`) |
-| `RUN_LIMIT` | longest life of one database session, seconds (default `900`) |
+| `RUN_LIMIT` | longest life of one database session, seconds (default `900`); a session may wait that long, idle in its transaction, while another works |
 | `ID_LIST` | needed with `--apply`: a new file for the list of old and new Farmer IDs (see "Farmer IDs") |
 
 | Option | |
@@ -54,6 +54,18 @@ read (`chmod 600`); never give a password on the command line.
 | `--accept-reserved` | go on although numbers to be copied (household IDs) are already TAKEN in the ID generator with no record on the target |
 
 The export takes `-v lock_timeout=` and `-v statement_timeout=` (default `5s`, `10min`).
+
+### A larger copy
+
+A larger copy takes longer, and three limits can end it: `STATEMENT_TIMEOUT` (each statement;
+the target reading the stream is one), `WAIT_LIMIT` (each answer of a database) and `RUN_LIMIT`
+(each session from its start to the end of the run, the waiting included). Raise them before a
+large copy. A run they end saves nothing, unless it says `NOT CONFIRMED`.
+
+Measured with 5,000 made-up farmers: with the default `STATEMENT_TIMEOUT` of 60 s, on a heavily
+loaded Windows computer, a trial stopped while the target was still reading the stream
+(`SQLSTATE 57014`). No values that are enough for a copy of this size have been measured to the
+end, and the real registry's schema has not been tried.
 
 ## Run guide for a trial
 

@@ -37,6 +37,8 @@ id_list=${ID_LIST:-}
 export PSQL_HISTORY=/dev/null PGCLIENTENCODING=UTF8 PGAPPNAME=farmer-copy PGCONNECT_TIMEOUT=15
 tool=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 sql=$tool/sql
+# Between its turns a session waits idle in its transaction, while the other one works. The longest
+# it may, idle_timeout, is its whole life: it never ends a run that the two limits below allow.
 # No psql outlives RUN_LIMIT and no wait for an answer outlasts WAIT_LIMIT (seconds): a run can
 # give up, never hang while it holds locks.
 run_limit=${RUN_LIMIT:-900} wait_limit=${WAIT_LIMIT:-300}
@@ -259,6 +261,7 @@ answer "ID generator" "$idgen_out" || failed
 stop_if_needed
 
 # 4. Compare with the target.
+to_target target_new.sql
 ((need)) && { printf '%s\n' "${fresh[@]}" >&"$target_in" || true; }
 printf '%s\n' '\.' >&"$target_in" || true
 to_target target_compare.sql
@@ -292,6 +295,7 @@ fi
 needs=()
 
 # 6. Reserve the other numbers that are copied.
+to_idgen idgen_numbers.sql
 ((${#numbers[@]})) && { printf '%s\n' "${numbers[@]}" >&"$idgen_in" || true; }
 printf '%s\n' '\.' >&"$idgen_in" || true
 to_idgen idgen_reserve.sql

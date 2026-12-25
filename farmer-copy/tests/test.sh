@@ -540,6 +540,7 @@ cat_shim() {
         '        line=${line%$'"'"'\r'"'"'}' \
         '        [[ $line == @@ready ]] && ready=$((ready + 1))' \
         '        [[ $line == @@ready && $ready == "${SHIM_LOSE_READY:-}" ]] && continue' \
+        '        [[ $line == @@ready && $ready == "${SHIM_SLOW_READY:-}" ]] && sleep "$SHIM_SLOW"' \
         '        [[ -n ${SHIM_FROM:-} && $line == "$SHIM_FROM"* ]] && line=$SHIM_TO' \
         '        printf '"'"'%s\n'"'"' "$line"' \
         '    done' \
@@ -567,6 +568,21 @@ PATH="$work/shim:$PATH" SHIM_SERVICE=idgen SHIM_FROM='@new|' SHIM_TO='@new|70000
 ok "exit status" eq "$status" 2
 ok "says why" has "check failed, Farmer IDs that two farmers have: 1"
 ok "nothing saved" eq "$before" "$(state target)$(state idgen)"
+
+# While one session works, the other waits in its transaction: longer than STATEMENT_TIMEOUT
+# must not stop the run. The shim holds back one "done" answer: the target's after it compared
+# (its third), and the generator's after it picked the numbers (its first).
+for case in "target 3 the comparison on the target" "idgen 1 the picking of numbers in the generator"; do
+    read -r service ready what <<<"$case"
+    begin "$what outlasts STATEMENT_TIMEOUT"
+    started=$SECONDS
+    PATH="$work/shim:$PATH" SHIM_SERVICE=$service SHIM_SLOW_READY=$ready SHIM_SLOW=15 STATEMENT_TIMEOUT=10s copy --apply
+    ok "it was slow" test "$((SECONDS - started))" -ge 15
+    ok "goes through" has "Result: saved"
+    ok "exit status" eq "$status" 0
+    ok "no database error" lacks "SQLSTATE"
+    ok "farmers written" eq "$(q target "$farmers")" 23
+done
 
 begin "the generator's commit is not confirmed"
 PATH="$work/shim:$PATH" SHIM_SERVICE=idgen SHIM_LOSE_READY=3 WAIT_LIMIT=40 copy --apply
